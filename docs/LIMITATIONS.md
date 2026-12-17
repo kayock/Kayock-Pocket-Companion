@@ -1,3 +1,5 @@
+Updated for **v1.4.0 Voice Personality** (2026-12-17).
+
 # Known limitations (honest)
 
 Updated for **v1.3.0 Connected Intelligence** (2026-12-17).
@@ -25,3 +27,13 @@ Updated for **v1.3.0 Connected Intelligence** (2026-12-17).
 - Face Gallery six themes — shipped in v1.2.0
 
 v1.3 intelligence/provider changes do **not** alter those capture paths.
+
+
+## Voice Personality (v1.4)
+
+| Item | Note |
+|------|------|
+| HAL/Lens Core ONNX | Optional local; not in public tarball |
+| Pitch | Device Native primarily |
+| RVC latency | Character voices ~10s+ cold |
+| Physical Voice Gallery | Spot-check iPhone/Windows after SW refresh |

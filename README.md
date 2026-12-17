@@ -40,6 +40,7 @@ cp -n config.example.yaml data/config.yaml
 
 ## Features
 
+- **Voice Gallery (v1.4):** live Kokoro / Piper / RVC discovery, previews, favorites, per-face & per-mode voices
 - **Intelligence profiles (v1.3):** Quick · Smart · Deep with automatic model failover
 - **Honest provider dashboard:** healthy / degraded / unavailable / optional / auth_required / disabled
 - **Face Gallery (v1.2):** Classic Samwise · Little Robot · Lens Core · Federation · Holographic · Pixel Bot
