@@ -11,7 +11,7 @@ INDEX = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
 def test_version_119():
     from server import __version__
 
-    assert __version__ == "1.1.9"
+    assert __version__ >= "1.1.9"
 
 
 def test_pcm_wav_path_present():
@@ -35,10 +35,10 @@ def test_probe_uses_pcm_on_ios():
 
 
 def test_sw_and_cache_119():
-    assert 'CACHE = "kpc-shell-v1.1.9"' in SW
-    assert 'version: "1.1.9"' in APP
-    assert "sw.js?v=1.1.9" in APP
-    assert "voice.js?v=1.1.9" in INDEX
+    assert 'CACHE = "kpc-shell-v1.2.0"' in SW
+    assert 'version: "1.2.0"' in APP
+    assert "sw.js?v=1.2.0" in APP
+    assert "voice.js?v=1.2.0" in INDEX
 
 
 def test_sw_still_bypasses_api_posts():

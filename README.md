@@ -1,12 +1,12 @@
 # Kayock Pocket Companion
 
-**v1.1.9 stable** — local-first animated AI companion for iPhone, Android, tablets, and desktop browsers.
+**v1.2.0 Personality Edition** — local-first animated AI companion for iPhone, Android, tablets, and desktop browsers.
 
 Inspired by LOOI, EMO, and Stack-chan — **no robotic hardware required**. Mount a phone
 on a magnetic charging stand and it becomes the companion.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-6be6dd.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-1.1.9-85a7ff.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-1.2.0-85a7ff.svg)](CHANGELOG.md)
 
 **Product homepage:** [GitHub Pages](https://kayock.github.io/Kayock-Pocket-Companion/) · **Live LAN:** `https://<STATION_LAN>:7475/product/`
 
@@ -39,6 +39,9 @@ cp -n config.example.yaml data/config.yaml
 | Voice SDK dashboard | `http://<STATION_LAN>:8776/` |
 
 ## Features
+
+- **Face Gallery (v1.2):** Classic Samwise · Little Robot · Lens Core · Federation · Holographic · Pixel Bot
+
 
 - GPU-composited expressive face (blink, gaze, emotions, audio-reactive mouth, OLED shift)
 - Modes: Desktop · Bedside · Portable · Starship Computer

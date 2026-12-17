@@ -113,3 +113,7 @@ No separate Cardputer memory service is required for the first integration.
 - Firmware images, pin maps, or flashing instructions
 - Continuous always-on mic on ADV
 - Opus/AAC encode on-device (PCM/WAV is the verified contract)
+
+## Face SDK (v1.2)
+
+See `docs/FACE_SDK.md`. Pixel Bot + `FaceHost.snapshot()` are the preferred ADV display path.

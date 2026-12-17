@@ -2,6 +2,25 @@
 
 All notable changes to Kayock Pocket Companion are documented here.
 
+## [1.2.0] — 2026-12-17 — Personality Edition
+
+### Added
+- Face SDK with shared emotion/state model (`face-sdk.js`).
+- Six selectable faces: Classic Samwise, Little Robot, Lens Core, Federation Computer, Holographic AI, Pixel Bot.
+- Settings Face Gallery with live previews, accent/glow/animation/idle/scale controls.
+- Optional per-mode face overrides (Desktop / Bedside / Portable / Starship).
+- Product homepage Face Gallery section; Pixel Bot documented as Cardputer-ready.
+- `docs/FACE_SDK.md` architecture + Cardputer mapping notes.
+
+### Preserved
+- iOS PCM/WAV Local STT and Windows MediaRecorder pathways from v1.1.9.
+- Classic / Kayock Local / Auto recognition; Onyx / Device Native / Hybrid TTS.
+- Camera privacy + hardware release; vocabulary; Voice SDK / Craft STT contracts.
+
+### Notes
+- Face themes are render-only — no coupling to mic, STT, TTS, or memory.
+- Physical iPhone Face Gallery UX should be spot-checked after hard-refresh to SW `kpc-shell-v1.2.0`.
+
 ## [1.1.9] — 2026-12-17 — Stable
 
 ### Verified

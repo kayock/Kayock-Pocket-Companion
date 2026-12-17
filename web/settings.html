@@ -86,6 +86,55 @@
         <label><input id="presenceGreetings" type="checkbox" /> Greet when someone approaches</label>
       </div>
 
+      <h2>Appearance · Face Gallery</h2>
+      <p class="hint">
+        Select a companion face. Preview updates live. Choice is saved on this device. Optional
+        per-mode overrides below.
+      </p>
+      <div id="faceGallery" class="face-gallery" role="listbox" aria-label="Face themes"></div>
+      <input type="hidden" id="faceTheme" value="classic" />
+      <div class="field">
+        <label for="faceAccent">Accent color</label>
+        <input id="faceAccent" type="color" value="#6be6dd" />
+      </div>
+      <div class="field">
+        <label for="faceGlow">Glow <span id="glowVal"></span></label>
+        <input id="faceGlow" type="range" min="0" max="1" step="0.05" value="0.7" />
+      </div>
+      <div class="field">
+        <label for="faceAnim">Animation intensity <span id="animVal"></span></label>
+        <input id="faceAnim" type="range" min="0.2" max="1.5" step="0.05" value="1" />
+      </div>
+      <div class="field">
+        <label for="faceIdle">Idle animation frequency <span id="idleVal"></span></label>
+        <input id="faceIdle" type="range" min="0.2" max="1.5" step="0.05" value="1" />
+      </div>
+      <div class="field">
+        <label for="faceScale">Face scale <span id="scaleVal"></span></label>
+        <input id="faceScale" type="range" min="0.7" max="1.25" step="0.01" value="1" />
+      </div>
+      <div class="row">
+        <div class="field">
+          <label for="faceModeDesktop">Desktop face</label>
+          <select id="faceModeDesktop" class="face-mode-select"></select>
+        </div>
+        <div class="field">
+          <label for="faceModeBedside">Bedside face</label>
+          <select id="faceModeBedside" class="face-mode-select"></select>
+        </div>
+      </div>
+      <div class="row">
+        <div class="field">
+          <label for="faceModePortable">Portable face</label>
+          <select id="faceModePortable" class="face-mode-select"></select>
+        </div>
+        <div class="field">
+          <label for="faceModeStarship">Starship face</label>
+          <select id="faceModeStarship" class="face-mode-select"></select>
+        </div>
+      </div>
+      <p class="hint">Per-mode: choose “Global default” or a specific face for that operating mode.</p>
+
       <h2>Interface</h2>
       <div class="field">
         <label><input id="showSubtitles" type="checkbox" /> Show spoken subtitles</label>
@@ -107,11 +156,11 @@
       </div>
       <div class="row">
         <div class="field">
-          <label for="colorIris">Iris color</label>
+          <label for="colorIris">Iris color (Classic)</label>
           <input id="colorIris" type="color" />
         </div>
         <div class="field">
-          <label for="colorMouth">Mouth color</label>
+          <label for="colorMouth">Mouth color (Classic)</label>
           <input id="colorMouth" type="color" />
         </div>
       </div>
@@ -209,6 +258,9 @@
       </div>
       <p id="saveMsg" class="hint"></p>
     </div>
+    <script src="/js/face-sdk.js?v=1.2.0"></script>
+    <script src="/js/face-themes.js?v=1.2.0"></script>
+    <script src="/js/face.js?v=1.2.0"></script>
     <script>
       const KEY = "kpc.v1";
       const defaults = {
@@ -232,6 +284,13 @@
         micMode: "classic",
         colorIris: "#5ec8ff",
         colorMouth: "#ff7a9a",
+        faceTheme: "classic",
+        faceAccent: "#6be6dd",
+        faceGlow: 0.7,
+        faceAnimIntensity: 1,
+        faceIdleFrequency: 1,
+        faceScale: 1,
+        faceByMode: { desktop: "", bedside: "", portable: "", starship: "" },
         adminToken: "",
         showSubtitles: true,
         showTranscriptDefault: false,
@@ -242,7 +301,11 @@
         presenceGreetings: true,
       };
       let s = Object.assign({}, defaults, JSON.parse(localStorage.getItem(KEY) || "{}"));
+      if (!s.faceByMode || typeof s.faceByMode !== "object") {
+        s.faceByMode = { desktop: "", bedside: "", portable: "", starship: "" };
+      }
       const $ = (id) => document.getElementById(id);
+      const facePreviews = [];
       function fill() {
         $("deviceId").value = s.deviceId || "";
         $("deviceLabel").value = s.deviceLabel || "";
@@ -262,6 +325,16 @@
         $("faceRecognition").checked = !!s.faceRecognition;
         $("colorIris").value = s.colorIris || "#5ec8ff";
         $("colorMouth").value = s.colorMouth || "#ff7a9a";
+        $("faceTheme").value = s.faceTheme || "classic";
+        $("faceAccent").value = s.faceAccent || "#6be6dd";
+        $("faceGlow").value = s.faceGlow ?? 0.7;
+        $("glowVal").textContent = Number($("faceGlow").value).toFixed(2);
+        $("faceAnim").value = s.faceAnimIntensity ?? 1;
+        $("animVal").textContent = Number($("faceAnim").value).toFixed(2);
+        $("faceIdle").value = s.faceIdleFrequency ?? 1;
+        $("idleVal").textContent = Number($("faceIdle").value).toFixed(2);
+        $("faceScale").value = s.faceScale ?? 1;
+        $("scaleVal").textContent = Number($("faceScale").value).toFixed(2);
         $("adminToken").value = s.adminToken || "";
         $("showSubtitles").checked = s.showSubtitles !== false;
         $("showTranscriptDefault").checked = !!s.showTranscriptDefault;
@@ -270,10 +343,132 @@
         $("quietHoursStart").value = s.quietHoursStart ?? 22;
         $("quietHoursEnd").value = s.quietHoursEnd ?? 7;
         $("presenceGreetings").checked = s.presenceGreetings !== false;
+        syncFaceGallerySelection();
+        syncFaceModeSelects();
       }
       fill();
       $("brightness").oninput = () =>
         ($("brVal").textContent = Number($("brightness").value).toFixed(2));
+      $("faceGlow").oninput = () => {
+        $("glowVal").textContent = Number($("faceGlow").value).toFixed(2);
+        refreshFaceCustom();
+      };
+      $("faceAnim").oninput = () => {
+        $("animVal").textContent = Number($("faceAnim").value).toFixed(2);
+        refreshFaceCustom();
+      };
+      $("faceIdle").oninput = () => {
+        $("idleVal").textContent = Number($("faceIdle").value).toFixed(2);
+      };
+      $("faceScale").oninput = () => {
+        $("scaleVal").textContent = Number($("faceScale").value).toFixed(2);
+        refreshFaceCustom();
+      };
+      $("faceAccent").oninput = () => refreshFaceCustom();
+
+      function themeList() {
+        return (window.KayockFaceSDK && KayockFaceSDK.listThemes()) || [
+          { id: "classic", name: "Classic Samwise", blurb: "Default" },
+        ];
+      }
+      function syncFaceModeSelects() {
+        const themes = themeList();
+        for (const mode of ["Desktop", "Bedside", "Portable", "Starship"]) {
+          const el = $("faceMode" + mode);
+          if (!el) continue;
+          const key = mode.toLowerCase();
+          const cur = (s.faceByMode && s.faceByMode[key]) || "";
+          el.innerHTML = "";
+          const opt0 = document.createElement("option");
+          opt0.value = "";
+          opt0.textContent = "Global default";
+          el.appendChild(opt0);
+          for (const t of themes) {
+            const o = document.createElement("option");
+            o.value = t.id;
+            o.textContent = t.name;
+            if (t.id === cur) o.selected = true;
+            el.appendChild(o);
+          }
+        }
+      }
+      function syncFaceGallerySelection() {
+        const id = $("faceTheme").value || "classic";
+        document.querySelectorAll(".face-card").forEach((card) => {
+          card.setAttribute("aria-selected", card.dataset.theme === id ? "true" : "false");
+        });
+      }
+      function refreshFaceCustom() {
+        const custom = {
+          accent: $("faceAccent").value,
+          glow: Number($("faceGlow").value),
+          animationIntensity: Number($("faceAnim").value),
+          faceScale: Number($("faceScale").value),
+        };
+        for (const prev of facePreviews) {
+          prev.setCustomization(custom);
+          prev.setPalette({ iris: $("colorIris").value, mouth: $("colorMouth").value, accent: custom.accent });
+        }
+      }
+      function buildFaceGallery() {
+        const gallery = $("faceGallery");
+        if (!gallery || !window.CompanionFace) return;
+        gallery.innerHTML = "";
+        facePreviews.length = 0;
+        for (const t of themeList()) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "face-card";
+          btn.dataset.theme = t.id;
+          btn.setAttribute("role", "option");
+          btn.setAttribute("aria-selected", t.id === (s.faceTheme || "classic") ? "true" : "false");
+          const canvas = document.createElement("canvas");
+          canvas.width = 180;
+          canvas.height = 180;
+          const title = document.createElement("strong");
+          title.textContent = t.name;
+          const blurb = document.createElement("span");
+          blurb.textContent = t.blurb || "";
+          btn.appendChild(canvas);
+          btn.appendChild(title);
+          btn.appendChild(blurb);
+          btn.onclick = () => {
+            $("faceTheme").value = t.id;
+            s.faceTheme = t.id;
+            syncFaceGallerySelection();
+          };
+          gallery.appendChild(btn);
+          // Preview host: wrap canvas in sized box
+          const wrap = document.createElement("div");
+          wrap.style.width = "180px";
+          wrap.style.height = "180px";
+          wrap.style.position = "absolute";
+          wrap.style.left = "-9999px";
+          document.body.appendChild(wrap);
+          // Use card canvas directly with fixed size
+          const hostCanvas = canvas;
+          const face = new CompanionFace(hostCanvas, {
+            theme: t.id,
+            quality: "medium",
+            brightness: 0.9,
+            fixedSize: { w: 180, h: 180 },
+            palette: { iris: s.colorIris, mouth: s.colorMouth },
+            custom: {
+              accent: s.faceAccent || "#6be6dd",
+              glow: s.faceGlow ?? 0.7,
+              animationIntensity: 1,
+              faceScale: 1,
+            },
+          });
+          face.setEmotion("curiosity", true);
+          face.setState("idle");
+          face.start();
+          facePreviews.push(face);
+          wrap.remove();
+        }
+        syncFaceModeSelects();
+      }
+      buildFaceGallery();
 
       function headers() {
         const h = { "Content-Type": "application/json" };
@@ -348,6 +543,18 @@
         s.faceRecognition = $("faceRecognition").checked;
         s.colorIris = $("colorIris").value;
         s.colorMouth = $("colorMouth").value;
+        s.faceTheme = $("faceTheme").value || "classic";
+        s.faceAccent = $("faceAccent").value || "#6be6dd";
+        s.faceGlow = Number($("faceGlow").value);
+        s.faceAnimIntensity = Number($("faceAnim").value);
+        s.faceIdleFrequency = Number($("faceIdle").value);
+        s.faceScale = Number($("faceScale").value);
+        s.faceByMode = {
+          desktop: $("faceModeDesktop").value || "",
+          bedside: $("faceModeBedside").value || "",
+          portable: $("faceModePortable").value || "",
+          starship: $("faceModeStarship").value || "",
+        };
         s.adminToken = $("adminToken").value;
         s.showSubtitles = $("showSubtitles").checked;
         s.showTranscriptDefault = $("showTranscriptDefault").checked;
@@ -485,6 +692,6 @@
       loadConfig();
       loadNativeVoices();
     </script>
-    <script src="/js/kayock-voice-providers.js?v=1.1.3"></script>
+    <script src="/js/kayock-voice-providers.js?v=1.1.9"></script>
   </body>
 </html>

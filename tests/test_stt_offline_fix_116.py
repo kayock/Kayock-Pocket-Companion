@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def test_sw_does_not_fake_offline_for_api_posts():
     sw = (ROOT / "web" / "sw.js").read_text(encoding="utf-8")
-    assert "kpc-shell-v1.1." in sw
+    assert "kpc-shell-v1." in sw
     assert 'method !== "GET"' in sw
     assert 'pathname.startsWith("/api/")' in sw
     # Must not invent bare {error:"offline"} for mutations
@@ -38,5 +38,5 @@ def test_version_116_or_later():
 
 def test_index_cache_bust_116():
     html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
-    assert "1.1." in html
+    assert "v=1." in html
     assert "kayock-vocab.js" in html

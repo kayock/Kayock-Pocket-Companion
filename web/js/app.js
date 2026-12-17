@@ -1,8 +1,6 @@
 /**
- * Kayock Pocket Companion v1.1.9 — iOS Local STT PCM/WAV capture
- * Classic Web Speech restored from v1.1.2; Windows MediaRecorder unchanged; iPhone uses PCM→WAV.
- * TTS output mode must never permanently block recognition.
- * Camera pause/hide/disable must MediaStreamTrack.stop() (iOS indicator).
+ * Kayock Pocket Companion v1.2.0 — Personality Edition (Face Gallery)
+ * Voice / Local STT / camera paths unchanged from v1.1.9 stable.
  */
 (function () {
   const STORAGE_KEY = "kpc.v1";
@@ -32,6 +30,14 @@
     micMode: "classic",
     colorIris: "#5ec8ff",
     colorMouth: "#ff7a9a",
+    /** v1.2 Face Gallery */
+    faceTheme: "classic",
+    faceAccent: "#6be6dd",
+    faceGlow: 0.7,
+    faceAnimIntensity: 1,
+    faceIdleFrequency: 1,
+    faceScale: 1,
+    faceByMode: { desktop: "", bedside: "", portable: "", starship: "" },
     adminToken: "",
     showSubtitles: true,
     showTranscriptDefault: false,
@@ -92,6 +98,15 @@
   if (!settings.recognitionProvider) settings.recognitionProvider = "classic";
   // Camera remains opt-in only — do not treat stale true as auto-start without gesture
   settings.cameraEnabled = !!settings.cameraEnabled;
+  if (!settings.faceTheme) settings.faceTheme = "classic";
+  if (!settings.faceByMode || typeof settings.faceByMode !== "object") {
+    settings.faceByMode = { desktop: "", bedside: "", portable: "", starship: "" };
+  }
+  if (settings.faceAccent == null) settings.faceAccent = "#6be6dd";
+  if (settings.faceGlow == null) settings.faceGlow = 0.7;
+  if (settings.faceAnimIntensity == null) settings.faceAnimIntensity = 1;
+  if (settings.faceIdleFrequency == null) settings.faceIdleFrequency = 1;
+  if (settings.faceScale == null) settings.faceScale = 1;
 
   const els = {
     canvas: document.getElementById("face"),
@@ -118,12 +133,49 @@
     micDiagToggle: document.getElementById("micDiagToggle"),
   };
 
+  function resolveFaceTheme(mode) {
+    const by = settings.faceByMode || {};
+    const override = by[mode || settings.mode];
+    return override || settings.faceTheme || "classic";
+  }
+
+  function applyFaceAppearance(mode) {
+    const theme = resolveFaceTheme(mode || settings.mode);
+    face.setTheme(theme);
+    face.setCustomization({
+      accent: settings.faceAccent || "#6be6dd",
+      glow: settings.faceGlow ?? 0.7,
+      animationIntensity: settings.faceAnimIntensity ?? 1,
+      idleFrequency: settings.faceIdleFrequency ?? 1,
+      faceScale: settings.faceScale ?? 1,
+    });
+    face.setPalette({
+      iris: settings.colorIris,
+      mouth: settings.colorMouth,
+      accent: settings.faceAccent || "#6be6dd",
+    });
+    face.setQuietMode(mode === "bedside");
+  }
+
   const face = new CompanionFace(els.canvas, {
     quality: settings.quality,
     brightness: settings.brightness,
-    palette: { iris: settings.colorIris, mouth: settings.colorMouth },
+    theme: resolveFaceTheme(settings.mode),
+    palette: {
+      iris: settings.colorIris,
+      mouth: settings.colorMouth,
+      accent: settings.faceAccent || "#6be6dd",
+    },
+    custom: {
+      accent: settings.faceAccent || "#6be6dd",
+      glow: settings.faceGlow ?? 0.7,
+      animationIntensity: settings.faceAnimIntensity ?? 1,
+      idleFrequency: settings.faceIdleFrequency ?? 1,
+      faceScale: settings.faceScale ?? 1,
+    },
   });
   face.start();
+  applyFaceAppearance(settings.mode);
 
   let conversationId = uuid();
   let online = navigator.onLine;
@@ -143,7 +195,7 @@
   let lastSelfTest = null;
   let lastSttHealth = null;
   let lastSttProbe = null;
-  const BUILD = { version: "1.1.9", sw_expected: "kpc-shell-v1.1.9" };
+  const BUILD = { version: "1.2.0", sw_expected: "kpc-shell-v1.2.0" };
   let llmState = "idle";
   let activeRecognizer = "classic";
   let speakSafetyTimer = null;
@@ -499,24 +551,28 @@
       presence.pause("mode_switch");
       els.camInd.dataset.on = "0";
     }
+    applyFaceAppearance(mode);
     if (mode === "bedside") {
       face.setBrightness(Math.min(settings.brightness, 0.45));
+      face.setQuietMode(true);
       if (classic.continuousListen) setContinuousListen(false);
       if (settings.cameraEnabled || presence.enabled) setCameraEnabled(false);
     } else if (mode === "portable") {
       face.setQuality("medium");
       face.setBrightness(settings.brightness);
     } else if (mode === "starship") {
-      face.setPalette({
-        iris: "#f0a030",
-        irisInner: "#c05010",
-        mouth: "#ffcc66",
-        accent: "#f0a030",
-      });
+      // Prefer Federation theme accent if using global classic palette override
+      if (!(settings.faceByMode && settings.faceByMode.starship) && settings.faceTheme === "classic") {
+        face.setPalette({
+          iris: "#f0a030",
+          irisInner: "#c05010",
+          mouth: "#ffcc66",
+          accent: "#f0a030",
+        });
+      }
       face.setBrightness(settings.brightness);
       refreshStarship();
     } else {
-      face.setPalette({ iris: settings.colorIris, mouth: settings.colorMouth });
       face.setQuality(settings.quality);
       face.setBrightness(settings.brightness);
     }
@@ -921,13 +977,14 @@
       await refreshSttHealth();
     }
     const lines = [
-      `Version: 1.1.9`,
+      `Version: 1.2.0`,
       `SW expected: ${BUILD.sw_expected}`,
       `SW controlled: ${JSON.stringify(KPCVoice.swInterceptionStatus())}`,
       `Last Local STT corr_id: ${(lastSttProbe && lastSttProbe.corr_id) || localStt.lastCorrId || "—"}`,
       `Mic permission: ${perm}`,
       `Mic capture: ${rec.running ? "ACTIVE" : "idle"}`,
       `Recognition provider: ${eng}`,
+      `Face theme: ${face.getTheme ? face.getTheme() : settings.faceTheme || "classic"}`,
       `Local capture mode: ${localStt.captureMode || (KPCVoice.preferPcmWavCapture() ? "pcm_wav (armed)" : "mediarecorder (armed)")}`,
       `Local mime: ${localStt._mime || "—"}`,
       `Mic lock: ${KPCVoice.MicLock.owner || "none"}`,
@@ -1191,7 +1248,7 @@
   setTranscriptOpen(!!settings.showTranscriptDefault);
 
   if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("/sw.js?v=1.1.9").then((reg) => {
+    navigator.serviceWorker.register("/sw.js?v=1.2.0").then((reg) => {
       reg.update();
     }).catch(() => {});
     if (!sessionStorage.getItem("kpc.sw.cleared.118")) {
@@ -1267,7 +1324,7 @@
     setContinuousListen,
     startPTT,
     sendMessage,
-    version: "1.1.9",
+    version: "1.2.0",
     pipe,
     doPrewarm,
     runMicSelfTest,

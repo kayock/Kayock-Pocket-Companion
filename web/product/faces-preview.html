@@ -1,0 +1,20 @@
+<!doctype html><html><body style="background:#050a12;margin:0;padding:20px;display:grid;grid-template-columns:repeat(3,1fr);gap:12px">
+<script src="/js/face-sdk.js"></script><script src="/js/face-themes.js"></script>
+<div id="g"></div>
+<script>
+const ids=["classic","little_robot","lens_core","federation","holographic","pixel_bot"];
+const g=document.getElementById("g");
+g.style.display="contents";
+for (const id of ids){
+  const wrap=document.createElement("div");
+  wrap.style.cssText="width:280px;height:280px;border:1px solid #253b51;border-radius:12px;overflow:hidden;position:relative";
+  const c=document.createElement("canvas");
+  wrap.appendChild(c);
+  const label=document.createElement("div");
+  label.textContent=id; label.style.cssText="position:absolute;left:8px;bottom:8px;color:#6be6dd;font:12px sans-serif";
+  wrap.appendChild(label);
+  document.body.appendChild(wrap);
+  const f=new CompanionFace(c,{theme:id,fixedSize:{w:280,h:280},brightness:0.95});
+  f.setEmotion("curiosity",true); f.start();
+}
+</script></body></html>

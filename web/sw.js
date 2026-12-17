@@ -1,5 +1,5 @@
 /* Kayock Pocket Companion — offline application shell */
-const CACHE = "kpc-shell-v1.1.9";
+const CACHE = "kpc-shell-v1.2.0";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
