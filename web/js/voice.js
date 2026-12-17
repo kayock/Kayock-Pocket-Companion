@@ -33,9 +33,23 @@
     return /Safari/i.test(ua) && !/Chrome|Chromium|Edg|Firefox|CriOS|FxiOS/i.test(ua);
   }
 
-  /** Prefer PCM/WAV on iPhone/iPad — Safari MediaRecorder audio/mp4 often yields empty/corrupt blobs. */
-  function preferPcmWavCapture() {
-    return isAppleMobile() || (isSafariLike() && /Mobile|iPhone|iPad/i.test(navigator.userAgent || ""));
+  /**
+   * Prefer PCM→16 kHz mono WAV for Local STT on every platform.
+   *
+   * Evidence (v1.4.0 physical Windows): MediaRecorder webm/opus uploads reached
+   * Craft STT then failed with ffmpeg EBML header parse errors (corrupt/incomplete
+   * containers). The same PCM→WAV path that fixed iPhone in v1.1.9 produces
+   * containers Craft STT already accepts. MediaRecorder remains available when
+   * settings.forceMediaRecorderLocalStt is true (debug only).
+   */
+  function preferPcmWavCapture(opts) {
+    if (opts && opts.forceMediaRecorder) return false;
+    try {
+      if (global.localStorage && localStorage.getItem("kpc_force_mediarecorder") === "1") {
+        return false;
+      }
+    } catch {}
+    return true;
   }
 
   function encodeWavMono16(float32Arrays, inputSampleRate, outSampleRate) {
@@ -1017,7 +1031,8 @@
           this._diag({ event: "ptt_start", captureMode: "pcm_wav" });
           return true;
         }
-        // Windows / Chrome control path — unchanged MediaRecorder
+        // Debug-only MediaRecorder path (opt-in). Prefer a single final blob — no timeslice —
+        // so the container is closed cleanly when stop() fires.
         this.captureMode = "mediarecorder";
         this._mime = this._pickMime();
         this.recorder = this._mime
@@ -1027,12 +1042,12 @@
         this.recorder.ondataavailable = (ev) => {
           if (ev.data && ev.data.size) this.chunks.push(ev.data);
         };
-        this.recorder.start(250);
+        this.recorder.start(); // no timeslice — complete EBML/cluster on stop
         this.running = true;
         this.onListening(true);
         this.onActivate({ ptt: true, captureMode: "mediarecorder" });
         this._startLevelMeter(stream);
-        this.onStatus("Listening… (Kayock Local STT)");
+        this.onStatus("Listening… (Kayock Local STT / MediaRecorder)");
         this._diag({ event: "ptt_start", captureMode: "mediarecorder", mime: this._mime });
         return true;
       } catch (e) {
@@ -1168,7 +1183,8 @@
             body.error ||
             body.message ||
             "";
-          if (String(detail).toLowerCase() === "offline" || body.offline) {
+          const detailStr = typeof detail === "string" ? detail : String(detail || "");
+          if (detailStr.toLowerCase() === "offline" || body.offline) {
             throw new Error(
               "STT request never reached the server (network/service worker). " +
                 "Use https://station:7475, hard-refresh the PWA, then retry. HTTP " +
@@ -1177,8 +1193,19 @@
                 corr_id
             );
           }
+          if (/audio convert failed|ebml|matroska|invalid data/i.test(detailStr)) {
+            throw new Error(
+              "Local STT could not decode the microphone recording (Craft ffmpeg). " +
+                "Pocket Companion now prefers PCM→WAV; hard-refresh so voice.js updates, " +
+                "or switch recognition to Classic. HTTP " +
+                res.status +
+                (mime ? " [mime=" + mime + "]" : "") +
+                " corr_id=" +
+                corr_id
+            );
+          }
           throw new Error(
-            (typeof detail === "string" && detail ? detail : "STT HTTP " + res.status) +
+            (detailStr || "STT HTTP " + res.status) +
               (mime ? " [mime=" + mime + "]" : "") +
               " corr_id=" +
               corr_id
@@ -1227,7 +1254,7 @@
         }
         this.lastError = msg;
         this.onError(this.lastError);
-        this.onStatus("Local STT failed: " + this.lastError);
+        this.onStatus("Local STT failed — not offline: " + this.lastError);
         this._diag({
           event: "stt_fail",
           error: msg,

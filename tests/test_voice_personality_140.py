@@ -10,7 +10,7 @@ MAIN = (ROOT / "server" / "main.py").read_text(encoding="utf-8")
 
 def test_version_140():
     from server import __version__
-    assert __version__ == "1.4.0"
+    assert __version__ >= "1.4.0"
 
 
 def test_face_voice_defaults():

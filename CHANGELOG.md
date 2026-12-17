@@ -2,6 +2,23 @@
 
 All notable changes to Kayock Pocket Companion are documented here.
 
+## [1.4.1] — 2026-12-17 — Speech recognition repair
+
+### Fixed
+- **Local STT** defaults to the proven **PCM → 16 kHz mono WAV** capture on all platforms (not only iPhone). Physical Windows v1.4.0 sessions uploaded corrupt MediaRecorder webm that Craft STT rejected (`EBML header parsing failed` / audio convert 502).
+- **Auto** recognition prefers Classic browser STT when available, with Kayock Local as fallback — avoids trapping Windows on a failing Local-only path.
+- Push-to-talk / Local STT finals are **no longer dropped** during TTS echo-mute windows.
+- STT convert failures surface explicit Craft/ffmpeg diagnostics instead of generic offline wording.
+- MediaRecorder Local STT remains available for debug (`localStorage.kpc_force_mediarecorder=1`) and now stops without timeslice chunks.
+
+### Preserved
+- Six Face Gallery themes; 73+ Voice Gallery voices; HAL / Lens Core; personality profiles; Connected Intelligence.
+- Classic continuous, PTT, wake listening; iPhone PCM/WAV; Windows can still use MediaRecorder when forced.
+- Service worker still bypasses non-GET `/api/*` (no fake offline STT JSON).
+
+### Verified
+- Live Pocket → Voice SDK 3.2.0 → Portable Craft STT transcription of spoken WAV (not health-only).
+
 ## [1.4.0] — 2026-12-17 — Voice Personality Edition
 
 ### Added

@@ -412,10 +412,11 @@ def format_stt_error(exc: BaseException) -> str:
     msg = str(exc) or type(exc).__name__
     # Prefer FastAPI/httpx response bodies when present
     lower = msg.lower()
-    if "audio convert failed" in lower:
+    if "audio convert failed" in lower or "ebml" in lower:
         return (
-            "Audio convert failed on Craft STT (ffmpeg). "
-            "Try Hold mic again; Safari should send mp4/m4a, Chrome webm. "
+            "Audio convert failed on Craft STT (ffmpeg) — the uploaded recording was not a valid "
+            "container. Pocket Companion Local STT should send 16 kHz mono WAV (hard-refresh "
+            "to pick up voice.js). Classic browser recognition remains available. "
             f"Detail: {msg[:400]}"
         )
     if "worker token" in lower:

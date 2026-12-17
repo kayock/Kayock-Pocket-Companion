@@ -1,5 +1,5 @@
 /**
- * Kayock Pocket Companion v1.4.0 — Voice Personality Edition (Face Gallery)
+ * Kayock Pocket Companion v1.4.1 — Speech recognition repair (Face Gallery)
  * Voice / Local STT / camera paths unchanged from v1.1.9 stable.
  */
 (function () {
@@ -220,7 +220,7 @@
   let lastSelfTest = null;
   let lastSttHealth = null;
   let lastSttProbe = null;
-  const BUILD = { version: "1.4.0", sw_expected: "kpc-shell-v1.4.0" };
+  const BUILD = { version: "1.4.1", sw_expected: "kpc-shell-v1.4.1" };
   let llmState = "idle";
   let activeRecognizer = "classic";
   let speakSafetyTimer = null;
@@ -402,7 +402,9 @@
       updateDiag();
     },
     onFinal: (text, meta) => {
-      if (speech.isSpeaking || speech.echoMuted) {
+      // Push-to-talk is an explicit user gesture — never drop for TTS echo mute.
+      const isPtt = !!(meta && meta.ptt);
+      if (!isPtt && (speech.isSpeaking || speech.echoMuted)) {
         updateDiag({ droppedEcho: text });
         return;
       }
@@ -412,7 +414,7 @@
       face.setState("thinking");
       face.setAudioLevel(0);
       // PTT always bypasses wake gate
-      if (meta && meta.ptt) {
+      if (isPtt) {
         wakeGate.handleFinal(text, { ptt: true });
         return;
       }
@@ -457,7 +459,9 @@
       updateDiag();
     },
     onFinal: (text, meta) => {
-      if (speech.isSpeaking || speech.echoMuted) {
+      // Local STT PTT / continuous finals must not be swallowed by TTS echo mute.
+      const isPtt = !!(meta && meta.ptt);
+      if (!isPtt && (speech.isSpeaking || speech.echoMuted)) {
         updateDiag({ droppedEcho: text });
         return;
       }
@@ -465,9 +469,17 @@
       pipe.mark("final");
       face.setEmotion("thinking");
       face.setState("thinking");
-      wakeGate.handleFinal(text, { ptt: !!(meta && meta.ptt), force: true });
+      wakeGate.handleFinal(text, { ptt: isPtt, force: true });
     },
-    onError: () => updateDiag(),
+    onError: (err) => {
+      updateDiag({ lastError: err });
+      // Auto mode: surface Classic as the working fallback after Local STT failure.
+      if ((settings.recognitionProvider || "classic") === "auto" && classic.available()) {
+        setStatus(
+          "Local STT failed — Classic recognition still available. Tap Listen or Hold mic again."
+        );
+      }
+    },
     onStatus: (t) => setStatus(t),
     onLevel: (lv) => {
       activityPulse = lv;
@@ -483,11 +495,12 @@
     const pref = settings.recognitionProvider || "classic";
     if (pref === "kayock_local") return localStt.available() ? "kayock_local" : "classic";
     if (pref === "auto") {
-      // Prefer classic on iPhone (WebKit) until Local STT proven on-device; Local STT when classic missing
-      const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
-      if (isIOS && classic.available()) return "classic";
+      // Prefer Classic when available (browser STT), then Kayock Local STT.
+      // Local STT remains selectable explicitly; Auto must not trap Windows on
+      // a failing MediaRecorder path when Classic works.
+      if (classic.available()) return "classic";
       if (localStt.available()) return "kayock_local";
-      return classic.available() ? "classic" : "none";
+      return "none";
     }
     return classic.available() ? "classic" : localStt.available() ? "kayock_local" : "none";
   }
@@ -839,20 +852,22 @@
     let ok = false;
     if (activeRecognizer === "kayock_local") {
       ok = await localStt.startPTT();
-      if (ok) {
-        els.micInd.dataset.on = "1";
-        face.setState("listening");
-        setStatus("Listening… (Kayock Local STT — release to send)");
-        // Pointer/touch release handled below; click-only fallback auto-stops after 4s
-        if (ev && ev.type === "click") {
-          setTimeout(() => endPTT(), 4000);
-        }
+      if (!ok && (settings.recognitionProvider || "classic") === "auto" && classic.available()) {
+        activeRecognizer = "classic";
+        ok = classic.startPTT();
       }
     } else {
       ok = classic.startPTT();
-      if (ok) {
-        els.micInd.dataset.on = "1";
-        face.setState("listening");
+    }
+    if (ok) {
+      els.micInd.dataset.on = "1";
+      face.setState("listening");
+      if (activeRecognizer === "kayock_local") {
+        setStatus("Listening… (Kayock Local STT / WAV — release to send)");
+        if (ev && ev.type === "click") {
+          setTimeout(() => endPTT(), 4000);
+        }
+      } else {
         setStatus("Listening… (classic push-to-talk)");
       }
     }
@@ -1015,7 +1030,7 @@
       await refreshSttHealth();
     }
     const lines = [
-      `Version: 1.4.0`,
+      `Version: 1.4.1`,
       `SW expected: ${BUILD.sw_expected}`,
       `SW controlled: ${JSON.stringify(KPCVoice.swInterceptionStatus())}`,
       `Last Local STT corr_id: ${(lastSttProbe && lastSttProbe.corr_id) || localStt.lastCorrId || "—"}`,
@@ -1286,7 +1301,7 @@
   setTranscriptOpen(!!settings.showTranscriptDefault);
 
   if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("/sw.js?v=1.4.0").then((reg) => {
+    navigator.serviceWorker.register("/sw.js?v=1.4.1").then((reg) => {
       reg.update();
     }).catch(() => {});
     if (!sessionStorage.getItem("kpc.sw.cleared.118")) {
@@ -1362,7 +1377,7 @@
     setContinuousListen,
     startPTT,
     sendMessage,
-    version: "1.4.0",
+    version: "1.4.1",
     pipe,
     doPrewarm,
     runMicSelfTest,
