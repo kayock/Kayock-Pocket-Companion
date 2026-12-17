@@ -1,0 +1,620 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Kayock Pocket Companion — Local-first animated AI companion</title>
+    <meta
+      name="description"
+      content="Kayock Pocket Companion v1.1.9 — local-first animated AI companion for iPhone, Android, and desktop. Private mic, camera opt-in, Kayock Local STT, Onyx voice."
+    />
+    <link rel="icon" href="assets/icon-192.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Orbitron:wght@500;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+    <style>
+      :root {
+        --bg0: #050a12;
+        --bg1: #0b1524;
+        --panel: #111e2d;
+        --edge: #253b51;
+        --ink: #e1edf9;
+        --muted: #94a9bf;
+        --accent: #6be6dd;
+        --secondary: #85a7ff;
+        --warm: #ff9e7a;
+        --ok: #7cf0c3;
+        --danger: #ff7a9a;
+        --glow: rgba(107, 230, 221, 0.22);
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html {
+        color-scheme: dark;
+        scroll-behavior: smooth;
+      }
+      body {
+        margin: 0;
+        font: 16px/1.55 "IBM Plex Sans", system-ui, sans-serif;
+        color: var(--ink);
+        background:
+          radial-gradient(1200px 600px at 80% -10%, rgba(133, 167, 255, 0.16), transparent 60%),
+          radial-gradient(900px 500px at 10% 0%, rgba(107, 230, 221, 0.12), transparent 55%),
+          linear-gradient(180deg, var(--bg0), var(--bg1) 40%, #07101c);
+        min-height: 100vh;
+      }
+      a {
+        color: var(--accent);
+        text-decoration: none;
+      }
+      a:hover {
+        text-decoration: underline;
+      }
+      .wrap {
+        width: min(1120px, calc(100% - 2rem));
+        margin: 0 auto;
+      }
+      header.top {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 1rem;
+        padding: 1.1rem 0;
+      }
+      .brand {
+        display: flex;
+        align-items: center;
+        gap: 0.75rem;
+        font-family: Orbitron, sans-serif;
+        letter-spacing: 0.08em;
+        font-weight: 700;
+        font-size: 0.95rem;
+      }
+      .brand img {
+        width: 40px;
+        height: 40px;
+        border-radius: 10px;
+        box-shadow: 0 0 24px var(--glow);
+      }
+      .brand small {
+        display: block;
+        color: var(--muted);
+        font-family: "IBM Plex Sans", sans-serif;
+        letter-spacing: 0.04em;
+        font-weight: 500;
+        font-size: 0.72rem;
+        margin-top: 0.15rem;
+      }
+      nav.topnav {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.85rem;
+        font-size: 0.9rem;
+      }
+      nav.topnav a {
+        color: var(--muted);
+      }
+      nav.topnav a:hover {
+        color: var(--ink);
+      }
+      .hero {
+        display: grid;
+        grid-template-columns: 1.05fr 0.95fr;
+        gap: 2rem;
+        align-items: center;
+        padding: 1.5rem 0 3rem;
+        min-height: min(78vh, 720px);
+      }
+      .eyebrow {
+        font-family: Orbitron, sans-serif;
+        font-size: 0.72rem;
+        letter-spacing: 0.22em;
+        color: var(--accent);
+        text-transform: uppercase;
+        margin-bottom: 0.75rem;
+      }
+      h1 {
+        font-family: Orbitron, sans-serif;
+        font-size: clamp(1.8rem, 4vw, 3rem);
+        line-height: 1.15;
+        margin: 0 0 0.85rem;
+        letter-spacing: 0.04em;
+      }
+      .hero-copy {
+        color: var(--muted);
+        max-width: 36rem;
+        font-size: 1.05rem;
+      }
+      .cta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.75rem;
+        margin-top: 1.4rem;
+      }
+      .btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 0.4rem;
+        border-radius: 999px;
+        padding: 0.78rem 1.2rem;
+        border: 1px solid var(--edge);
+        background: var(--panel);
+        color: var(--ink);
+        font-weight: 600;
+        cursor: pointer;
+        transition: transform 0.18s ease, box-shadow 0.18s ease, border-color 0.18s ease;
+      }
+      .btn:hover {
+        transform: translateY(-1px);
+        text-decoration: none;
+        border-color: var(--accent);
+        box-shadow: 0 8px 28px rgba(0, 0, 0, 0.35);
+      }
+      .btn.primary {
+        background: linear-gradient(135deg, rgba(107, 230, 221, 0.22), rgba(133, 167, 255, 0.18));
+        border-color: rgba(107, 230, 221, 0.55);
+        color: var(--ink);
+      }
+      .meta {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.6rem;
+        margin-top: 1.25rem;
+      }
+      .chip {
+        font-size: 0.78rem;
+        color: var(--muted);
+        border: 1px solid var(--edge);
+        border-radius: 999px;
+        padding: 0.28rem 0.7rem;
+        background: rgba(17, 30, 45, 0.7);
+      }
+      .chip strong {
+        color: var(--ok);
+        font-weight: 600;
+      }
+      .stage {
+        position: relative;
+        border-radius: 28px;
+        overflow: hidden;
+        border: 1px solid var(--edge);
+        background:
+          radial-gradient(circle at 50% 30%, rgba(94, 200, 255, 0.18), transparent 55%),
+          linear-gradient(180deg, #0a1220, #050910);
+        box-shadow: 0 30px 80px rgba(0, 0, 0, 0.45), inset 0 0 60px rgba(107, 230, 221, 0.05);
+        aspect-ratio: 1 / 1.05;
+        max-height: 560px;
+      }
+      .stage canvas {
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+      .stage-controls {
+        position: absolute;
+        left: 0;
+        right: 0;
+        bottom: 0;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.45rem;
+        padding: 0.85rem;
+        background: linear-gradient(transparent, rgba(5, 10, 18, 0.92));
+      }
+      .stage-controls button {
+        border: 1px solid var(--edge);
+        background: rgba(17, 30, 45, 0.85);
+        color: var(--ink);
+        border-radius: 999px;
+        padding: 0.35rem 0.75rem;
+        font-size: 0.78rem;
+        cursor: pointer;
+      }
+      .stage-controls button:hover,
+      .stage-controls button.active {
+        border-color: var(--accent);
+        color: var(--accent);
+      }
+      section {
+        padding: 2.5rem 0;
+      }
+      h2 {
+        font-family: Orbitron, sans-serif;
+        letter-spacing: 0.06em;
+        font-size: 1.25rem;
+        margin: 0 0 0.85rem;
+      }
+      .lead {
+        color: var(--muted);
+        max-width: 46rem;
+        margin-bottom: 1.4rem;
+      }
+      .grid3 {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 1rem;
+      }
+      .grid2 {
+        display: grid;
+        grid-template-columns: 1.1fr 0.9fr;
+        gap: 1.25rem;
+      }
+      .tile {
+        border: 1px solid var(--edge);
+        border-radius: 18px;
+        padding: 1.1rem 1.15rem;
+        background: linear-gradient(180deg, rgba(17, 30, 45, 0.92), rgba(11, 21, 36, 0.8));
+      }
+      .tile h3 {
+        margin: 0 0 0.45rem;
+        font-size: 1rem;
+      }
+      .tile p {
+        margin: 0;
+        color: var(--muted);
+        font-size: 0.92rem;
+      }
+      .shots {
+        display: grid;
+        grid-template-columns: 1.2fr 1fr;
+        gap: 1rem;
+      }
+      .shots figure {
+        margin: 0;
+        border: 1px solid var(--edge);
+        border-radius: 18px;
+        overflow: hidden;
+        background: #0a1220;
+      }
+      .shots img {
+        width: 100%;
+        display: block;
+      }
+      .shots figcaption {
+        padding: 0.7rem 0.9rem;
+        color: var(--muted);
+        font-size: 0.85rem;
+        border-top: 1px solid var(--edge);
+      }
+      .arch {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 0.78rem;
+        line-height: 1.45;
+        white-space: pre;
+        overflow-x: auto;
+        color: #c6d7ea;
+        background: #070d16;
+        border: 1px solid var(--edge);
+        border-radius: 16px;
+        padding: 1rem 1.1rem;
+      }
+      .links {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.65rem;
+      }
+      footer {
+        border-top: 1px solid var(--edge);
+        padding: 2rem 0 3rem;
+        color: var(--muted);
+        font-size: 0.88rem;
+      }
+      .note {
+        border-left: 3px solid var(--accent);
+        padding: 0.6rem 0.9rem;
+        color: var(--muted);
+        background: rgba(107, 230, 221, 0.06);
+        border-radius: 0 12px 12px 0;
+        margin: 1rem 0 0;
+      }
+      @media (max-width: 900px) {
+        .hero,
+        .grid3,
+        .grid2,
+        .shots {
+          grid-template-columns: 1fr;
+        }
+        .hero {
+          min-height: unset;
+          padding-top: 0.5rem;
+        }
+        header.top {
+          flex-direction: column;
+          align-items: flex-start;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        * {
+          transition: none !important;
+          animation: none !important;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <header class="top">
+        <div class="brand">
+          <img src="assets/icon-192.png" alt="Kayock Pocket Companion icon" />
+          <div>
+            KAYOCK
+            <small>Pocket Companion · v1.1.9 stable</small>
+          </div>
+        </div>
+        <nav class="topnav" aria-label="Product">
+          <a href="#demo">Demo</a>
+          <a href="#features">Features</a>
+          <a href="#modes">Modes</a>
+          <a href="#install">Install</a>
+          <a href="#architecture">Architecture</a>
+          <a href="#docs">Docs</a>
+        </nav>
+      </header>
+
+      <section class="hero" id="demo">
+        <div>
+          <div class="eyebrow">Local-first · Face-first · Private by design</div>
+          <h1>Kayock Pocket Companion</h1>
+          <p class="hero-copy">
+            A living animated companion for phones and desktops. Speech, personality, and memory
+            stay on your LAN — with Classic recognition, Kayock Local STT, and Onyx voice when you
+            want them.
+          </p>
+          <div class="cta">
+            <a class="btn primary" id="launchBtn" href="https://github.com/kayock/Kayock-Pocket-Companion#quick-start">Launch Companion</a>
+            <a class="btn" href="https://github.com/kayock/Kayock-Pocket-Companion">GitHub</a>
+            <a class="btn" href="https://github.com/kayock/Kayock-Pocket-Companion/releases/tag/v1.1.9"
+              >Download v1.1.9</a
+            >
+            <a class="btn" id="sdkBtn" href="/">Voice SDK dashboard</a>
+          </div>
+          <div class="meta">
+            <span class="chip"><strong>Verified</strong> iPhone Local STT</span>
+            <span class="chip"><strong>Verified</strong> Windows HTTPS</span>
+            <span class="chip">iOS PCM/WAV · Windows MediaRecorder</span>
+            <span class="chip">Camera opt-in · hardware release</span>
+          </div>
+          <p class="note">
+            This page is a public demo. Interactive face animation runs entirely in your browser —
+            it does not call private LAN services. Launch Companion / Voice SDK links work on your
+            Station network.
+          </p>
+        </div>
+        <div class="stage" aria-label="Interactive companion face demo">
+          <canvas id="face" width="720" height="760"></canvas>
+          <div class="stage-controls" id="emotions"></div>
+        </div>
+      </section>
+
+      <section id="screens">
+        <h2>In the wild</h2>
+        <p class="lead">Screens from the stable v1.1.9 face-first interface.</p>
+        <div class="shots">
+          <figure>
+            <img src="screenshots/companion-face-demo.png" alt="Companion face close-up" />
+            <figcaption>Expressive GPU-composited face with idle life and audio-reactive mouth.</figcaption>
+          </figure>
+          <figure>
+            <img src="screenshots/app-chrome.png" alt="Application chrome with hold-mic control" />
+            <figcaption>Hold-mic PTT, Kayock Local STT, and Desktop mode chrome.</figcaption>
+          </figure>
+        </div>
+      </section>
+
+      <section id="features">
+        <h2>What ships in v1.1.9</h2>
+        <p class="lead">
+          Stable baseline after physical iPhone and Windows acceptance. No cloud account required
+          for the companion shell.
+        </p>
+        <div class="grid3">
+          <article class="tile">
+            <h3>Voice recognition</h3>
+            <p>
+              Classic (device Web Speech), Kayock Local (Station STT), and Auto. iPhone uses
+              PCM→WAV capture; Windows keeps MediaRecorder.
+            </p>
+          </article>
+          <article class="tile">
+            <h3>Voice synthesis</h3>
+            <p>Onyx / Kayock Premium, Device Native, and Hybrid paths via Voice SDK 3.x with production fallback.</p>
+          </article>
+          <article class="tile">
+            <h3>Camera privacy</h3>
+            <p>Explicit opt-in, in-browser processing, and hardware release so iOS stops showing live capture when idle.</p>
+          </article>
+          <article class="tile">
+            <h3>Custom vocabulary</h3>
+            <p>KayockVocab corrections and Whisper initial prompts keep names like Kayock and Samwise intact.</p>
+          </article>
+          <article class="tile">
+            <h3>Personality &amp; memory</h3>
+            <p>Warm companion persona with Station SQLite memory and multi-device sync registration.</p>
+          </article>
+          <article class="tile">
+            <h3>PWA everywhere</h3>
+            <p>Install to iPhone, Android, or desktop home screen. HTTPS required for Safari mic and camera.</p>
+          </article>
+        </div>
+      </section>
+
+      <section id="modes">
+        <h2>Operating modes</h2>
+        <div class="grid2">
+          <div class="grid3" style="grid-template-columns: 1fr 1fr">
+            <article class="tile"><h3>Desktop</h3><p>Full chrome, day use, presence optional.</p></article>
+            <article class="tile"><h3>Bedside</h3><p>Dim OLED-friendly palette, quieter presence, camera forced off.</p></article>
+            <article class="tile"><h3>Portable</h3><p>Compact controls for handheld / travel LAN.</p></article>
+            <article class="tile"><h3>Starship</h3><p>Read-only monitoring aesthetic — no shell execution.</p></article>
+          </div>
+          <aside class="tile">
+            <h3>Verified vs needs more testing</h3>
+            <p>
+              <strong style="color: var(--ok)">Verified:</strong> iPhone Kayock Local STT (PCM/WAV),
+              Windows Local STT over HTTPS, Classic recognition, Onyx TTS, camera opt-in/release,
+              HTTP+HTTPS health 1.1.9, SW <code>kpc-shell-v1.1.9</code>.
+            </p>
+            <p style="margin-top: 0.75rem">
+              <strong style="color: var(--warm)">Additional testing:</strong> long-session continuous
+              listen on iOS, multi-device memory conflict edge cases, Cardputer ADV hardware (docs
+              only), public internet exposure hardening.
+            </p>
+          </aside>
+        </div>
+      </section>
+
+      <section id="architecture">
+        <h2>Local-first architecture</h2>
+        <p class="lead">Browser PWA talks to Station Pocket Companion; STT and TTS reuse existing Kayock services.</p>
+        <pre class="arch" aria-label="Network architecture diagram">
+┌──────────────┐  HTTPS :7475 / HTTP :7474
+│ iPhone / PWA │──────────────────────────┐
+│ Windows / Web│                          ▼
+└──────────────┘               ┌─────────────────────┐
+                               │ Pocket Companion     │
+                               │ FastAPI + PWA shell  │
+                               └──────────┬──────────┘
+                ┌─────────────────────────┼─────────────────────────┐
+                ▼                         ▼                         ▼
+         Ollama (LLM)            Voice SDK :8776              SQLite memory
+                                 (+ Voice :8766)              device sync
+                                          │
+                                          ▼
+                                 Portable Craft STT
+                                 (16 kHz mono WAV / opus)</pre>
+      </section>
+
+      <section id="install">
+        <h2>Installation</h2>
+        <div class="grid3">
+          <article class="tile">
+            <h3>iPhone</h3>
+            <p>
+              Open <code>https://&lt;STATION_LAN&gt;:7475/</code> in Safari → trust cert if needed →
+              Share → Add to Home Screen → allow microphone → set Kayock Local.
+            </p>
+          </article>
+          <article class="tile">
+            <h3>Android</h3>
+            <p>
+              Chrome → HTTPS companion URL → Install app / Add to Home screen → grant mic. Local STT
+              uses MediaRecorder when not on Apple mobile.
+            </p>
+          </article>
+          <article class="tile">
+            <h3>Desktop</h3>
+            <p>
+              Install on Station with <code>./deploy/install.sh</code>, then open HTTP or HTTPS.
+              Windows clients should use the HTTPS origin for parity with iPhone.
+            </p>
+          </article>
+        </div>
+      </section>
+
+      <section id="docs">
+        <h2>Documentation &amp; links</h2>
+        <div class="links">
+          <a class="btn" href="https://github.com/kayock/Kayock-Pocket-Companion/blob/main/docs/INSTALL.md">Installation guide</a>
+          <a class="btn" href="https://github.com/kayock/Kayock-Pocket-Companion/blob/main/docs/IPHONE.md">iPhone HTTPS guide</a>
+          <a class="btn" href="https://github.com/kayock/Kayock-Pocket-Companion/blob/main/docs/ARCHITECTURE.md">Architecture</a>
+          <a class="btn" href="https://github.com/kayock/Kayock-Pocket-Companion/blob/main/docs/API.md">API</a>
+          <a class="btn" href="https://github.com/kayock/Kayock-Pocket-Companion/blob/main/docs/LOCAL_STT.md">Local STT</a>
+          <a class="btn" href="https://github.com/kayock/Kayock-Pocket-Companion/blob/main/docs/VOICE_SDK.md">Voice SDK</a>
+          <a class="btn" href="https://github.com/kayock/Kayock-Pocket-Companion/blob/main/docs/PRIVACY.md">Privacy</a>
+          <a class="btn" href="https://github.com/kayock/Kayock-Pocket-Companion/blob/main/docs/TROUBLESHOOTING.md">Troubleshooting</a>
+          <a class="btn" href="https://github.com/kayock/Kayock-Pocket-Companion/blob/main/docs/CARDPUTER_ADV.md">Cardputer ADV prep</a>
+          <a class="btn" href="https://github.com/kayock/Kayock-Pocket-Companion/blob/main/CHANGELOG.md">Changelog</a>
+          <a class="btn" href="https://github.com/kayock/Kayock-Pocket-Companion">Repository</a>
+          <a class="btn" href="https://github.com/kayock/Kayock-Pocket-Companion/releases">Releases</a>
+        </div>
+        <p class="note">
+          On GitHub Pages, markdown links resolve in the repository tree. On Station, open
+          <code>/product/</code> for this page and <code>/</code> to launch the live companion.
+        </p>
+      </section>
+
+      <footer>
+        Kayock Pocket Companion v1.1.9 · MIT License · Kayock / FOXAI · Stable release after physical
+        iPhone + Windows acceptance · Face demo is client-side only
+      </footer>
+    </div>
+
+    <script src="assets/face.js"></script>
+    <script>
+      (function () {
+        // LAN-aware launch / SDK links without baking private IPs into public HTML
+        const host = location.hostname;
+        const isLocal =
+          host === "localhost" ||
+          host === "127.0.0.1" ||
+          /^10\./.test(host) ||
+          /^192\.168\./.test(host) ||
+          /^172\.(1[6-9]|2\d|3[0-1])\./.test(host);
+        const launch = document.getElementById("launchBtn");
+        const sdk = document.getElementById("sdkBtn");
+        if (isLocal) {
+          launch.href = "/";
+          sdk.href = "http://" + host.replace(/:.*/, "") + ":8776/";
+          if (location.port === "7475" || location.protocol === "https:") {
+            launch.href = "/";
+          }
+        } else {
+          launch.href = "https://github.com/kayock/Kayock-Pocket-Companion#quick-start";
+          sdk.textContent = "Voice SDK (LAN only)";
+          sdk.href = "https://github.com/kayock/Kayock-Pocket-Companion/blob/main/docs/VOICE_SDK.md";
+        }
+
+        const canvas = document.getElementById("face");
+        const face = new CompanionFace(canvas, { quality: "high", brightness: 0.9 });
+        face.start();
+        face.setEmotion("curiosity");
+        const emotions = [
+          "neutral",
+          "happiness",
+          "curiosity",
+          "listening",
+          "thinking",
+          "speaking",
+          "surprise",
+          "sleep",
+        ];
+        const bar = document.getElementById("emotions");
+        emotions.forEach((name) => {
+          const b = document.createElement("button");
+          b.type = "button";
+          b.textContent = name;
+          b.addEventListener("click", () => {
+            [...bar.querySelectorAll("button")].forEach((x) => x.classList.remove("active"));
+            b.classList.add("active");
+            face.setEmotion(name);
+            if (name === "speaking") {
+              let t = 0;
+              const id = setInterval(() => {
+                t += 1;
+                face.setAudioLevel(0.35 + Math.random() * 0.45);
+                if (t > 24) {
+                  clearInterval(id);
+                  face.setAudioLevel(0);
+                }
+              }, 80);
+            } else {
+              face.setAudioLevel(0);
+            }
+          });
+          bar.appendChild(b);
+        });
+        bar.querySelector("button")?.classList.add("active");
+        // Gentle idle gaze drift for presence
+        setInterval(() => {
+          if (face.emotion === "sleep") return;
+          face.setGaze((Math.random() - 0.5) * 0.6, (Math.random() - 0.5) * 0.35);
+        }, 2800);
+      })();
+    </script>
+  </body>
+</html>

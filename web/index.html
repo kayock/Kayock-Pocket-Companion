@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no"
+    />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Pocket" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="theme-color" content="#070b14" />
+    <meta
+      name="description"
+      content="Kayock Pocket Companion — local-first animated AI companion for phones, tablets, and desktop."
+    />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+    <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
+    <link rel="icon" type="image/png" sizes="512x512" href="/icons/icon-512.png" />
+    <link rel="stylesheet" href="/css/app.css?v=1.1.4" />
+    <title>Kayock Pocket Companion</title>
+  </head>
+  <body data-mode="desktop" data-charging="0" data-ui="calm" data-transcript="0" data-subs="1">
+    <div id="app" class="face-first">
+      <main id="stage" aria-label="Companion face">
+        <canvas id="face"></canvas>
+        <video id="camera" playsinline muted></video>
+
+        <div id="subtitle" class="subtitle" aria-live="polite"></div>
+
+        <header id="topbar" class="chrome">
+          <div class="brand">Kayock <span>Pocket</span></div>
+          <div class="indicators" title="Privacy indicators">
+            <div id="micInd" class="ind" data-on="0" title="Microphone"></div>
+            <div id="camInd" class="ind" data-on="0" title="Camera"></div>
+            <div id="netInd" class="ind" data-on="1" title="Network"></div>
+            <div id="clock" aria-live="polite">--:--</div>
+            <div id="modeBadge" class="badge">desktop</div>
+          </div>
+        </header>
+
+        <div id="status" class="chrome status-pill">Starting…</div>
+
+        <button id="transcriptToggle" class="edge-btn chrome" type="button" title="Show chat (swipe up)">
+          ▴ Chat
+        </button>
+        <button id="micDiagToggle" class="edge-btn edge-btn-mic chrome" type="button" title="Microphone diagnostics">
+          Mic
+        </button>
+
+        <aside id="transcriptPanel" class="transcript-panel" aria-hidden="true">
+          <div class="panel-handle" id="panelHandle"></div>
+          <div id="transcript" aria-live="polite"></div>
+        </aside>
+
+        <aside id="micDiag" class="mic-diag-overlay" aria-live="polite" hidden>
+          <div class="mic-diag-sheet">
+            <div class="diag-head">
+              <strong>Mic, camera & latency</strong>
+              <button type="button" data-action="close-diag" aria-label="Close diagnostics">Close</button>
+            </div>
+            <canvas id="micWave" width="640" height="140" aria-label="Live microphone waveform"></canvas>
+            <div class="diag-level" aria-hidden="true"><span></span></div>
+            <pre class="diag-body">Opening…</pre>
+            <pre class="diag-latency">Latency: —</pre>
+            <pre class="diag-stt-trace" id="diagSttTrace">Local STT trace: tap “Local STT test”, speak for 3s.</pre>
+            <div class="diag-actions row">
+              <button type="button" data-action="local-stt-test">Local STT test</button>
+              <button type="button" data-action="reset-mic">Reset microphone</button>
+              <button type="button" data-action="self-test">Mic self-test</button>
+              <button type="button" data-action="cam-off">Camera off</button>
+              <button type="button" data-action="prewarm">Prewarm AI / voice</button>
+            </div>
+            <p class="diag-hint">
+              v1.1.9: iPhone Local STT uses PCM→WAV (Windows keeps MediaRecorder). Same HTTPS host.
+              Local STT test submits through /api/stt only. Confirm Mic diag shows capture mode pcm_wav on iPhone.
+            </p>
+          </div>
+        </aside>
+
+        <footer id="controls" class="chrome controls">
+          <button id="ptt" type="button" aria-label="Push to talk">Hold mic</button>
+          <input
+            id="textInput"
+            type="text"
+            enterkeyhint="send"
+            autocomplete="off"
+            placeholder="Say something…"
+            aria-label="Message"
+          />
+          <button id="sendBtn" type="button">Send</button>
+          <select id="modeSelect" aria-label="Operating mode">
+            <option value="desktop">Desktop</option>
+            <option value="bedside">Bedside</option>
+            <option value="portable">Portable</option>
+            <option value="starship">Starship</option>
+          </select>
+          <button id="listenBtn" type="button" title="Toggle continuous listen">Listen</button>
+          <button id="interruptBtn" type="button">Stop</button>
+          <button id="settingsBtn" type="button">Settings</button>
+        </footer>
+      </main>
+    </div>
+    <script src="/js/kayock-vocab.js?v=1.1.9"></script>
+    <script src="/js/kayock-voice-providers.js?v=1.1.9"></script>
+    <script src="/js/face.js?v=1.1.9"></script>
+    <script src="/js/voice.js?v=1.1.9"></script>
+    <script src="/js/presence.js?v=1.1.9"></script>
+    <script src="/js/latency.js?v=1.1.9"></script>
+    <script src="/js/app.js?v=1.1.9"></script>
+  </body>
+</html>

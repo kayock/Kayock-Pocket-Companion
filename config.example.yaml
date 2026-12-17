@@ -1,0 +1,87 @@
+# Kayock Pocket Companion — example config (copy to data/config.yaml)
+# Do not commit production secrets or private LAN-only notes in public forks.
+
+host: "0.0.0.0"
+port: 7474
+tls_port: 7475
+public_name: "Kayock Pocket Companion"
+
+# LAN URLs advertised to clients (edit for your Station)
+# Replace with your Station LAN address before deploy
+lan_http: "http://127.0.0.1:7474"
+lan_https: "https://127.0.0.1:7475"
+
+auth:
+  # Empty = open LAN (local-first). Set a token to protect settings + memory writes.
+  admin_token: ""
+  require_token_for_chat: false
+
+providers:
+  ollama:
+    base_url: "http://127.0.0.1:11434"
+    # Verified working on Station discovery: qwen2.5:3b, llama3.1:8b-instruct-q2_K
+    default_model: "qwen2.5:3b"
+    # Broken / skip list (discovered failing load on Station)
+    skip_models: ["als-bryce-q4km:latest"]
+    keep_alive: "60m"
+    num_ctx: 2048
+    max_history_messages: 6
+    keepalive_interval_sec: 240
+  llama_cpp:
+    # Optional OpenAI-compatible llama.cpp server — leave empty if unused
+    base_url: ""
+  als:
+    # ALS provider routing — discovered unavailable on Station at build time
+    base_url: ""
+    enabled: false
+  kayock_voice:
+    # Prefer Voice SDK 3.0 (:8776); fall back to production Kayock Voice (:8766)
+    base_url: "http://127.0.0.1:8776"
+    fallback_base_url: "http://127.0.0.1:8766"
+    speak_path: "/speak"
+    health_path: "/api/health"
+    fallback_health_path: "/health"
+    default_voice: "am_onyx"
+    default_speed: 1.0
+  speech_adapter:
+    # OpenAI-compatible adapter (optional)
+    base_url: "http://127.0.0.1:8768"
+    enabled: true
+  stt:
+    # Optional Faster-Whisper OpenAI-compatible STT — browser Web Speech is fallback
+    base_url: ""
+  samwise_mcp:
+    base_url: ""
+    enabled: false
+  samwise_memory:
+    # Prefer local SQLite; optional external memory URL when available
+    base_url: ""
+    enabled: false
+  qdrant:
+    base_url: "http://127.0.0.1:6333"
+    enabled: false
+    collection: "pocket_companion_memory"
+
+companion:
+  name: "Pocket"
+  personality: "warm, curious, concise, playful without being childish"
+  device_sync: true
+  morning_briefing_hour: 7
+  spontaneous_greetings: true
+  spontaneous_minutes: 8
+  quiet_hours_start: 22
+  quiet_hours_end: 7
+  wake_phrase: "Hey Samwise"
+  presence_greetings: true
+  show_subtitles_default: true
+
+animation:
+  default_quality: "high"
+  default_brightness: 0.85
+  burn_in_shift_px: 6
+  burn_in_interval_sec: 120
+
+privacy:
+  camera_local_only: true
+  face_recognition_default: false
+  continuous_listen_default: false

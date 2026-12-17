@@ -1,0 +1,1284 @@
+/**
+ * Kayock Pocket Companion v1.1.9 — iOS Local STT PCM/WAV capture
+ * Classic Web Speech restored from v1.1.2; Windows MediaRecorder unchanged; iPhone uses PCM→WAV.
+ * TTS output mode must never permanently block recognition.
+ * Camera pause/hide/disable must MediaStreamTrack.stop() (iOS indicator).
+ */
+(function () {
+  const STORAGE_KEY = "kpc.v1";
+  const defaults = {
+    deviceId: null,
+    deviceLabel: "",
+    mode: "desktop",
+    model: "",
+    voice: "am_onyx",
+    /** Output: kayock_premium (default, reliable) | hybrid | device_native */
+    voiceMode: "kayock_premium",
+    nativeVoiceURI: "",
+    /** Recognition: classic | kayock_local | auto */
+    recognitionProvider: "classic",
+    vadRmsThreshold: 0.02,
+    personality: "default",
+    quality: "high",
+    brightness: 0.85,
+    continuousListen: false,
+    cameraEnabled: false, // v1.1.4: opt-in; Bedside forces off
+    portableCameraPowerSave: true,
+    gazeTracking: true,
+    faceRecognition: false,
+    /** v1.1.1: wake word OFF by default — was blocking Listen in 1.1.0 */
+    wakeWord: false,
+    /** classic = v1.0 path (default); wake = apply Hey Samwise gate on continuous only */
+    micMode: "classic",
+    colorIris: "#5ec8ff",
+    colorMouth: "#ff7a9a",
+    adminToken: "",
+    showSubtitles: true,
+    showTranscriptDefault: false,
+    spontaneousEnabled: true,
+    spontaneousMinutes: 8,
+    quietHoursStart: 22,
+    quietHoursEnd: 7,
+    presenceGreetings: true,
+  };
+
+  function loadSettings() {
+    try {
+      return Object.assign({}, defaults, JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}"));
+    } catch {
+      return { ...defaults };
+    }
+  }
+  function saveSettings(s) {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(s));
+  }
+  function uuid() {
+    if (crypto.randomUUID) return crypto.randomUUID();
+    return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
+      const r = (Math.random() * 16) | 0;
+      const v = c === "x" ? r : (r & 0x3) | 0x8;
+      return v.toString(16);
+    });
+  }
+
+  const settings = loadSettings();
+  if (!settings.deviceId) {
+    settings.deviceId = uuid();
+    saveSettings(settings);
+  }
+  // One-time migration off broken 1.1.0 defaults (wake-on + dual SR)
+  if (!localStorage.getItem("kpc.mic.migrated.111")) {
+    settings.micMode = "classic";
+    settings.wakeWord = false;
+    saveSettings(settings);
+    localStorage.setItem("kpc.mic.migrated.111", "1");
+  }
+  if (!settings.micMode) settings.micMode = "classic";
+  // v1.1.4: hybrid default caused iPhone mic regressions — prefer Premium unless user chose otherwise
+  if (!localStorage.getItem("kpc.mic.migrated.114")) {
+    settings.voiceMode = "kayock_premium";
+    settings.recognitionProvider = settings.recognitionProvider || "classic";
+    saveSettings(settings);
+    localStorage.setItem("kpc.mic.migrated.114", "1");
+  }
+  // v1.1.7: never silently re-open camera from saved settings (iOS "Camera Recording" dialog)
+  if (!localStorage.getItem("kpc.cam.migrated.117")) {
+    settings.cameraEnabled = false;
+    settings.faceRecognition = false;
+    saveSettings(settings);
+    localStorage.setItem("kpc.cam.migrated.117", "1");
+  }
+  if (!settings.voiceMode) settings.voiceMode = "kayock_premium";
+  if (!settings.recognitionProvider) settings.recognitionProvider = "classic";
+  // Camera remains opt-in only — do not treat stale true as auto-start without gesture
+  settings.cameraEnabled = !!settings.cameraEnabled;
+
+  const els = {
+    canvas: document.getElementById("face"),
+    stage: document.getElementById("stage"),
+    transcript: document.getElementById("transcript"),
+    transcriptPanel: document.getElementById("transcriptPanel"),
+    transcriptToggle: document.getElementById("transcriptToggle"),
+    subtitle: document.getElementById("subtitle"),
+    status: document.getElementById("status"),
+    modeBadge: document.getElementById("modeBadge"),
+    micInd: document.getElementById("micInd"),
+    camInd: document.getElementById("camInd"),
+    netInd: document.getElementById("netInd"),
+    clock: document.getElementById("clock"),
+    ptt: document.getElementById("ptt"),
+    textInput: document.getElementById("textInput"),
+    sendBtn: document.getElementById("sendBtn"),
+    interruptBtn: document.getElementById("interruptBtn"),
+    settingsBtn: document.getElementById("settingsBtn"),
+    modeSelect: document.getElementById("modeSelect"),
+    listenBtn: document.getElementById("listenBtn"),
+    video: document.getElementById("camera"),
+    micDiag: document.getElementById("micDiag"),
+    micDiagToggle: document.getElementById("micDiagToggle"),
+  };
+
+  const face = new CompanionFace(els.canvas, {
+    quality: settings.quality,
+    brightness: settings.brightness,
+    palette: { iris: settings.colorIris, mouth: settings.colorMouth },
+  });
+  face.start();
+
+  let conversationId = uuid();
+  let online = navigator.onLine;
+  let wakeLock = null;
+  let uiTimer = null;
+  let lastSpontaneous = 0;
+  let lastPresenceGreet = 0;
+  let streamAbort = false;
+  let micLevel = 0;
+  let wakeArmed = false;
+  let echoMuted = false;
+  let diagOpen = false;
+  let levelMonitor = null;
+  const pipe = new KPCLatency.PipelineTimer();
+  let lastLatencySnap = null;
+  let activityPulse = 0;
+  let lastSelfTest = null;
+  let lastSttHealth = null;
+  let lastSttProbe = null;
+  const BUILD = { version: "1.1.9", sw_expected: "kpc-shell-v1.1.9" };
+  let llmState = "idle";
+  let activeRecognizer = "classic";
+  let speakSafetyTimer = null;
+  let localStt = null;
+  let lastRecDiag = null;
+  let cameraStats = null;
+
+  function headers() {
+    const h = { "Content-Type": "application/json" };
+    if (settings.adminToken) h["X-KPC-Token"] = settings.adminToken;
+    return h;
+  }
+
+  function setStatus(text) {
+    els.status.textContent = text;
+    updateDiag();
+  }
+
+  function clearSpeakIgnore() {
+    classic.clearIgnore();
+    if (localStt) localStt.clearIgnore();
+  }
+
+  /**
+   * Release camera hardware before mic/STT.
+   * iOS can conflict when a live video track is held during Local STT / MediaRecorder.
+   * Uses track.stop() — not track.enabled=false.
+   */
+  function freeCameraForMic(reason) {
+    if (presence.hasLiveVideo && presence.hasLiveVideo()) {
+      presence.pause(reason || "mic_priority");
+      els.camInd.dataset.on = "0";
+      return true;
+    }
+    if (presence.enabled && !presence.paused) {
+      presence.pause(reason || "mic_priority");
+      els.camInd.dataset.on = "0";
+      return true;
+    }
+    return false;
+  }
+
+  async function restoreCameraAfterMic() {
+    if (!settings.cameraEnabled) return;
+    if (document.visibilityState !== "visible") return;
+    if (presence.hasLiveVideo && presence.hasLiveVideo()) return;
+    const ok = await presence.resume();
+    els.camInd.dataset.on = ok ? "1" : "0";
+  }
+
+  /** Release TTS so mic can start — independent of output provider. */
+  function freeMicForCapture() {
+    try {
+      speech.freeMic();
+    } catch {
+      try {
+        speech.clear();
+      } catch {}
+    }
+    clearTimeout(speakSafetyTimer);
+    echoMuted = false;
+    clearSpeakIgnore();
+    KPCVoice.MicLock.forceRelease();
+    freeCameraForMic("mic_priority");
+  }
+
+  const speech = new KPCVoice.SpeechQueue({
+    headers,
+    voice: settings.voice,
+    onState: (st) => {
+      if (st === "speaking") {
+        face.setState("speaking");
+        // Time-bounded only — NEVER 120s sticky ignore (v1.1.3/1.1.2 hazard with hung TTS)
+        classic.ignoreResultsFor(30000);
+        clearTimeout(speakSafetyTimer);
+        speakSafetyTimer = setTimeout(() => {
+          if (speech.isSpeaking) {
+            console.warn("TTS safety: force free mic after 30s");
+            freeMicForCapture();
+            setStatus("TTS timed out — mic re-enabled");
+          }
+        }, 30000);
+      } else {
+        clearTimeout(speakSafetyTimer);
+        if (!classic.continuousListen && !(localStt && localStt.continuousListen)) {
+          face.setState("idle");
+        } else {
+          face.setState("listening");
+        }
+        // Always clear sticky ignore on idle; echo mute re-applies a short window if needed
+        clearSpeakIgnore();
+        if (speech.echoMuted) {
+          classic.ignoreResultsFor(Math.max(0, speech.echoMuteUntil - Date.now()));
+        }
+      }
+      updateDiag();
+    },
+    onLevel: (lv) => face.setAudioLevel(lv),
+    onSubtitle: (t) => {
+      els.subtitle.textContent = t || "";
+      els.subtitle.classList.toggle("visible", !!t && settings.showSubtitles);
+    },
+    onEchoMute: (on) => {
+      echoMuted = on;
+      if (on) classic.ignoreResultsFor(Math.max(0, speech.echoMuteUntil - Date.now()));
+      else clearSpeakIgnore();
+      updateDiag();
+    },
+    onTiming: (name) => {
+      if (name === "tts_request") pipe.mark("tts_request");
+      if (name === "tts_audio_ready") pipe.mark("tts_audio_ready");
+      if (name === "first_audible") {
+        pipe.mark("first_audible");
+        lastLatencySnap = pipe.finish();
+        reportLatency(lastLatencySnap);
+        const total = lastLatencySnap.total_after_final_ms;
+        if (total != null) {
+          setStatus(
+            total <= 3000
+              ? `Heard you — replied in ${(total / 1000).toFixed(1)}s`
+              : `First audio ${total}ms after final (see Mic diag)`
+          );
+        }
+      }
+      updateDiag();
+    },
+  });
+
+  const wakeGate = new KPCVoice.WakeGate({
+    enabled: settings.micMode === "wake" && settings.wakeWord,
+    onArmed: (on) => {
+      wakeArmed = on;
+      setStatus(on ? "Wake word — go ahead…" : "Listening for wake word…");
+      updateDiag();
+    },
+    onPass: (text) => {
+      sendMessage(text);
+    },
+    onBlocked: () => {
+      // Soft hint only — do not spam
+      updateDiag({ blocked: true });
+    },
+  });
+
+  const classic = new KPCVoice.ClassicRecognizer({
+    onActivate: () => {
+      pipe.startTurn();
+      pipe.mark("mic_activate");
+      // Immediate visual acknowledgment (no second mic session)
+      face.setState("listening");
+      face.setEmotion("curiosity");
+      activityPulse = 0.55;
+      face.setAudioLevel(activityPulse);
+      updateDiag();
+    },
+    onListening: (on) => {
+      els.micInd.dataset.on = on ? "1" : "0";
+      if (on && !speech.isSpeaking) face.setState("listening");
+      else if (!on && !speech.isSpeaking && !classic.continuousListen) face.setState("idle");
+      updateDiag();
+    },
+    onPartial: (t) => {
+      if (!speech.isSpeaking && !speech.echoMuted) {
+        if (!pipe.marks.first_audio) pipe.mark("first_audio");
+        pipe.mark("interim");
+        face.setEmotion("listening");
+        // Proxy VAD from interim growth — avoids getUserMedia during recognition
+        activityPulse = Math.min(1, 0.35 + (t || "").length * 0.04);
+        face.setAudioLevel(activityPulse);
+      }
+      updateDiag();
+    },
+    onFinal: (text, meta) => {
+      if (speech.isSpeaking || speech.echoMuted) {
+        updateDiag({ droppedEcho: text });
+        return;
+      }
+      if (!pipe.marks.first_audio) pipe.mark("first_audio");
+      pipe.mark("final");
+      face.setEmotion("thinking");
+      face.setState("thinking");
+      face.setAudioLevel(0);
+      // PTT always bypasses wake gate
+      if (meta && meta.ptt) {
+        wakeGate.handleFinal(text, { ptt: true });
+        return;
+      }
+      if (settings.micMode === "wake" && settings.wakeWord) {
+        wakeGate.handleFinal(text, { ptt: false });
+      } else {
+        wakeGate.handleFinal(text, { ptt: false, force: true });
+      }
+    },
+    onError: (err) => {
+      updateDiag({ lastError: err });
+    },
+    onStatus: (t) => setStatus(t),
+    onDiag: (d) => {
+      lastRecDiag = d;
+      updateDiag();
+    },
+  });
+
+  localStt = new KPCVoice.LocalSttCapture({
+    headers,
+    sttUrl: "/api/stt",
+    vadRmsThreshold: settings.vadRmsThreshold ?? 0.02,
+    onActivate: () => {
+      pipe.startTurn();
+      pipe.mark("mic_activate");
+      face.setState("listening");
+      face.setEmotion("curiosity");
+      activityPulse = 0.55;
+      face.setAudioLevel(activityPulse);
+      updateDiag();
+    },
+    onListening: (on) => {
+      els.micInd.dataset.on = on ? "1" : "0";
+      if (on && !speech.isSpeaking) face.setState("listening");
+      else if (!on && !speech.isSpeaking) face.setState("idle");
+      updateDiag();
+    },
+    onPartial: (t) => {
+      if (!pipe.marks.first_audio) pipe.mark("first_audio");
+      pipe.mark("interim");
+      updateDiag();
+    },
+    onFinal: (text, meta) => {
+      if (speech.isSpeaking || speech.echoMuted) {
+        updateDiag({ droppedEcho: text });
+        return;
+      }
+      if (!pipe.marks.first_audio) pipe.mark("first_audio");
+      pipe.mark("final");
+      face.setEmotion("thinking");
+      face.setState("thinking");
+      wakeGate.handleFinal(text, { ptt: !!(meta && meta.ptt), force: true });
+    },
+    onError: () => updateDiag(),
+    onStatus: (t) => setStatus(t),
+    onLevel: (lv) => {
+      activityPulse = lv;
+      if (!speech.isSpeaking) face.setAudioLevel(lv);
+    },
+    onDiag: (d) => {
+      lastRecDiag = d;
+      updateDiag();
+    },
+  });
+
+  function resolveRecognitionProvider() {
+    const pref = settings.recognitionProvider || "classic";
+    if (pref === "kayock_local") return localStt.available() ? "kayock_local" : "classic";
+    if (pref === "auto") {
+      // Prefer classic on iPhone (WebKit) until Local STT proven on-device; Local STT when classic missing
+      const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent);
+      if (isIOS && classic.available()) return "classic";
+      if (localStt.available()) return "kayock_local";
+      return classic.available() ? "classic" : "none";
+    }
+    return classic.available() ? "classic" : localStt.available() ? "kayock_local" : "none";
+  }
+
+  // Decay listening mouth/eye energy when not speaking
+  setInterval(() => {
+    if (speech.isSpeaking) return;
+    if (activityPulse > 0.02) {
+      activityPulse *= 0.85;
+      if (!classic.running) face.setAudioLevel(activityPulse);
+    }
+  }, 50);
+
+  const presence = new KPCPresence.PresenceTracker({
+    video: els.video,
+    onPresence: (present, meta) => {
+      if (!settings.presenceGreetings) return;
+      if (present) {
+        face.setEmotion("curiosity");
+        const absent = meta?.absentMs || 0;
+        if (absent > 45000 && Date.now() - lastPresenceGreet > 90000) {
+          lastPresenceGreet = Date.now();
+          if (!inQuietHours() && !speech.isSpeaking) {
+            const line = greetLine();
+            appendTranscript("assistant", line);
+            speech.enqueue(line);
+          }
+        }
+      } else if (settings.mode === "bedside") {
+        face.setState("sleep");
+      }
+    },
+    onGaze: (x, y) => {
+      if (settings.gazeTracking) face.setGaze(x, y);
+    },
+    onStatus: (t) => setStatus(t),
+    onStats: (s) => {
+      cameraStats = s;
+      if (diagOpen) updateDiag();
+    },
+  });
+  presence.gazeTracking = settings.gazeTracking;
+  presence.setPowerSave(!!settings.portableCameraPowerSave && settings.mode === "portable");
+
+  function setTranscriptOpen(open) {
+    document.body.dataset.transcript = open ? "1" : "0";
+    els.transcriptPanel.setAttribute("aria-hidden", open ? "false" : "true");
+  }
+
+  function bumpUI() {
+    document.body.dataset.ui = "active";
+    clearTimeout(uiTimer);
+    uiTimer = setTimeout(() => {
+      if (!els.textInput.matches(":focus") && !diagOpen) document.body.dataset.ui = "calm";
+    }, 4500);
+  }
+
+  function inQuietHours() {
+    const h = new Date().getHours();
+    const a = settings.quietHoursStart | 0;
+    const b = settings.quietHoursEnd | 0;
+    if (a === b) return false;
+    if (a < b) return h >= a && h < b;
+    return h >= a || h < b;
+  }
+
+  function greetLine() {
+    const hour = new Date().getHours();
+    if (hour < 11) return "Hey — good to see you this morning.";
+    if (hour < 17) return "Hey there. I'm right here.";
+    return "Hey. Nice to see you again.";
+  }
+
+  async function api(path, opts = {}) {
+    const res = await fetch(path, {
+      ...opts,
+      headers: { ...headers(), ...(opts.headers || {}) },
+    });
+    if (!res.ok) throw new Error(`${res.status}: ${await res.text()}`);
+    const ct = res.headers.get("content-type") || "";
+    if (ct.includes("application/json")) return res.json();
+    return res;
+  }
+
+  function applyMode(mode) {
+    settings.mode = mode;
+    saveSettings(settings);
+    document.body.dataset.mode = mode;
+    els.modeBadge.textContent = mode;
+    els.modeSelect.value = mode;
+    presence.setPowerSave(!!settings.portableCameraPowerSave && mode === "portable");
+    // Mode changes always release camera hardware; bedside forbids camera
+    if (presence.hasLiveVideo && presence.hasLiveVideo()) {
+      presence.pause("mode_switch");
+      els.camInd.dataset.on = "0";
+    }
+    if (mode === "bedside") {
+      face.setBrightness(Math.min(settings.brightness, 0.45));
+      if (classic.continuousListen) setContinuousListen(false);
+      if (settings.cameraEnabled || presence.enabled) setCameraEnabled(false);
+    } else if (mode === "portable") {
+      face.setQuality("medium");
+      face.setBrightness(settings.brightness);
+    } else if (mode === "starship") {
+      face.setPalette({
+        iris: "#f0a030",
+        irisInner: "#c05010",
+        mouth: "#ffcc66",
+        accent: "#f0a030",
+      });
+      face.setBrightness(settings.brightness);
+      refreshStarship();
+    } else {
+      face.setPalette({ iris: settings.colorIris, mouth: settings.colorMouth });
+      face.setQuality(settings.quality);
+      face.setBrightness(settings.brightness);
+    }
+  }
+
+  function updateClock() {
+    els.clock.textContent = new Date().toLocaleTimeString([], {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  }
+  setInterval(updateClock, 1000);
+  updateClock();
+
+  function appendTranscript(role, text) {
+    const div = document.createElement("div");
+    div.className = `bubble ${role}`;
+    div.textContent = text;
+    els.transcript.appendChild(div);
+    els.transcript.scrollTop = els.transcript.scrollHeight;
+  }
+
+  async function registerDevice() {
+    try {
+      await api("/api/devices/register", {
+        method: "POST",
+        body: JSON.stringify({
+          device_id: settings.deviceId,
+          label: settings.deviceLabel || navigator.platform || "browser",
+          meta: { mode: settings.mode, ua: navigator.userAgent.slice(0, 120), v: "1.1.1" },
+        }),
+      });
+    } catch (e) {
+      console.warn(e);
+    }
+  }
+
+  async function interrupt() {
+    streamAbort = true;
+    freeMicForCapture();
+    try {
+      await api("/api/interrupt", {
+        method: "POST",
+        body: JSON.stringify({ conversation_id: conversationId }),
+      });
+    } catch {}
+    speech.clear();
+    classic.clearIgnore();
+    conversationId = uuid();
+    face.setState(classic.continuousListen ? "listening" : "idle");
+    setStatus("Interrupted");
+    bumpUI();
+    // Resume continuous listen if it was on
+    if (classic.continuousListen) classic.setContinuous(true);
+  }
+
+  /** Phrase-level flush: sentences first; then short clauses — start TTS ASAP. */
+  function flushSpeakable(reply, spokenCursor) {
+    const flushable = reply.slice(spokenCursor);
+    // Complete sentence (allow short acks like "Hi there.")
+    const sent = flushable.match(/^([\s\S]*?[.!?…])(?:\s+|$)/);
+    if (sent && sent[1].trim().split(/\s+/).filter(Boolean).length >= 1) {
+      return { text: sent[1].trim(), advance: sent[0].length };
+    }
+    // Natural comma clause (≥3 words) — was 5; lowers wait for first audible
+    const clause = flushable.match(/^([\s\S]{8,}?,)(?:\s+|$)/);
+    if (clause && clause[1].trim().split(/\s+/).filter(Boolean).length >= 3) {
+      return { text: clause[1].trim(), advance: clause[0].length };
+    }
+    // Long unbroken run (≥36 chars ending on word boundary) — avoid holding entire reply
+    const run = flushable.match(/^([\s\S]{36,}?\s)/);
+    if (run && run[1].trim().split(/\s+/).filter(Boolean).length >= 6) {
+      return { text: run[1].trim(), advance: run[0].length };
+    }
+    return null;
+  }
+
+  async function sendMessage(text) {
+    text = (text || "").trim();
+    if (!text) return;
+    bumpUI();
+    appendTranscript("user", text);
+    els.textInput.value = "";
+    face.setState("thinking");
+    setStatus("Thinking…");
+    conversationId = uuid();
+    streamAbort = false;
+    let spokenCursor = 0;
+    let reply = "";
+    if (!pipe.marks.final) {
+      // Typed message — start timing at send
+      pipe.startTurn();
+      pipe.mark("final");
+    }
+    pipe.mark("llm_request");
+    llmState = "requesting";
+    // v1.1.4: do NOT fire device-native ack here — it blocked iPhone recognition in 1.1.3
+
+    try {
+      const res = await fetch("/api/chat", {
+        method: "POST",
+        headers: headers(),
+        body: JSON.stringify({
+          message: text,
+          device_id: settings.deviceId,
+          mode: settings.mode,
+          model: settings.model || null,
+          stream: true,
+          conversation_id: conversationId,
+        }),
+      });
+      if (!res.ok) throw new Error(await res.text());
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      let bubble = document.createElement("div");
+      bubble.className = "bubble assistant";
+      els.transcript.appendChild(bubble);
+
+      while (true) {
+        if (streamAbort) break;
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        const parts = buf.split("\n\n");
+        buf = parts.pop();
+        for (const block of parts) {
+          const line = block.trim();
+          if (!line.startsWith("data:")) continue;
+          const payload = JSON.parse(line.slice(5).trim());
+          if (payload.type === "delta") {
+            if (!pipe.marks.llm_first_token) {
+              pipe.mark("llm_first_token");
+              llmState = "streaming";
+            }
+            reply += payload.text;
+            bubble.textContent = reply;
+            els.transcript.scrollTop = els.transcript.scrollHeight;
+            let flushed;
+            while ((flushed = flushSpeakable(reply, spokenCursor))) {
+              speech.enqueue(flushed.text);
+              spokenCursor += flushed.advance;
+            }
+          } else if (payload.type === "done") {
+            reply = payload.reply || reply;
+            bubble.textContent = reply;
+          } else if (payload.type === "interrupted") {
+            setStatus("Interrupted");
+          }
+        }
+      }
+      const rest = reply.slice(spokenCursor).trim();
+      if (rest) speech.enqueue(rest);
+      llmState = reply ? "done" : "empty";
+      if (!reply) setStatus("Ready");
+      else if (!pipe.marks.first_audible) setStatus("Speaking…");
+    } catch (e) {
+      console.error(e);
+      llmState = "error";
+      face.setEmotion("sadness");
+      face.setState("idle");
+      appendTranscript("assistant", "I couldn't reach the companion server.");
+      setStatus(String(e.message || e));
+    }
+  }
+
+  function setContinuousListen(on) {
+    settings.continuousListen = !!on;
+    saveSettings(settings);
+    els.listenBtn.dataset.on = on ? "1" : "0";
+    els.listenBtn.textContent = on ? "Listening" : "Listen";
+    wakeGate.setEnabled(settings.micMode === "wake" && settings.wakeWord);
+    freeMicForCapture();
+    activeRecognizer = resolveRecognitionProvider();
+    if (on) {
+      freeCameraForMic("continuous_listen");
+      if (activeRecognizer === "none") {
+        settings.continuousListen = false;
+        saveSettings(settings);
+        els.listenBtn.dataset.on = "0";
+        els.listenBtn.textContent = "Listen";
+        setStatus("Speech recognition unavailable — use Hold mic / text");
+        return;
+      }
+      if (activeRecognizer === "kayock_local") {
+        classic.setContinuous(false);
+        localStt.setContinuous(true);
+        setStatus("Listen on — Kayock Local STT (exclusive capture)");
+      } else {
+        localStt.setContinuous(false);
+        classic.setContinuous(true);
+        if (settings.micMode === "wake" && settings.wakeWord) {
+          setStatus('Listen on — say "Hey Samwise" or use Hold mic (bypasses wake)');
+        } else {
+          setStatus("Listen on — classic recognition (v1.1.2 path)");
+        }
+      }
+    } else {
+      classic.setContinuous(false);
+      localStt.setContinuous(false);
+      if (!speech.isSpeaking) face.setState("idle");
+      setStatus("Ready");
+    }
+    updateDiag();
+  }
+
+  /**
+   * Push-to-talk — user gesture required on iOS.
+   * Always bypasses wake-word. Exactly one capture owner (classic XOR local STT).
+   */
+  async function startPTT(ev) {
+    if (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+    }
+    bumpUI();
+    freeMicForCapture();
+    // Stop the other recognizer so sessions never compete
+    try {
+      classic.stopSession();
+    } catch {}
+    try {
+      localStt.stopSession();
+    } catch {}
+    activeRecognizer = resolveRecognitionProvider();
+    let ok = false;
+    if (activeRecognizer === "kayock_local") {
+      ok = await localStt.startPTT();
+      if (ok) {
+        els.micInd.dataset.on = "1";
+        face.setState("listening");
+        setStatus("Listening… (Kayock Local STT — release to send)");
+        // Pointer/touch release handled below; click-only fallback auto-stops after 4s
+        if (ev && ev.type === "click") {
+          setTimeout(() => endPTT(), 4000);
+        }
+      }
+    } else {
+      ok = classic.startPTT();
+      if (ok) {
+        els.micInd.dataset.on = "1";
+        face.setState("listening");
+        setStatus("Listening… (classic push-to-talk)");
+      }
+    }
+    updateDiag();
+  }
+
+  async function endPTT() {
+    if (activeRecognizer === "kayock_local" && localStt.running) {
+      await localStt.stopPTTAndTranscribe();
+    }
+    // Restore camera only if user explicitly left it enabled
+    setTimeout(() => restoreCameraAfterMic(), 400);
+    updateDiag();
+  }
+
+  async function refreshStarship() {
+    if (settings.mode !== "starship") return;
+    try {
+      const snap = await api("/api/starship/snapshot");
+      setStatus(
+        `LCARS · load ${snap.loadavg["1"].toFixed(2)} · mem ${(
+          (1 - snap.memory_kb.available / Math.max(1, snap.memory_kb.total)) *
+          100
+        ).toFixed(0)}%`
+      );
+    } catch {}
+  }
+  setInterval(refreshStarship, 15000);
+
+  function updateBattery() {
+    if (!navigator.getBattery) return;
+    navigator.getBattery().then((b) => {
+      const apply = () => {
+        document.body.dataset.charging = b.charging ? "1" : "0";
+        if (settings.mode === "portable" && !b.charging && b.level < 0.2) {
+          face.setQuality("low");
+          face.setBrightness(0.4);
+        }
+      };
+      b.addEventListener("chargingchange", apply);
+      b.addEventListener("levelchange", apply);
+      apply();
+    });
+  }
+
+  function syncNet() {
+    online = navigator.onLine;
+    els.netInd.dataset.on = online ? "1" : "0";
+    if (online) {
+      registerDevice();
+      setStatus("Reconnected");
+    } else setStatus("Offline");
+  }
+  window.addEventListener("online", syncNet);
+  window.addEventListener("offline", syncNet);
+
+  async function requestWakeLock() {
+    try {
+      if ("wakeLock" in navigator) wakeLock = await navigator.wakeLock.request("screen");
+    } catch {}
+  }
+
+  // ---- Mic diagnostic overlay (full-screen) ----
+  async function reportLatency(snap) {
+    try {
+      await fetch("/api/latency", {
+        method: "POST",
+        headers: headers(),
+        body: JSON.stringify(snap),
+      });
+    } catch {}
+  }
+
+  async function doPrewarm() {
+    setStatus("Prewarming model + voice…");
+    try {
+      const r = await api("/api/prewarm", { method: "POST", body: "{}" });
+      const o = r.steps?.ollama?.ms;
+      const v = r.steps?.voice?.ms;
+      setStatus(`Prewarm done — LLM ${o ?? "?"}ms, TTS ${v ?? "?"}ms`);
+      updateDiag();
+      return r;
+    } catch (e) {
+      setStatus("Prewarm failed: " + e.message);
+    }
+  }
+
+  async function runMicSelfTest() {
+    setStatus("Mic self-test…");
+    freeMicForCapture();
+    lastSelfTest = await KPCVoice.micSelfTest({ headers, sttUrl: "/api/stt", onProgress: setStatus });
+    setStatus(lastSelfTest.error ? "Self-test error: " + lastSelfTest.error : "Self-test complete");
+    setTimeout(() => restoreCameraAfterMic(), 400);
+    updateDiag({ refreshStt: true });
+    return lastSelfTest;
+  }
+
+  /** Real mic → production /api/stt only (no LLM, no TTS). */
+  async function runLocalSttProbe() {
+    setStatus("Local STT test — speak after the prompt…");
+    freeMicForCapture();
+    lastSttProbe = await KPCVoice.localSttProbe({
+      headers,
+      sttUrl: "/api/stt",
+      onProgress: setStatus,
+      build: BUILD,
+    });
+    const el = document.getElementById("diagSttTrace");
+    if (el) el.textContent = KPCVoice.formatSttProbeReport(lastSttProbe);
+    if (lastSttProbe.ok) {
+      setStatus("Local STT ok: " + (lastSttProbe.response && lastSttProbe.response.text));
+    } else {
+      setStatus("Local STT FAILED corr_id=" + lastSttProbe.corr_id + " — see STT TRACE");
+    }
+    setTimeout(() => restoreCameraAfterMic(), 400);
+    updateDiag({ refreshStt: true });
+    return lastSttProbe;
+  }
+
+  function setCameraEnabled(on) {
+    // Explicit opt-in only — never start from a silent code path without this call
+    settings.cameraEnabled = !!on;
+    saveSettings(settings);
+    if (els.camToggle) els.camToggle.dataset.on = on ? "1" : "0";
+    if (on) {
+      presence.start().then((ok) => {
+        const live = !!(presence.hasLiveVideo && presence.hasLiveVideo());
+        els.camInd.dataset.on = ok && live ? "1" : "0";
+        setStatus(
+          ok && live
+            ? "Camera on (live preview — not recording to disk)"
+            : "Camera unavailable"
+        );
+        updateDiag({ refreshStt: false });
+      });
+    } else {
+      presence.stop();
+      els.camInd.dataset.on = "0";
+      setStatus("Camera off (hardware released — iOS indicator should clear)");
+      updateDiag({ refreshStt: false });
+    }
+  }
+
+  async function refreshSttHealth() {
+    try {
+      lastSttHealth = await api("/api/stt/health");
+    } catch (e) {
+      lastSttHealth = { ok: false, detail: String(e.message || e) };
+    }
+    return lastSttHealth;
+  }
+
+  async function updateDiag(extra) {
+    if (!els.micDiag || els.micDiag.hidden) return;
+    const perm = await KPCVoice.queryMicPermission();
+    const eng = activeRecognizer || resolveRecognitionProvider();
+    const rec = eng === "kayock_local" ? localStt : classic;
+    const cam = cameraStats || presence.stats();
+    if (!lastSttHealth || (extra && extra.refreshStt)) {
+      await refreshSttHealth();
+    }
+    const lines = [
+      `Version: 1.1.9`,
+      `SW expected: ${BUILD.sw_expected}`,
+      `SW controlled: ${JSON.stringify(KPCVoice.swInterceptionStatus())}`,
+      `Last Local STT corr_id: ${(lastSttProbe && lastSttProbe.corr_id) || localStt.lastCorrId || "—"}`,
+      `Mic permission: ${perm}`,
+      `Mic capture: ${rec.running ? "ACTIVE" : "idle"}`,
+      `Recognition provider: ${eng}`,
+      `Local capture mode: ${localStt.captureMode || (KPCVoice.preferPcmWavCapture() ? "pcm_wav (armed)" : "mediarecorder (armed)")}`,
+      `Local mime: ${localStt._mime || "—"}`,
+      `Mic lock: ${KPCVoice.MicLock.owner || "none"}`,
+      `Audio level: ${(micLevel * 100).toFixed(0)}% / peak activity ${(activityPulse * 100).toFixed(0)}%`,
+      `Bytes captured (last STT): ${localStt.lastBytes || 0}`,
+      `STT ms (last): ${localStt.lastSttMs ?? "—"}`,
+      `STT path health: ${lastSttHealth ? JSON.stringify(lastSttHealth).slice(0, 180) : "—"}`,
+      `STT response: ${localStt.lastResponse ? JSON.stringify(localStt.lastResponse).slice(0, 160) : "—"}`,
+      `Original/corrected: ${localStt.lastOriginal || "—"} → ${localStt.lastFinal || "—"}`,
+      `Interim: ${rec.lastInterim || "—"}`,
+      `Final: ${rec.lastFinal || "—"}`,
+      `Echo mute: ${speech.echoMuted || echoMuted ? "YES until " + new Date(speech.echoMuteUntil).toLocaleTimeString() : "no"}`,
+      `TTS speaking: ${speech.isSpeaking ? "yes" : "no"}`,
+      `TTS output mode: ${settings.voiceMode || "kayock_premium"}`,
+      `LLM state: ${llmState}`,
+      `Last mic error: ${rec.lastError || "—"}`,
+      `SpeechRecognition API: ${KPCVoice.hasSpeechRecognition() ? "yes" : "NO"}`,
+      `Local STT available: ${localStt.available() ? "yes" : "no"}`,
+      `Secure context: ${window.isSecureContext ? "yes" : "NO"}`,
+      `--- Camera (liveCapture ≠ recording) ---`,
+      `Setting cameraEnabled: ${settings.cameraEnabled ? "yes" : "no"}`,
+      `Intent enabled: ${cam.enabled ? "yes" : "no"}`,
+      `Paused (hardware released): ${cam.paused ? "yes" : "no"}`,
+      `liveCapture (OS indicator): ${cam.liveCapture || cam.hardwareHeld ? "YES — tracks live" : "no — hardware released"}`,
+      `Track states: ${JSON.stringify(cam.trackStates || [])}`,
+      `Release reason: ${cam.releaseReason || "—"}`,
+      `Recording to disk: ${cam.recordingToDisk || cam.recording ? "YES" : "no (never)"}`,
+      `Network upload frames: ${cam.networkUpload ? "YES" : "no"}`,
+      `Sample rate: ${cam.sampleHz || 0} Hz`,
+      `Samples: ${cam.samples || 0}`,
+      `Ephemeral bytes processed: ${cam.ephemeralBytesProcessed || 0}`,
+      `Persistent camera storage writes: ${cam.persistentStorageWrites || 0}`,
+    ];
+    if (lastSelfTest) {
+      lines.push(`Self-test: ${lastSelfTest.error || "ok"} bytes=${lastSelfTest.bytes} stt=${JSON.stringify(lastSelfTest.stt?.body?.text || lastSelfTest.stt)}`);
+    }
+    if (lastSttProbe) {
+      lines.push(`Local STT probe ok=${lastSttProbe.ok} corr=${lastSttProbe.corr_id} err=${lastSttProbe.error || "—"}`);
+      const tel = document.getElementById("diagSttTrace");
+      if (tel) tel.textContent = KPCVoice.formatSttProbeReport(lastSttProbe);
+    }
+    if (extra && extra.droppedEcho) lines.push(`Dropped (echo): ${extra.droppedEcho}`);
+    if (extra && extra.blocked) lines.push("Wake gate blocked non-wake utterance");
+    if (lastRecDiag) lines.push(`Engine diag: ${JSON.stringify(lastRecDiag).slice(0, 200)}`);
+    els.micDiag.querySelector(".diag-body").textContent = lines.join("\n");
+    const lat = els.micDiag.querySelector(".diag-latency");
+    if (lat) {
+      const snap = lastLatencySnap || pipe.snapshot();
+      if (snap && snap.bottlenecks && snap.bottlenecks.length) {
+        lat.textContent =
+          "Latency marks (ms from turn start):\n" +
+          JSON.stringify(snap.marks, null, 0) +
+          "\nBottlenecks:\n" +
+          snap.bottlenecks.map((b) => `  ${b.label}: ${b.ms}ms`).join("\n") +
+          (snap.total_after_final_ms != null
+            ? `\nTOTAL after final → first audio: ${snap.total_after_final_ms}ms`
+            : "");
+      } else {
+        lat.textContent = "Latency: speak once to capture a full pipeline sample.";
+      }
+    }
+  }
+
+  function setDiagOpen(open) {
+    diagOpen = !!open;
+    document.body.dataset.diag = open ? "1" : "0";
+    if (!els.micDiag) return;
+    if (open) {
+      els.micDiag.hidden = false;
+      bumpUI();
+      document.body.dataset.ui = "active";
+      updateDiag({ refreshStt: true });
+      const wave = document.getElementById("micWave");
+      if (wave) {
+        wave.width = Math.min(640, Math.floor(wave.clientWidth * (window.devicePixelRatio || 1)) || 640);
+      }
+      if (!levelMonitor) {
+        levelMonitor = new KPCVoice.MicLevelMonitor({
+          onLevel: (lv) => {
+            micLevel = lv;
+            const bar = els.micDiag.querySelector(".diag-level > span");
+            if (bar) bar.style.width = `${Math.round(lv * 100)}%`;
+            // Eyes react to diag meter only while overlay open (not during PTT)
+            if (diagOpen && !classic.running && !speech.isSpeaking) {
+              face.setAudioLevel(lv);
+            }
+          },
+          onFrame: (data, lv) => {
+            const wave = document.getElementById("micWave");
+            if (wave && diagOpen) KPCVoice.drawWaveform(wave, data, lv);
+          },
+          onError: (e) => {
+            classic.lastError = e;
+            updateDiag();
+          },
+        });
+        levelMonitor.start().then(() => updateDiag());
+      }
+    } else {
+      els.micDiag.hidden = true;
+      if (levelMonitor) {
+        levelMonitor.stop();
+        levelMonitor = null;
+      }
+      if (!speech.isSpeaking) face.setAudioLevel(0);
+    }
+  }
+
+  setInterval(() => {
+    if (diagOpen) updateDiag();
+  }, 500);
+
+  // Spontaneous personality (unchanged)
+  setInterval(() => {
+    if (!settings.spontaneousEnabled || !online) return;
+    if (inQuietHours()) return;
+    if (speech.isSpeaking) return;
+    if (document.hidden) return;
+    const mins = Math.max(2, settings.spontaneousMinutes || 8);
+    if (Date.now() - lastSpontaneous < mins * 60 * 1000) return;
+    if (Math.random() > 0.35) return;
+    lastSpontaneous = Date.now();
+    const lines = [
+      "Just checking in. I'm still here.",
+      "Hmm… quiet moment. I like these.",
+      settings.wakeWord && settings.micMode === "wake"
+        ? "If you want to talk, say Hey Samwise — or hold the mic."
+        : "Hold the mic when you want to talk.",
+      "I blinked. Did you see that?",
+    ];
+    const line = lines[(Math.random() * lines.length) | 0];
+    face.setEmotion(Math.random() < 0.5 ? "curiosity" : "happiness");
+    appendTranscript("assistant", line);
+    if (settings.showSubtitles) {
+      els.subtitle.textContent = line;
+      els.subtitle.classList.add("visible");
+      setTimeout(() => els.subtitle.classList.remove("visible"), 4000);
+    }
+    if (Math.random() < 0.55) speech.enqueue(line);
+  }, 60000);
+
+  // Swipe gestures
+  let touchStartY = 0;
+  let touchStartX = 0;
+  els.stage.addEventListener(
+    "touchstart",
+    (e) => {
+      touchStartY = e.changedTouches[0].clientY;
+      touchStartX = e.changedTouches[0].clientX;
+      bumpUI();
+    },
+    { passive: true }
+  );
+  els.stage.addEventListener(
+    "touchend",
+    (e) => {
+      const dy = e.changedTouches[0].clientY - touchStartY;
+      const dx = e.changedTouches[0].clientX - touchStartX;
+      const landscape = window.matchMedia("(orientation: landscape)").matches;
+      if (landscape && Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy)) {
+        setTranscriptOpen(dx < 0);
+      } else if (!landscape && Math.abs(dy) > 60 && Math.abs(dy) > Math.abs(dx)) {
+        setTranscriptOpen(dy < 0);
+      }
+    },
+    { passive: true }
+  );
+
+  els.transcriptToggle.addEventListener("click", () => {
+    setTranscriptOpen(document.body.dataset.transcript !== "1");
+    bumpUI();
+  });
+  els.panelHandle = document.getElementById("panelHandle");
+  els.panelHandle?.addEventListener("click", () => setTranscriptOpen(false));
+
+  // Critical: bind PTT with multiple gesture events for iOS Safari
+  els.ptt.addEventListener("pointerdown", startPTT);
+  els.ptt.addEventListener("touchstart", startPTT, { passive: false });
+  els.ptt.addEventListener("pointerup", endPTT);
+  els.ptt.addEventListener("pointercancel", endPTT);
+  els.ptt.addEventListener("touchend", endPTT);
+  els.ptt.addEventListener("click", startPTT);
+  // Immediate camera off control (chrome)
+  if (!document.getElementById("camToggle")) {
+    const btn = document.createElement("button");
+    btn.id = "camToggle";
+    btn.type = "button";
+    btn.className = "edge-btn edge-btn-cam chrome";
+    btn.title = "Camera on/off (local only — never records by default)";
+    btn.textContent = "Cam";
+    btn.dataset.on = settings.cameraEnabled ? "1" : "0";
+    btn.addEventListener("click", () => setCameraEnabled(els.camInd.dataset.on !== "1"));
+    (els.micDiagToggle && els.micDiagToggle.parentNode || document.getElementById("stage")).insertBefore(
+      btn,
+      els.micDiagToggle || null
+    );
+    els.camToggle = btn;
+  } else {
+    els.camToggle = document.getElementById("camToggle");
+    els.camToggle.addEventListener("click", () =>
+      setCameraEnabled(!(presence.enabled && !presence.paused))
+    );
+  }
+
+  els.sendBtn.addEventListener("click", () => sendMessage(els.textInput.value));
+  els.textInput.addEventListener("keydown", (e) => {
+    bumpUI();
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      sendMessage(els.textInput.value);
+    }
+  });
+  els.interruptBtn.addEventListener("click", interrupt);
+  els.settingsBtn.addEventListener("click", () => {
+    location.href = "/settings";
+  });
+  els.modeSelect.addEventListener("change", () => applyMode(els.modeSelect.value));
+  els.listenBtn.addEventListener("click", () => {
+    setContinuousListen(els.listenBtn.dataset.on !== "1");
+    bumpUI();
+  });
+  els.micDiagToggle?.addEventListener("click", () => {
+    setDiagOpen(!!els.micDiag?.hidden);
+    bumpUI();
+  });
+  els.micDiag?.querySelector("[data-action=reset-mic]")?.addEventListener("click", () => {
+    freeMicForCapture();
+    classic.reset();
+    localStt.reset();
+    if (settings.continuousListen) setContinuousListen(true);
+    updateDiag();
+  });
+  els.micDiag?.querySelector("[data-action=self-test]")?.addEventListener("click", () => {
+    runMicSelfTest();
+  });
+  els.micDiag?.querySelector("[data-action=local-stt-test]")?.addEventListener("click", () => {
+    runLocalSttProbe();
+  });
+  els.micDiag?.querySelector("[data-action=cam-off]")?.addEventListener("click", () => {
+    setCameraEnabled(false);
+  });
+  els.micDiag?.querySelector("[data-action=close-diag]")?.addEventListener("click", () => {
+    setDiagOpen(false);
+  });
+  els.micDiag?.querySelector("[data-action=prewarm]")?.addEventListener("click", () => {
+    doPrewarm();
+  });
+
+  els.stage.addEventListener("pointerdown", (e) => {
+    if (e.target.closest(".chrome") || e.target.closest(".transcript-panel") || e.target.closest("#micDiag"))
+      return;
+    const rect = els.stage.getBoundingClientRect();
+    face.poke((e.clientX - rect.left) / rect.width, (e.clientY - rect.top) / rect.height);
+    bumpUI();
+  });
+  ["pointermove", "keydown"].forEach((ev) =>
+    window.addEventListener(ev, bumpUI, { passive: true })
+  );
+
+  document.body.dataset.subs = settings.showSubtitles ? "1" : "0";
+  setTranscriptOpen(!!settings.showTranscriptDefault);
+
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("/sw.js?v=1.1.9").then((reg) => {
+      reg.update();
+    }).catch(() => {});
+    if (!sessionStorage.getItem("kpc.sw.cleared.118")) {
+      caches.keys().then((keys) =>
+        Promise.all(keys.filter((k) => k.startsWith("kpc-shell")).map((k) => caches.delete(k)))
+      );
+      sessionStorage.setItem("kpc.sw.cleared.118", "1");
+    }
+  }
+
+  applyMode(settings.mode);
+  syncNet();
+  updateBattery();
+  requestWakeLock();
+  registerDevice();
+  bumpUI();
+  setTimeout(() => {
+    if (!diagOpen) document.body.dataset.ui = "calm";
+  }, 5000);
+
+  (async () => {
+    // v1.1.7: never auto-start camera on load (opt-in via Cam button only)
+    if (presence.hasLiveVideo && presence.hasLiveVideo()) presence.stop();
+    else presence.stop();
+    els.camInd.dataset.on = "0";
+    if (els.camToggle) els.camToggle.dataset.on = "0";
+    // Keep saved preference false after migration; do not reopen from stale true
+    if (settings.cameraEnabled) {
+      settings.cameraEnabled = false;
+      saveSettings(settings);
+    }
+    if (settings.continuousListen) setContinuousListen(true);
+    const greetedKey = "kpc.greeted." + new Date().toDateString();
+    if (!sessionStorage.getItem(greetedKey) && !inQuietHours()) {
+      sessionStorage.setItem(greetedKey, "1");
+      const line = "Hey — Pocket is here. Hold mic to talk, or open Mic diag if needed.";
+      appendTranscript("assistant", line);
+      face.setEmotion("curiosity");
+    }
+    updateDiag();
+  })();
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      requestWakeLock();
+      if (settings.continuousListen) {
+        const eng = resolveRecognitionProvider();
+        if (eng === "kayock_local") localStt.setContinuous(true);
+        else classic.setContinuous(true);
+      }
+      // Only resume camera if user explicitly left it on
+      if (settings.cameraEnabled) presence.resume();
+    } else {
+      classic.stopSession();
+      localStt.stopSession();
+      els.micInd.dataset.on = "0";
+      // Full hardware release (track.stop) — clears iOS camera indicator
+      if (presence.enabled || (presence.hasLiveVideo && presence.hasLiveVideo())) {
+        presence.pause("tab_hidden");
+        els.camInd.dataset.on = "0";
+      }
+    }
+  });
+
+  window.KPC = {
+    settings,
+    saveSettings,
+    face,
+    speech,
+    classic,
+    wakeGate,
+    presence,
+    setContinuousListen,
+    startPTT,
+    sendMessage,
+    version: "1.1.9",
+    pipe,
+    doPrewarm,
+    runMicSelfTest,
+    runLocalSttProbe,
+    setCameraEnabled,
+    freeCameraForMic,
+    localStt,
+  };
+
+  // Background prewarm after first paint (does not touch SpeechRecognition)
+  setTimeout(() => {
+    doPrewarm().catch(() => {});
+  }, 2500);
+})();

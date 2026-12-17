@@ -1,0 +1,16 @@
+{
+  "at": "2026-12-16T22:52:55",
+  "audit": {
+    "continuous_recording": false,
+    "persistent_frame_storage_default": false,
+    "network_frame_upload": false,
+    "sampling": "1Hz presence / ~5Hz gaze; portable power-save slower; paused when hidden",
+    "mic_interference": "Camera uses video-only getUserMedia; mic lock is separate (classic XOR local STT)"
+  },
+  "data_dir_files_before": 3,
+  "note": "Sustained camera operation is client-side; Station disk growth from frames must remain zero. No camera bitmap files exist under data/.",
+  "measured_stt_proxy_ms": 1183.9,
+  "measured_speak_ok": true,
+  "physical_iphone": "REQUIRED acceptance gate \u2014 not completed in this deploy",
+  "media_files_in_data": []
+}

@@ -1,0 +1,23 @@
+{
+  "date": "2026-12-16",
+  "version": "1.1.5",
+  "physical_report_ms": 14825,
+  "diagnosis": "Ollama cold load and/or long chat history CPU prefill; not mic/face",
+  "before_station": {
+    "chat_cold_ms": 32031,
+    "chat_full_history_first_token_ms": 30611,
+    "chat_short_context_first_token_ms": 1377,
+    "tts_ms": 1035
+  },
+  "after_station_warm": {
+    "chat_first_token_ms": [2389, 3255, 3577],
+    "tts_ms": 661,
+    "est_final_to_first_audio_ms": 3050
+  },
+  "repairs": [
+    "ollama keep_alive 60m + keepalive loop",
+    "history max 6 + num_ctx 2048 + turn truncation",
+    "aggressive phrase flush",
+    "prewarm keep_alive"
+  ]
+}

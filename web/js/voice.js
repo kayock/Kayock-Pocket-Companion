@@ -1,0 +1,1658 @@
+/**
+ * Voice pipeline v1.1.9 — iOS Local STT capture (PCM/WAV) + diagnostics
+ *
+ * Restored classic single-session Web Speech from known-good v1.1.2.
+ * TTS providers must never permanently block recognition.
+ * Local STT: Windows keeps MediaRecorder; iPhone uses PCM→WAV (Safari MP4 MediaRecorder is unreliable).
+ * Shared KayockVocab corrections preserve original_text for diagnostics.
+ */
+(function (global) {
+  const WAKE_PATTERNS = [
+    /hey\s*samwise/i,
+    /hey\s*sam\s*wise/i,
+    /hey\s*sam\s*ways/i,
+    /hey\s*pocket/i,
+  ];
+
+  function applyVocab(text) {
+    if (global.KayockVocab && typeof global.KayockVocab.correctTranscript === "function") {
+      return global.KayockVocab.correctTranscript(text);
+    }
+    return { original_text: text || "", text: (text || "").trim(), corrected: false, corrections: [] };
+  }
+
+  function isAppleMobile() {
+    const ua = navigator.userAgent || "";
+    const iOS = /iPad|iPhone|iPod/.test(ua);
+    const iPadOS = navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1;
+    return iOS || iPadOS;
+  }
+
+  function isSafariLike() {
+    const ua = navigator.userAgent || "";
+    return /Safari/i.test(ua) && !/Chrome|Chromium|Edg|Firefox|CriOS|FxiOS/i.test(ua);
+  }
+
+  /** Prefer PCM/WAV on iPhone/iPad — Safari MediaRecorder audio/mp4 often yields empty/corrupt blobs. */
+  function preferPcmWavCapture() {
+    return isAppleMobile() || (isSafariLike() && /Mobile|iPhone|iPad/i.test(navigator.userAgent || ""));
+  }
+
+  function encodeWavMono16(float32Arrays, inputSampleRate, outSampleRate) {
+    // Concatenate
+    let total = 0;
+    for (const a of float32Arrays) total += a.length;
+    const merged = new Float32Array(total);
+    let off = 0;
+    for (const a of float32Arrays) {
+      merged.set(a, off);
+      off += a.length;
+    }
+    // Resample if needed (simple linear)
+    let samples = merged;
+    if (inputSampleRate !== outSampleRate && inputSampleRate > 0) {
+      const ratio = inputSampleRate / outSampleRate;
+      const n = Math.max(1, Math.floor(merged.length / ratio));
+      const out = new Float32Array(n);
+      for (let i = 0; i < n; i++) {
+        const src = i * ratio;
+        const i0 = Math.floor(src);
+        const i1 = Math.min(merged.length - 1, i0 + 1);
+        const f = src - i0;
+        out[i] = merged[i0] * (1 - f) + merged[i1] * f;
+      }
+      samples = out;
+    }
+    const numSamples = samples.length;
+    const buffer = new ArrayBuffer(44 + numSamples * 2);
+    const view = new DataView(buffer);
+    const writeStr = (o, s) => {
+      for (let i = 0; i < s.length; i++) view.setUint8(o + i, s.charCodeAt(i));
+    };
+    writeStr(0, "RIFF");
+    view.setUint32(4, 36 + numSamples * 2, true);
+    writeStr(8, "WAVE");
+    writeStr(12, "fmt ");
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true); // PCM
+    view.setUint16(22, 1, true); // mono
+    view.setUint32(24, outSampleRate, true);
+    view.setUint32(28, outSampleRate * 2, true);
+    view.setUint16(32, 2, true);
+    view.setUint16(34, 16, true);
+    writeStr(36, "data");
+    view.setUint32(40, numSamples * 2, true);
+    let o = 44;
+    for (let i = 0; i < numSamples; i++) {
+      let s = Math.max(-1, Math.min(1, samples[i]));
+      view.setInt16(o, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+      o += 2;
+    }
+    return new Blob([buffer], { type: "audio/wav" });
+  }
+
+  /**
+   * iOS-safe capture: ScriptProcessor/AudioWorklet → 16 kHz mono WAV.
+   * Avoids Safari MediaRecorder audio/mp4 incomplete/corrupt containers.
+   */
+  class PcmWavRecorder {
+    constructor() {
+      this.stream = null;
+      this.ctx = null;
+      this.node = null;
+      this.source = null;
+      this.chunks = [];
+      this.inputRate = 48000;
+      this.running = false;
+      this.peak = 0;
+      this.mode = "none";
+      this.startedAt = 0;
+    }
+
+    async start(stream) {
+      this.stream = stream;
+      this.chunks = [];
+      this.peak = 0;
+      this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+      this.inputRate = this.ctx.sampleRate || 48000;
+      this.source = this.ctx.createMediaStreamSource(stream);
+      if (this.ctx.state === "suspended") await this.ctx.resume();
+
+      // Prefer ScriptProcessor for widest iOS Safari support (AudioWorklet module load is fragile offline)
+      const bufferSize = 4096;
+      const proc = this.ctx.createScriptProcessor(bufferSize, 1, 1);
+      proc.onaudioprocess = (ev) => {
+        if (!this.running) return;
+        const input = ev.inputBuffer.getChannelData(0);
+        const copy = new Float32Array(input.length);
+        copy.set(input);
+        this.chunks.push(copy);
+        let sum = 0;
+        for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
+        const rms = Math.sqrt(sum / input.length);
+        this.peak = Math.max(this.peak, Math.min(1, rms * 4));
+      };
+      // Must connect to destination (or silent gain) or Safari may not fire process events
+      const mute = this.ctx.createGain();
+      mute.gain.value = 0;
+      this.source.connect(proc);
+      proc.connect(mute);
+      mute.connect(this.ctx.destination);
+      this.node = proc;
+      this.mode = "script_processor";
+      this.running = true;
+      this.startedAt = performance.now();
+      return true;
+    }
+
+    async stop() {
+      this.running = false;
+      const duration_ms = Math.round(performance.now() - (this.startedAt || performance.now()));
+      try {
+        if (this.node) this.node.disconnect();
+      } catch {}
+      try {
+        if (this.source) this.source.disconnect();
+      } catch {}
+      const blob = encodeWavMono16(this.chunks, this.inputRate, 16000);
+      const peak = this.peak;
+      const frames = this.chunks.reduce((n, a) => n + a.length, 0);
+      if (this.ctx) {
+        try {
+          await this.ctx.close();
+        } catch {}
+      }
+      this.ctx = null;
+      this.node = null;
+      this.source = null;
+      this.chunks = [];
+      return {
+        blob,
+        mime: "audio/wav",
+        filename: "pocket-ptt.wav",
+        bytes: blob.size,
+        duration_ms,
+        peak,
+        frames,
+        inputRate: this.inputRate,
+        mode: this.mode,
+      };
+    }
+  }
+
+  /** MediaRecorder stop that waits for final dataavailable (Safari often fires after onstop). */
+  function stopMediaRecorderToBlob(recorder, chunks, mime) {
+    return new Promise((resolve) => {
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        resolve(new Blob(chunks, { type: mime || recorder.mimeType || "audio/webm" }));
+      };
+      // Replace handler — do not chain previous (avoids double-push into chunks)
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size) chunks.push(ev.data);
+        if (recorder.state === "inactive") finish();
+      };
+      recorder.onstop = () => {
+        setTimeout(finish, 120);
+      };
+      try {
+        if (recorder.state === "recording") {
+          try {
+            recorder.requestData();
+          } catch {}
+          recorder.stop();
+        } else {
+          finish();
+        }
+      } catch {
+        finish();
+      }
+      setTimeout(finish, 1500);
+    });
+  }
+
+  function splitSentences(text) {
+    const t = (text || "").replace(/\s+/g, " ").trim();
+    if (!t) return [];
+    const parts = t.match(/[^.!?…]+[.!?…]+|[^.!?…]+$/g) || [t];
+    return parts.map((s) => s.trim()).filter(Boolean);
+  }
+
+  function hasSpeechRecognition() {
+    return !!(window.SpeechRecognition || window.webkitSpeechRecognition);
+  }
+
+  class SpeechQueue {
+    constructor({ headers, voice, onState, onLevel, onSubtitle, onEchoMute, onTiming }) {
+      this.headers = headers;
+      this.voice = voice || "am_onyx";
+      this.onState = onState || (() => {});
+      this.onLevel = onLevel || (() => {});
+      this.onSubtitle = onSubtitle || (() => {});
+      this.onEchoMute = onEchoMute || (() => {});
+      this.onTiming = onTiming || (() => {});
+      this.queue = [];
+      this.playing = false;
+      this.audioCtx = null;
+      this._gen = 0;
+      /** Epoch ms — ignore mic results until this time (echo hangover). */
+      this.echoMuteUntil = 0;
+      this._firstAudibleMarked = false;
+    }
+
+    setVoice(v) {
+      this.voice = v || "am_onyx";
+    }
+
+    get isSpeaking() {
+      return this.playing;
+    }
+
+    get echoMuted() {
+      return Date.now() < this.echoMuteUntil;
+    }
+
+    /** Short post-TTS mute only — never permanent. */
+    armEchoMute(ms) {
+      const until = Date.now() + Math.max(0, ms || 450);
+      this.echoMuteUntil = Math.max(this.echoMuteUntil, until);
+      this.onEchoMute(true, this.echoMuteUntil);
+      clearTimeout(this._echoTimer);
+      this._echoTimer = setTimeout(() => {
+        if (!this.echoMuted) this.onEchoMute(false, 0);
+      }, ms + 30);
+    }
+
+    clearEchoMute() {
+      this.echoMuteUntil = 0;
+      clearTimeout(this._echoTimer);
+      this.onEchoMute(false, 0);
+    }
+
+    clear() {
+      this._gen++;
+      this.queue = [];
+      this.playing = false;
+      this._firstAudibleMarked = false;
+      this.clearEchoMute();
+      this.onLevel(0);
+      this.onSubtitle("");
+      try {
+        if (global.speechSynthesis) speechSynthesis.cancel();
+      } catch {}
+      if (this.audioCtx) {
+        try {
+          this.audioCtx.close();
+        } catch {}
+        this.audioCtx = null;
+      }
+      // Always release speaking state so mic ignore cannot stick
+      this.onState("idle");
+    }
+
+    /** Hard-stop playback for mic takeover (PTT / Listen / Local STT). */
+    freeMic() {
+      this.clear();
+    }
+
+    enqueue(text) {
+      const parts = splitSentences(text);
+      if (!parts.length) return;
+      if (!this.queue.length && !this.playing) this._firstAudibleMarked = false;
+      for (const s of parts) this.queue.push(s);
+      this.onTiming("tts_enqueue", { text: parts[0], queued: this.queue.length });
+      if (!this.playing) this._pump();
+    }
+
+    async _pump() {
+      if (this.playing) return;
+      const gen = this._gen;
+      while (this.queue.length && gen === this._gen) {
+        const sentence = this.queue.shift();
+        this.playing = true;
+        this.onState("speaking");
+        this.onSubtitle(sentence);
+        this.onTiming("tts_request", { text: sentence });
+        try {
+          await this._speakOne(sentence, gen);
+        } catch (e) {
+          console.warn("TTS", e);
+          await this._browserFallback(sentence, gen);
+        }
+        // Brief mute so recognition does not ingest tail of playback
+        if (gen === this._gen) this.armEchoMute(450);
+      }
+      if (gen === this._gen) {
+        this.playing = false;
+        this.onLevel(0);
+        this.onSubtitle("");
+        this.onState("idle");
+      }
+    }
+
+    async _speakOne(text, gen) {
+      const res = await fetch("/api/speak", {
+        method: "POST",
+        headers: this.headers(),
+        body: JSON.stringify({ text, voice: this.voice }),
+      });
+      if (!res.ok) throw new Error("TTS " + res.status);
+      const buf = await res.arrayBuffer();
+      this.onTiming("tts_audio_ready", { bytes: buf.byteLength });
+      if (gen !== this._gen) return;
+      if (!this.audioCtx) {
+        this.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      }
+      if (this.audioCtx.state === "suspended") await this.audioCtx.resume();
+      const audioBuf = await this.audioCtx.decodeAudioData(buf.slice(0));
+      if (gen !== this._gen) return;
+      await new Promise((resolve) => {
+        const src = this.audioCtx.createBufferSource();
+        const analyser = this.audioCtx.createAnalyser();
+        analyser.fftSize = 256;
+        src.buffer = audioBuf;
+        src.connect(analyser);
+        analyser.connect(this.audioCtx.destination);
+        const data = new Uint8Array(analyser.frequencyBinCount);
+        let ended = false;
+        src.onended = () => {
+          ended = true;
+          resolve();
+        };
+        src.start();
+        if (!this._firstAudibleMarked) {
+          this._firstAudibleMarked = true;
+          this.onTiming("first_audible");
+        }
+        const tick = () => {
+          if (ended || gen !== this._gen) return;
+          analyser.getByteTimeDomainData(data);
+          let sum = 0;
+          for (let i = 0; i < data.length; i++) {
+            const v = (data[i] - 128) / 128;
+            sum += v * v;
+          }
+          this.onLevel(Math.min(1, Math.sqrt(sum / data.length) * 3));
+          requestAnimationFrame(tick);
+        };
+        tick();
+      });
+    }
+
+    _browserFallback(text, gen) {
+      return new Promise((resolve) => {
+        if (!("speechSynthesis" in window)) return resolve();
+        let done = false;
+        const finish = () => {
+          if (done) return;
+          done = true;
+          resolve();
+        };
+        const u = new SpeechSynthesisUtterance(text);
+        u.onend = finish;
+        u.onerror = finish;
+        // Hard timeout — native TTS must never leave playing=true forever (iOS hang)
+        setTimeout(finish, 8000);
+        if (gen !== this._gen) return finish();
+        try {
+          speechSynthesis.speak(u);
+        } catch {
+          finish();
+        }
+      });
+    }
+  }
+
+  /**
+   * v1.0-compatible single SpeechRecognition owner.
+   * PTT and continuous share one instance — required on iOS.
+   */
+  class ClassicRecognizer {
+    constructor({ onListening, onPartial, onFinal, onError, onStatus, onDiag, onActivate }) {
+      this.onListening = onListening || (() => {});
+      this.onPartial = onPartial || (() => {});
+      this.onFinal = onFinal || (() => {});
+      this.onError = onError || (() => {});
+      this.onStatus = onStatus || (() => {});
+      this.onDiag = onDiag || (() => {});
+      this.onActivate = onActivate || (() => {});
+      this._rec = null;
+      this.continuousListen = false;
+      this.running = false;
+      this.lastError = "";
+      this.lastInterim = "";
+      this.lastFinal = "";
+      this._pttMode = false;
+      this._shouldRun = false;
+      this._restartTimer = null;
+      this._ignoreResultsUntil = 0;
+    }
+
+    available() {
+      return hasSpeechRecognition();
+    }
+
+    _diag(extra) {
+      this.onDiag({
+        engine: "classic",
+        running: this.running,
+        continuousListen: this.continuousListen,
+        pttMode: this._pttMode,
+        lastError: this.lastError,
+        lastInterim: this.lastInterim,
+        lastFinal: this.lastFinal,
+        ...extra,
+      });
+    }
+
+    _ensure() {
+      if (this._rec) return this._rec;
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      const r = new SR();
+      // Match v1.0: non-continuous sessions; restart manually for listen mode
+      r.continuous = false;
+      r.interimResults = true;
+      r.lang = "en-US";
+      r.maxAlternatives = 1;
+      if (global.KayockVocab && global.KayockVocab.applyGrammarHints) {
+        global.KayockVocab.applyGrammarHints(r);
+      }
+
+      r.onstart = () => {
+        this.running = true;
+        this.lastError = "";
+        this.onListening(true);
+        if (this.onActivate) this.onActivate({ ptt: this._pttMode });
+        this._diag({ event: "start" });
+      };
+
+      r.onresult = (ev) => {
+        if (Date.now() < this._ignoreResultsUntil) {
+          this._diag({ event: "result_ignored_echo" });
+          return;
+        }
+        let interim = "";
+        let final = "";
+        for (let i = ev.resultIndex; i < ev.results.length; i++) {
+          const t = ev.results[i][0].transcript;
+          if (ev.results[i].isFinal) final += t;
+          else interim += t;
+        }
+        if (interim) {
+          this.lastInterim = applyVocab(interim.trim()).text;
+          this.onPartial(this.lastInterim);
+        }
+        if (final) {
+          const corr = applyVocab(final.trim());
+          this.lastOriginal = corr.original_text;
+          this.lastFinal = corr.text;
+          this.onFinal(this.lastFinal, {
+            ptt: this._pttMode,
+            original_text: corr.original_text,
+            corrected: corr.corrected,
+            corrections: corr.corrections,
+          });
+        }
+        this._diag({
+          event: "result",
+          original_text: this.lastOriginal || "",
+          corrected: !!(this.lastOriginal && this.lastOriginal !== this.lastFinal),
+        });
+      };
+
+      r.onerror = (e) => {
+        this.lastError = e.error || String(e);
+        this.onError(this.lastError);
+        // Fatal on iOS if not-allowed
+        if (e.error === "not-allowed" || e.error === "service-not-allowed") {
+          this._shouldRun = false;
+          this.continuousListen = false;
+        }
+        if (e.error !== "aborted" && e.error !== "no-speech") {
+          this.onStatus("Mic: " + e.error);
+        }
+        this._diag({ event: "error" });
+      };
+
+      r.onend = () => {
+        this.running = false;
+        this.onListening(false);
+        this._diag({ event: "end" });
+        const ptt = this._pttMode;
+        this._pttMode = false;
+        // Restart continuous listen (v1.0 behavior) — not after one-shot PTT unless listen on
+        if (this._shouldRun && this.continuousListen) {
+          clearTimeout(this._restartTimer);
+          this._restartTimer = setTimeout(() => this._safeStart(), 220);
+        } else if (ptt && this.continuousListen && this._shouldRun) {
+          clearTimeout(this._restartTimer);
+          this._restartTimer = setTimeout(() => this._safeStart(), 220);
+        } else if (!this.continuousListen) {
+          MicLock.release("classic");
+        }
+      };
+
+      this._rec = r;
+      return r;
+    }
+
+    _safeStart() {
+      if (!this._shouldRun && !this._pttMode) return;
+      try {
+        this._ensure().start();
+        this.onStatus(this._pttMode ? "Listening…" : "Listening (classic)…");
+      } catch (err) {
+        this.lastError = String(err && err.message ? err.message : err);
+        this._diag({ event: "start_failed" });
+        // Retry once after stop — common iOS InvalidStateError
+        try {
+          this._rec && this._rec.stop();
+        } catch {}
+        clearTimeout(this._restartTimer);
+        this._restartTimer = setTimeout(() => {
+          try {
+            this._ensure().start();
+          } catch (e2) {
+            this.lastError = String(e2 && e2.message ? e2.message : e2);
+            this.onStatus("Mic start failed (iOS needs HTTPS + tap)");
+            this._diag({ event: "start_failed_retry" });
+          }
+        }, 320);
+      }
+    }
+
+    /** Hard stop recognition without disabling continuous preference. */
+    stopSession() {
+      clearTimeout(this._restartTimer);
+      try {
+        if (this._rec) this._rec.abort();
+      } catch {
+        try {
+          this._rec && this._rec.stop();
+        } catch {}
+      }
+      this.running = false;
+      this.onListening(false);
+    }
+
+    ignoreResultsFor(ms) {
+      this._ignoreResultsUntil = Date.now() + (ms || 500);
+    }
+
+    /**
+     * Push-to-talk — always bypasses wake-word.
+     * Must be called from a user gesture on iOS.
+     */
+    startPTT() {
+      if (!this.available()) {
+        this.onStatus("Speech recognition not available — type instead");
+        return false;
+      }
+      MicLock.forceRelease();
+      MicLock.take("classic");
+      this.clearIgnore();
+      this._pttMode = true;
+      this._shouldRun = true;
+      this.stopSession();
+      MicLock.take("classic");
+      // Immediate start in same gesture tick after abort — delay slightly for iOS
+      clearTimeout(this._restartTimer);
+      this._restartTimer = setTimeout(() => this._safeStart(), 60);
+      return true;
+    }
+
+    setContinuous(on) {
+      this.continuousListen = !!on;
+      this._shouldRun = !!on;
+      if (on) {
+        MicLock.forceRelease();
+        MicLock.take("classic");
+        this.clearIgnore();
+        this._pttMode = false;
+        if (!this.running) this._safeStart();
+      } else {
+        this.stopSession();
+        MicLock.release("classic");
+      }
+      this._diag({ event: "continuous_set" });
+    }
+
+    reset() {
+      this.lastError = "";
+      this.lastInterim = "";
+      this.lastFinal = "";
+      this.clearIgnore();
+      this.stopSession();
+      if (this.continuousListen) {
+        this._shouldRun = true;
+        setTimeout(() => this._safeStart(), 100);
+      }
+      this.onStatus("Microphone reset");
+      this._diag({ event: "reset" });
+    }
+
+    clearIgnore() {
+      this._ignoreResultsUntil = 0;
+    }
+  }
+
+  /**
+   * Optional wake-word filter applied to finals from ClassicRecognizer.
+   * Does not open a second SpeechRecognition.
+   */
+  class WakeGate {
+    constructor({ enabled, onArmed, onPass, onBlocked }) {
+      this.enabled = !!enabled;
+      this.armed = !enabled;
+      this.onArmed = onArmed || (() => {});
+      this.onPass = onPass || (() => {});
+      this.onBlocked = onBlocked || (() => {});
+      this._armTimer = null;
+    }
+
+    setEnabled(on) {
+      this.enabled = !!on;
+      this.armed = !on;
+    }
+
+    /** PTT finals always pass. */
+    handleFinal(text, { ptt, force } = {}) {
+      const t = (text || "").trim();
+      if (!t) return;
+      if (ptt || force || !this.enabled) {
+        this.onPass(t, { ptt: !!ptt, wake: false });
+        return;
+      }
+      if (!this.armed) {
+        for (const re of WAKE_PATTERNS) {
+          if (re.test(t)) {
+            this.armed = true;
+            this.onArmed(true);
+            const after = t.replace(re, "").trim();
+            if (after) this.onPass(after, { ptt: false, wake: true });
+            clearTimeout(this._armTimer);
+            this._armTimer = setTimeout(() => {
+              this.armed = false;
+              this.onArmed(false);
+            }, 12000);
+            return;
+          }
+        }
+        this.onBlocked(t);
+        return;
+      }
+      this.onPass(t, { ptt: false, wake: true });
+      clearTimeout(this._armTimer);
+      this._armTimer = setTimeout(() => {
+        this.armed = false;
+        this.onArmed(false);
+      }, 8000);
+    }
+  }
+
+  /**
+   * Mic level + waveform via getUserMedia.
+   * Use in diagnostic overlay only while inspecting — do not start alongside
+   * SpeechRecognition on iOS during normal PTT (reliability first).
+   */
+  class MicLevelMonitor {
+    constructor({ onLevel, onError, onFrame }) {
+      this.onLevel = onLevel || (() => {});
+      this.onError = onError || (() => {});
+      this.onFrame = onFrame || (() => {});
+      this.stream = null;
+      this.ctx = null;
+      this._raf = 0;
+      this.permission = "unknown";
+      this._analyser = null;
+      this._data = null;
+    }
+
+    async start() {
+      try {
+        this.stream = await navigator.mediaDevices.getUserMedia({
+          audio: {
+            echoCancellation: true,
+            noiseSuppression: true,
+            autoGainControl: true,
+          },
+          video: false,
+        });
+        this.permission = "granted";
+        this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+        if (this.ctx.state === "suspended") await this.ctx.resume();
+        const src = this.ctx.createMediaStreamSource(this.stream);
+        const analyser = this.ctx.createAnalyser();
+        analyser.fftSize = 1024;
+        analyser.smoothingTimeConstant = 0.5;
+        src.connect(analyser);
+        this._analyser = analyser;
+        this._data = new Uint8Array(analyser.fftSize);
+        const loop = () => {
+          analyser.getByteTimeDomainData(this._data);
+          let sum = 0;
+          for (let i = 0; i < this._data.length; i++) {
+            const v = (this._data[i] - 128) / 128;
+            sum += v * v;
+          }
+          const level = Math.min(1, Math.sqrt(sum / this._data.length) * 4);
+          this.onLevel(level);
+          this.onFrame(this._data, level);
+          this._raf = requestAnimationFrame(loop);
+        };
+        loop();
+        return true;
+      } catch (e) {
+        this.permission = "denied";
+        this.onError(String(e));
+        return false;
+      }
+    }
+
+    stop() {
+      cancelAnimationFrame(this._raf);
+      if (this.stream) this.stream.getTracks().forEach((t) => t.stop());
+      if (this.ctx) this.ctx.close().catch(() => {});
+      this.stream = null;
+      this.ctx = null;
+      this._analyser = null;
+      this._data = null;
+      this.onLevel(0);
+    }
+  }
+
+  /** Draw time-domain waveform into a canvas (diag overlay). */
+  function drawWaveform(canvas, data, level) {
+    if (!canvas || !data) return;
+    const ctx = canvas.getContext("2d");
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.fillStyle = "#0a1020";
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = level > 0.08 ? "#ff7a9a" : "#5ec8ff";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    const step = Math.max(1, (data.length / w) | 0);
+    for (let x = 0; x < w; x++) {
+      const i = Math.min(data.length - 1, x * step);
+      const v = (data[i] - 128) / 128;
+      const y = h / 2 + v * (h * 0.42);
+      if (x === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+    // Level bar
+    ctx.fillStyle = "rgba(124,240,195,0.85)";
+    ctx.fillRect(0, h - 6, Math.round(w * level), 6);
+  }
+
+  async function queryMicPermission() {
+    try {
+      if (!navigator.permissions || !navigator.permissions.query) return "unknown";
+      const st = await navigator.permissions.query({ name: "microphone" });
+      return st.state; // granted | denied | prompt
+    } catch {
+      return "unknown";
+    }
+  }
+
+  /**
+   * Exclusive mic ownership — Classic Web Speech XOR Local STT MediaRecorder.
+   * Prevents competing capture sessions (iOS reliability).
+   */
+  const MicLock = {
+    owner: null, // 'classic' | 'local_stt' | 'self_test' | null
+    take(who) {
+      if (this.owner && this.owner !== who) {
+        return false;
+      }
+      this.owner = who;
+      return true;
+    },
+    release(who) {
+      if (this.owner === who) this.owner = null;
+    },
+    forceRelease() {
+      this.owner = null;
+    },
+  };
+
+  /**
+   * Kayock Local STT — capture → POST /api/stt (Station → SDK3 → Portable).
+   * Windows: MediaRecorder (webm/opus). iPhone: PCM→WAV (Safari MediaRecorder/mp4 unreliable).
+   * PTT-first: start on gesture, stop+upload on release.
+   */
+  class LocalSttCapture {
+    constructor({
+      headers,
+      sttUrl,
+      onListening,
+      onPartial,
+      onFinal,
+      onError,
+      onStatus,
+      onDiag,
+      onLevel,
+      onActivate,
+      vadRmsThreshold,
+    }) {
+      this.headers = headers;
+      this.sttUrl = sttUrl || "/api/stt";
+      this.onListening = onListening || (() => {});
+      this.onPartial = onPartial || (() => {});
+      this.onFinal = onFinal || (() => {});
+      this.onError = onError || (() => {});
+      this.onStatus = onStatus || (() => {});
+      this.onDiag = onDiag || (() => {});
+      this.onLevel = onLevel || (() => {});
+      this.onActivate = onActivate || (() => {});
+      this.vadRmsThreshold = vadRmsThreshold != null ? vadRmsThreshold : 0.02;
+      this.stream = null;
+      this.recorder = null;
+      this.pcmRecorder = null;
+      this.captureMode = "none"; // pcm_wav | mediarecorder
+      this.chunks = [];
+      this.running = false;
+      this.continuousListen = false;
+      this.lastError = "";
+      this.lastInterim = "";
+      this.lastFinal = "";
+      this.lastBytes = 0;
+      this.lastSttMs = null;
+      this.lastResponse = null;
+      this._ctx = null;
+      this._raf = 0;
+      this._mime = "";
+      this._pttMode = false;
+      this._shouldRun = false;
+      this._restartTimer = null;
+      this._peakLevel = 0;
+      this._levelFromPcm = false;
+    }
+
+    available() {
+      const gum = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+      if (!gum) return false;
+      if (preferPcmWavCapture()) {
+        return !!(window.AudioContext || window.webkitAudioContext);
+      }
+      return !!global.MediaRecorder;
+    }
+
+    _diag(extra) {
+      this.onDiag({
+        engine: "kayock_local_stt",
+        running: this.running,
+        continuousListen: this.continuousListen,
+        pttMode: this._pttMode,
+        lastError: this.lastError,
+        lastInterim: this.lastInterim,
+        lastFinal: this.lastFinal,
+        lastBytes: this.lastBytes,
+        lastSttMs: this.lastSttMs,
+        mime: this._mime,
+        captureMode: this.captureMode,
+        peakLevel: this._peakLevel,
+        micLock: MicLock.owner,
+        ios_pcm: preferPcmWavCapture(),
+        ...extra,
+      });
+    }
+
+    _pickMime() {
+      const candidates = [
+        "audio/webm;codecs=opus",
+        "audio/webm",
+        "audio/ogg;codecs=opus",
+        "audio/mp4",
+        "audio/aac",
+      ];
+      for (const m of candidates) {
+        if (MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m)) return m;
+      }
+      return "";
+    }
+
+    async _openStream() {
+      if (this.stream) return this.stream;
+      this.stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+        video: false,
+      });
+      return this.stream;
+    }
+
+    _startLevelMeter(stream) {
+      if (this._levelFromPcm) return; // PCM path reports levels from ScriptProcessor
+      try {
+        this._ctx = new (window.AudioContext || window.webkitAudioContext)();
+        const src = this._ctx.createMediaStreamSource(stream);
+        const analyser = this._ctx.createAnalyser();
+        analyser.fftSize = 512;
+        src.connect(analyser);
+        const data = new Uint8Array(analyser.fftSize);
+        const loop = () => {
+          if (!this.running) return;
+          analyser.getByteTimeDomainData(data);
+          let sum = 0;
+          for (let i = 0; i < data.length; i++) {
+            const v = (data[i] - 128) / 128;
+            sum += v * v;
+          }
+          const level = Math.min(1, Math.sqrt(sum / data.length) * 4);
+          this._peakLevel = Math.max(this._peakLevel, level);
+          this.onLevel(level);
+          this._raf = requestAnimationFrame(loop);
+        };
+        loop();
+      } catch {}
+    }
+
+    _startPcmLevelPoll() {
+      this._levelFromPcm = true;
+      const tick = () => {
+        if (!this.running || !this.pcmRecorder) return;
+        const level = this.pcmRecorder.peak || 0;
+        this._peakLevel = Math.max(this._peakLevel, level);
+        this.onLevel(level);
+        this._raf = requestAnimationFrame(tick);
+      };
+      tick();
+    }
+
+    _stopLevelMeter() {
+      cancelAnimationFrame(this._raf);
+      this._levelFromPcm = false;
+      if (this._ctx) {
+        this._ctx.close().catch(() => {});
+        this._ctx = null;
+      }
+    }
+
+    async startPTT() {
+      if (!this.available()) {
+        this.onStatus("Local STT unavailable — use Classic recognition");
+        return false;
+      }
+      if (!MicLock.take("local_stt")) {
+        MicLock.forceRelease();
+        MicLock.take("local_stt");
+      }
+      this._pttMode = true;
+      this._shouldRun = true;
+      this._peakLevel = 0;
+      this.chunks = [];
+      this.lastBytes = 0;
+      this.recorder = null;
+      this.pcmRecorder = null;
+      try {
+        const stream = await this._openStream();
+        if (preferPcmWavCapture()) {
+          // iPhone / mobile Safari: PCM → 16 kHz mono WAV (avoids incomplete audio/mp4)
+          this.captureMode = "pcm_wav";
+          this._mime = "audio/wav";
+          this.pcmRecorder = new PcmWavRecorder();
+          await this.pcmRecorder.start(stream);
+          this.running = true;
+          this.onListening(true);
+          this.onActivate({ ptt: true, captureMode: "pcm_wav" });
+          this._startPcmLevelPoll();
+          this.onStatus("Listening… (Kayock Local STT / WAV)");
+          this._diag({ event: "ptt_start", captureMode: "pcm_wav" });
+          return true;
+        }
+        // Windows / Chrome control path — unchanged MediaRecorder
+        this.captureMode = "mediarecorder";
+        this._mime = this._pickMime();
+        this.recorder = this._mime
+          ? new MediaRecorder(stream, { mimeType: this._mime })
+          : new MediaRecorder(stream);
+        this._mime = this.recorder.mimeType || this._mime || "audio/webm";
+        this.recorder.ondataavailable = (ev) => {
+          if (ev.data && ev.data.size) this.chunks.push(ev.data);
+        };
+        this.recorder.start(250);
+        this.running = true;
+        this.onListening(true);
+        this.onActivate({ ptt: true, captureMode: "mediarecorder" });
+        this._startLevelMeter(stream);
+        this.onStatus("Listening… (Kayock Local STT)");
+        this._diag({ event: "ptt_start", captureMode: "mediarecorder", mime: this._mime });
+        return true;
+      } catch (e) {
+        this.lastError = String(e && e.message ? e.message : e);
+        MicLock.release("local_stt");
+        this.onError(this.lastError);
+        this.onStatus("Mic permission failed: " + this.lastError);
+        this._diag({ event: "ptt_fail" });
+        return false;
+      }
+    }
+
+    async stopPTTAndTranscribe() {
+      const ptt = this._pttMode;
+      let blob = null;
+      let filename = "pocket-ptt.webm";
+      let captureExtra = {};
+
+      if (this.captureMode === "pcm_wav" && this.pcmRecorder) {
+        const result = await this.pcmRecorder.stop();
+        blob = result.blob;
+        this._mime = result.mime;
+        filename = result.filename;
+        this._peakLevel = Math.max(this._peakLevel, result.peak || 0);
+        captureExtra = {
+          frames: result.frames,
+          inputRate: result.inputRate,
+          pcm_mode: result.mode,
+          duration_ms: result.duration_ms,
+        };
+        this.pcmRecorder = null;
+      } else if (this.recorder && this.recorder.state !== "inactive") {
+        blob = await stopMediaRecorderToBlob(this.recorder, this.chunks, this._mime);
+        const mime = this._mime || blob.type || "";
+        const ext = mime.includes("mp4") || mime.includes("m4a") || mime.includes("aac")
+          ? "m4a"
+          : mime.includes("ogg")
+            ? "ogg"
+            : mime.includes("wav")
+              ? "wav"
+              : "webm";
+        filename = "pocket-ptt." + ext;
+        captureExtra = { chunks: this.chunks.length };
+      } else {
+        this.running = false;
+        this.onListening(false);
+        MicLock.release("local_stt");
+        return "";
+      }
+
+      this.running = false;
+      this._pttMode = false;
+      this._stopLevelMeter();
+      this.onListening(false);
+      this.onLevel(0);
+      this.lastBytes = (blob && blob.size) || 0;
+      this._diag({
+        event: "ptt_stop",
+        bytes: this.lastBytes,
+        peak: this._peakLevel,
+        captureMode: this.captureMode,
+        ...captureExtra,
+      });
+
+      // VAD: skip empty/near-silent clips (WAV header alone is 44 bytes)
+      const minBytes = this.captureMode === "pcm_wav" ? 1600 : 800;
+      if (this.lastBytes < minBytes || this._peakLevel < this.vadRmsThreshold) {
+        this.onStatus("No speech detected — try again");
+        MicLock.release("local_stt");
+        this._diag({ event: "vad_reject", bytes: this.lastBytes, peak: this._peakLevel });
+        if (this.continuousListen && this._shouldRun) {
+          clearTimeout(this._restartTimer);
+          this._restartTimer = setTimeout(() => this._continuousSlice(), 400);
+        }
+        return "";
+      }
+
+      this.onStatus("Transcribing (Kayock Local STT)…");
+      this.onPartial("…");
+      const t0 = performance.now();
+      const corr_id = newSttCorrId();
+      this.lastCorrId = corr_id;
+      try {
+        const fd = new FormData();
+        const mime = this._mime || blob.type || "";
+        const uploadType =
+          mime ||
+          (filename.endsWith(".wav")
+            ? "audio/wav"
+            : filename.endsWith(".m4a")
+              ? "audio/mp4"
+              : filename.endsWith(".webm")
+                ? "audio/webm"
+                : "application/octet-stream");
+        // Explicit Blob type helps Safari multipart Content-Type
+        const uploadBlob =
+          blob.type === uploadType ? blob : new Blob([blob], { type: uploadType });
+        fd.append("file", uploadBlob, filename);
+        fd.append(
+          "trace_client",
+          JSON.stringify({
+            corr_id,
+            mime,
+            uploadType,
+            filename,
+            bytes: uploadBlob.size,
+            captureMode: this.captureMode,
+            peak: this._peakLevel,
+            sw: swInterceptionStatus(),
+            purpose: "local_stt_ptt",
+            ...captureExtra,
+          })
+        );
+        const h = this.headers();
+        const hdrs = { "X-KPC-Stt-Id": corr_id };
+        if (h["X-KPC-Token"]) hdrs["X-KPC-Token"] = h["X-KPC-Token"];
+        const res = await fetch(this.sttUrl + "?language=en", { method: "POST", headers: hdrs, body: fd });
+        const rawText = await res.text();
+        let body = {};
+        try {
+          body = JSON.parse(rawText);
+        } catch {
+          body = { parse_error: true, raw: rawText.slice(0, 400) };
+        }
+        this.lastSttMs = Math.round(performance.now() - t0);
+        this.lastResponse = body;
+        this.lastRawStatus = res.status;
+        if (!res.ok) {
+          const detailObj = body && typeof body.detail === "object" ? body.detail : null;
+          const detail =
+            (detailObj && (detailObj.detail || JSON.stringify(detailObj))) ||
+            body.detail ||
+            body.error ||
+            body.message ||
+            "";
+          if (String(detail).toLowerCase() === "offline" || body.offline) {
+            throw new Error(
+              "STT request never reached the server (network/service worker). " +
+                "Use https://station:7475, hard-refresh the PWA, then retry. HTTP " +
+                res.status +
+                " corr_id=" +
+                corr_id
+            );
+          }
+          throw new Error(
+            (typeof detail === "string" && detail ? detail : "STT HTTP " + res.status) +
+              (mime ? " [mime=" + mime + "]" : "") +
+              " corr_id=" +
+              corr_id
+          );
+        }
+        let original = (body.original_text != null ? body.original_text : body.text) || "";
+        let text = (body.text || "").trim();
+        let corrected = !!body.corrected;
+        let corrections = body.corrections || [];
+        if (!body.original_text) {
+          const corr = applyVocab(text);
+          original = corr.original_text;
+          text = corr.text;
+          corrected = corr.corrected;
+          corrections = corr.corrections;
+        }
+        this.lastOriginal = original;
+        this.lastFinal = text;
+        this.lastInterim = text;
+        this.onPartial(text);
+        this._diag({
+          event: "stt_ok",
+          ms: this.lastSttMs,
+          original_text: original,
+          text,
+          corrected,
+          corrections,
+          model: body.model,
+          captureMode: this.captureMode,
+        });
+        MicLock.release("local_stt");
+        if (text) this.onFinal(text, { ptt, original_text: original, corrected, corrections });
+        else this.onStatus("Empty transcript");
+        if (this.continuousListen && this._shouldRun) {
+          clearTimeout(this._restartTimer);
+          this._restartTimer = setTimeout(() => this._continuousSlice(), 350);
+        }
+        return text;
+      } catch (e) {
+        let msg = String(e && e.message ? e.message : e);
+        if (/failed to fetch|networkerror|load failed/i.test(msg)) {
+          msg =
+            "Network error reaching /api/stt (Failed to fetch). " +
+            "Confirm Wi-Fi to Station, open the HTTPS companion URL (:7475), hard-refresh. " +
+            "Classic recognition still works.";
+        }
+        this.lastError = msg;
+        this.onError(this.lastError);
+        this.onStatus("Local STT failed: " + this.lastError);
+        this._diag({
+          event: "stt_fail",
+          error: msg,
+          mime: this._mime,
+          bytes: this.lastBytes,
+          captureMode: this.captureMode,
+        });
+        MicLock.release("local_stt");
+        if (this.continuousListen && this._shouldRun) {
+          clearTimeout(this._restartTimer);
+          this._restartTimer = setTimeout(() => this._continuousSlice(), 800);
+        }
+        return "";
+      }
+    }
+
+    async _continuousSlice() {
+      if (!this.continuousListen || !this._shouldRun) return;
+      const ok = await this.startPTT();
+      if (!ok) return;
+      clearTimeout(this._restartTimer);
+      this._restartTimer = setTimeout(() => this.stopPTTAndTranscribe(), 3500);
+    }
+
+    setContinuous(on) {
+      this.continuousListen = !!on;
+      this._shouldRun = !!on;
+      clearTimeout(this._restartTimer);
+      if (on) this._continuousSlice();
+      else this.stopSession();
+      this._diag({ event: "continuous_set" });
+    }
+
+    stopSession() {
+      clearTimeout(this._restartTimer);
+      this._shouldRun = false;
+      try {
+        if (this.recorder && this.recorder.state !== "inactive") this.recorder.stop();
+      } catch {}
+      if (this.pcmRecorder) {
+        try {
+          this.pcmRecorder.running = false;
+          this.pcmRecorder.stop();
+        } catch {}
+        this.pcmRecorder = null;
+      }
+      this.running = false;
+      this._stopLevelMeter();
+      if (this.stream) {
+        this.stream.getTracks().forEach((t) => t.stop());
+        this.stream = null;
+      }
+      this.recorder = null;
+      this.onListening(false);
+      MicLock.release("local_stt");
+    }
+
+    reset() {
+      this.lastError = "";
+      this.lastInterim = "";
+      this.lastFinal = "";
+      this.stopSession();
+      if (this.continuousListen) {
+        this._shouldRun = true;
+        setTimeout(() => this._continuousSlice(), 120);
+      }
+      this.onStatus("Local STT reset");
+      this._diag({ event: "reset" });
+    }
+
+    ignoreResultsFor() {
+      /* no-op — Local STT is request/response */
+    }
+    clearIgnore() {}
+  }
+
+  /**
+   * Independent mic self-test: record → playback → STT.
+   */
+  async function micSelfTest({ headers, sttUrl, onProgress }) {
+    const prog = onProgress || (() => {});
+    const report = {
+      permission: await queryMicPermission(),
+      capture: false,
+      bytes: 0,
+      playback: false,
+      stt: null,
+      captureMode: preferPcmWavCapture() ? "pcm_wav" : "mediarecorder",
+      error: null,
+      ms: {},
+    };
+    const tAll = performance.now();
+    try {
+      MicLock.forceRelease();
+      if (!MicLock.take("self_test")) throw new Error("mic lock busy");
+      prog("Requesting microphone…");
+      const t0 = performance.now();
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+      report.ms.permission_to_stream = Math.round(performance.now() - t0);
+      report.capture = true;
+      prog("Recording 2 seconds…");
+      let blob;
+      let uploadMime;
+      let name;
+      if (preferPcmWavCapture()) {
+        const pcm = new PcmWavRecorder();
+        await pcm.start(stream);
+        await new Promise((r) => setTimeout(r, 2000));
+        const result = await pcm.stop();
+        blob = result.blob;
+        uploadMime = "audio/wav";
+        name = "self-test.wav";
+        report.captureMode = "pcm_wav";
+        report.pcm = { frames: result.frames, peak: result.peak, duration_ms: result.duration_ms };
+      } else {
+        const mime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+          ? "audio/webm;codecs=opus"
+          : MediaRecorder.isTypeSupported("audio/webm")
+            ? "audio/webm"
+            : MediaRecorder.isTypeSupported("audio/mp4")
+              ? "audio/mp4"
+              : "";
+        const rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+        const chunks = [];
+        rec.ondataavailable = (e) => e.data && e.data.size && chunks.push(e.data);
+        rec.start(100);
+        await new Promise((r) => setTimeout(r, 2000));
+        blob = await stopMediaRecorderToBlob(rec, chunks, rec.mimeType || mime || "audio/webm");
+        uploadMime = rec.mimeType || mime || "audio/webm";
+        name = uploadMime.includes("mp4") ? "self-test.m4a" : "self-test.webm";
+        report.captureMode = "mediarecorder";
+      }
+      stream.getTracks().forEach((t) => t.stop());
+      report.bytes = blob.size;
+      report.ms.record = Math.round(performance.now() - t0);
+      prog("Playing back…");
+      const url = URL.createObjectURL(blob);
+      try {
+        const audio = new Audio(url);
+        await audio.play();
+        await new Promise((resolve) => {
+          audio.onended = resolve;
+          setTimeout(resolve, 3000);
+        });
+        report.playback = true;
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+      prog("Checking STT health…");
+      try {
+        const hr = await fetch("/api/stt/health");
+        report.health = await hr.json().catch(() => ({ ok: false, status: hr.status }));
+      } catch (he) {
+        report.health = { ok: false, error: String(he && he.message ? he.message : he) };
+      }
+      prog("Submitting to Kayock Local STT…");
+      const t1 = performance.now();
+      const fd = new FormData();
+      fd.append("file", new Blob([blob], { type: uploadMime }), name);
+      const h = headers ? headers() : {};
+      const hdrs = {};
+      if (h["X-KPC-Token"]) hdrs["X-KPC-Token"] = h["X-KPC-Token"];
+      const res = await fetch((sttUrl || "/api/stt") + "?language=en", {
+        method: "POST",
+        headers: hdrs,
+        body: fd,
+      });
+      const body = await res.json().catch(() => ({}));
+      report.ms.stt = Math.round(performance.now() - t1);
+      report.stt = { ok: res.ok, status: res.status, body, mime: uploadMime, captureMode: report.captureMode };
+      if (!res.ok) {
+        const d = body.detail || body.error || "";
+        report.error =
+          String(d).toLowerCase() === "offline" || body.offline
+            ? "STT blocked by network/service worker (got fake offline). Hard-refresh PWA on https://station:7475."
+            : d || "STT HTTP " + res.status;
+      }
+    } catch (e) {
+      report.error = String(e && e.message ? e.message : e);
+    } finally {
+      MicLock.release("self_test");
+      report.ms.total = Math.round(performance.now() - tAll);
+    }
+    return report;
+  }
+
+  function newSttCorrId() {
+    if (crypto.randomUUID) return "stt_" + crypto.randomUUID().replace(/-/g, "").slice(0, 16);
+    return "stt_" + Date.now().toString(16) + Math.random().toString(16).slice(2, 8);
+  }
+
+  function swInterceptionStatus() {
+    const ctrl = navigator.serviceWorker && navigator.serviceWorker.controller;
+    return {
+      controlled: !!ctrl,
+      scriptURL: ctrl ? ctrl.scriptURL : null,
+      apiPostsBypassed: true, // sw.js v1.1.7+ does not intercept non-GET /api/*
+      note: "Non-GET /api/* must bypass SW; if STT fails with fake offline, hard-refresh PWA",
+    };
+  }
+
+  /**
+   * Production-path Local STT probe: real mic → POST /api/stt (no LLM / TTS).
+   * Returns a full client+server trace object for the diagnostic overlay.
+   */
+  async function localSttProbe({ headers, sttUrl, onProgress, build }) {
+    const prog = onProgress || (() => {});
+    const corr_id = newSttCorrId();
+    const usePcm = preferPcmWavCapture();
+    const report = {
+      corr_id,
+      ok: false,
+      build: build || {},
+      sw: swInterceptionStatus(),
+      secure_context: !!window.isSecureContext,
+      ua: navigator.userAgent,
+      capture: null,
+      request: null,
+      response: null,
+      server_trace: null,
+      error: null,
+      ms: {},
+    };
+    const tAll = performance.now();
+    try {
+      MicLock.forceRelease();
+      if (!MicLock.take("stt_probe")) throw new Error("mic lock busy");
+      prog("Local STT test — releasing camera, opening mic…");
+      const t0 = performance.now();
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+        video: false,
+      });
+      report.ms.permission_to_stream = Math.round(performance.now() - t0);
+      prog("Speak now — recording 3 seconds…");
+      const recStart = performance.now();
+      let blob;
+      let uploadMime;
+      let ext;
+      let captureMeta = {};
+      if (usePcm) {
+        const pcm = new PcmWavRecorder();
+        await pcm.start(stream);
+        await new Promise((r) => setTimeout(r, 3000));
+        const result = await pcm.stop();
+        blob = result.blob;
+        uploadMime = "audio/wav";
+        ext = "wav";
+        captureMeta = {
+          mode: "pcm_wav",
+          frames: result.frames,
+          peak: result.peak,
+          inputRate: result.inputRate,
+          pcm_mode: result.mode,
+        };
+      } else {
+        const mime = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+          ? "audio/webm;codecs=opus"
+          : MediaRecorder.isTypeSupported("audio/webm")
+            ? "audio/webm"
+            : MediaRecorder.isTypeSupported("audio/mp4")
+              ? "audio/mp4"
+              : "";
+        const rec = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream);
+        const chunks = [];
+        rec.ondataavailable = (e) => e.data && e.data.size && chunks.push(e.data);
+        rec.start(100);
+        await new Promise((r) => setTimeout(r, 3000));
+        blob = await stopMediaRecorderToBlob(rec, chunks, rec.mimeType || mime || "audio/webm");
+        uploadMime = rec.mimeType || mime || blob.type || "application/octet-stream";
+        ext = uploadMime.includes("mp4") || uploadMime.includes("m4a") || uploadMime.includes("aac")
+          ? "m4a"
+          : uploadMime.includes("ogg")
+            ? "ogg"
+            : uploadMime.includes("wav")
+              ? "wav"
+              : "webm";
+        captureMeta = {
+          mode: "mediarecorder",
+          recorder_mime: rec.mimeType || mime || "",
+          chunks: chunks.length,
+        };
+      }
+      stream.getTracks().forEach((t) => t.stop());
+      const duration_ms = Math.round(performance.now() - recStart);
+      report.capture = {
+        mime: uploadMime,
+        filename: "local-stt-probe." + ext,
+        bytes: blob.size,
+        duration_ms,
+        ...captureMeta,
+      };
+      report.ms.record = Math.round(performance.now() - t0);
+
+      const clientMeta = {
+        corr_id,
+        build: report.build,
+        sw: report.sw,
+        mime: uploadMime,
+        bytes: blob.size,
+        duration_ms,
+        captureMode: captureMeta.mode,
+        secure_context: report.secure_context,
+        ua: report.ua.slice(0, 180),
+        purpose: "local_stt_probe",
+        ...captureMeta,
+      };
+
+      try {
+        await fetch("/api/stt/client-trace", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(headers && headers()["X-KPC-Token"] ? { "X-KPC-Token": headers()["X-KPC-Token"] } : {}),
+          },
+          body: JSON.stringify(clientMeta),
+        });
+      } catch {}
+
+      prog("Submitting to /api/stt (corr " + corr_id + ")…");
+      const fd = new FormData();
+      fd.append("file", new Blob([blob], { type: uploadMime }), "local-stt-probe." + ext);
+      fd.append("trace_client", JSON.stringify(clientMeta));
+      const hdrs = { "X-KPC-Stt-Id": corr_id };
+      const h = headers ? headers() : {};
+      if (h["X-KPC-Token"]) hdrs["X-KPC-Token"] = h["X-KPC-Token"];
+      const url = (sttUrl || "/api/stt") + "?language=en";
+      report.request = {
+        url,
+        method: "POST",
+        headers: { "X-KPC-Stt-Id": corr_id, "X-KPC-Token": h["X-KPC-Token"] ? "[redacted]" : null },
+        multipart_fields: ["file", "trace_client"],
+        captureMode: captureMeta.mode,
+      };
+      const t1 = performance.now();
+      const res = await fetch(url, { method: "POST", headers: hdrs, body: fd });
+      const rawText = await res.text();
+      report.ms.upload = Math.round(performance.now() - t1);
+      let body = {};
+      try {
+        body = JSON.parse(rawText);
+      } catch {
+        body = { parse_error: true, raw: rawText.slice(0, 500) };
+      }
+      const detailObj = body && typeof body.detail === "object" ? body.detail : null;
+      const detailStr =
+        detailObj && detailObj.detail
+          ? detailObj.detail
+          : typeof body.detail === "string"
+            ? body.detail
+            : body.error || "";
+      report.response = {
+        status: res.status,
+        ok: res.ok,
+        corr_id: body.corr_id || (detailObj && detailObj.corr_id) || corr_id,
+        body_preview: rawText.slice(0, 800),
+        text: body.text || null,
+        original_text: body.original_text || null,
+        detail: detailStr || (detailObj ? JSON.stringify(detailObj).slice(0, 400) : null),
+        hops: body.hops || (detailObj && detailObj.hops) || (body.trace && body.trace.hops) || [],
+      };
+      report.ok = res.ok && !!(body.text || "").trim();
+      if (!res.ok) {
+        report.error = detailStr || "HTTP " + res.status;
+      } else if (!(body.text || "").trim()) {
+        report.error = "Empty transcript (HTTP 200)";
+      }
+
+      try {
+        const tr = await fetch("/api/stt/traces/" + encodeURIComponent(corr_id));
+        if (tr.ok) report.server_trace = await tr.json();
+        else report.server_trace = { status: tr.status, detail: await tr.text() };
+      } catch (te) {
+        report.server_trace = { error: String(te && te.message ? te.message : te) };
+      }
+    } catch (e) {
+      report.error = String(e && e.message ? e.message : e);
+      if (/failed to fetch|networkerror|load failed/i.test(report.error)) {
+        report.error =
+          "Network/SW failure reaching /api/stt (Failed to fetch). " +
+          "Hard-refresh https://station:7475. corr_id=" +
+          corr_id;
+      }
+    } finally {
+      MicLock.release("stt_probe");
+      report.ms.total = Math.round(performance.now() - tAll);
+    }
+    return report;
+  }
+
+  function formatSttProbeReport(report) {
+    if (!report) return "No Local STT probe yet.";
+    const lines = [
+      "=== LOCAL STT PROBE (no LLM/TTS) ===",
+      "corr_id: " + report.corr_id,
+      "ok: " + report.ok,
+      "error: " + (report.error || "—"),
+      "build: " + JSON.stringify(report.build || {}),
+      "sw: " + JSON.stringify(report.sw || {}),
+      "secure_context: " + report.secure_context,
+      "capture: " + JSON.stringify(report.capture || {}),
+      "request: " + JSON.stringify(report.request || {}),
+      "response.status: " + (report.response && report.response.status),
+      "response.detail: " + ((report.response && report.response.detail) || "—"),
+      "response.text: " + ((report.response && report.response.text) || "—"),
+      "response.hops: " + JSON.stringify((report.response && report.response.hops) || []),
+      "server_trace: " + JSON.stringify(report.server_trace || {}).slice(0, 900),
+      "ms: " + JSON.stringify(report.ms || {}),
+      "ua: " + ((report.ua || "").slice(0, 120)),
+    ];
+    return lines.join("\n");
+  }
+
+  global.KPCVoice = {
+    SpeechQueue,
+    ClassicRecognizer,
+    WakeGate,
+    MicLevelMonitor,
+    LocalSttCapture,
+    MicLock,
+    micSelfTest,
+    localSttProbe,
+    formatSttProbeReport,
+    newSttCorrId,
+    swInterceptionStatus,
+    preferPcmWavCapture,
+    isAppleMobile,
+    drawWaveform,
+    splitSentences,
+    WAKE_PATTERNS,
+    hasSpeechRecognition,
+    queryMicPermission,
+  };
+})(window);

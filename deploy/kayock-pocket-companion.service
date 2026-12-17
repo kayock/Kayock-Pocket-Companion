@@ -1,0 +1,22 @@
+[Unit]
+Description=Kayock Pocket Companion (HTTP)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/Kayock-Pocket-Companion
+Environment=KPC_DATA_DIR=%h/Kayock-Pocket-Companion/data
+Environment=KPC_CERT_DIR=%h/Kayock-Pocket-Companion/certs
+ExecStart=%h/Kayock-Pocket-Companion/.venv/bin/python %h/Kayock-Pocket-Companion/run.py
+Restart=on-failure
+RestartSec=3
+Nice=5
+
+# Structured-ish logging to journal
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=kayock-pocket-companion
+
+[Install]
+WantedBy=default.target

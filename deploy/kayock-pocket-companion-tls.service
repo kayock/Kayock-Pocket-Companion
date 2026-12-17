@@ -1,0 +1,20 @@
+[Unit]
+Description=Kayock Pocket Companion (HTTPS for Safari mic/camera)
+After=network-online.target kayock-pocket-companion.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/Kayock-Pocket-Companion
+Environment=KPC_DATA_DIR=%h/Kayock-Pocket-Companion/data
+Environment=KPC_CERT_DIR=%h/Kayock-Pocket-Companion/certs
+ExecStart=%h/Kayock-Pocket-Companion/.venv/bin/python %h/Kayock-Pocket-Companion/run_tls.py
+Restart=on-failure
+RestartSec=3
+Nice=5
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=kayock-pocket-companion-tls
+
+[Install]
+WantedBy=default.target
