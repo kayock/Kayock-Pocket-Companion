@@ -37,10 +37,13 @@ DEFAULTS: dict[str, Any] = {
             "max_history_messages": 6,
             "keepalive_interval_sec": 240,
         },
-        "llama_cpp": {"base_url": ""},
-        "als": {"base_url": "", "enabled": False},
+        "llama_cpp": {
+            # Station socat forward to kayock-model (inactive until llama-server is up)
+            "base_url": "http://127.0.0.1:11436",
+        },
+        "als": {"base_url": "", "enabled": False, "token": ""},
         "kayock_voice": {
-            # Prefer Voice SDK 3.0 (:8776) when running; falls back to production :8766
+            # Prefer Voice SDK 3.0 (:8776); falls back to production :8766
             "base_url": "http://127.0.0.1:8776",
             "fallback_base_url": "http://127.0.0.1:8766",
             "speak_path": "/speak",
@@ -51,21 +54,33 @@ DEFAULTS: dict[str, Any] = {
             "app_id": "pocket-companion",
         },
         "speech_adapter": {
-            "base_url": "http://127.0.0.1:8768",
-            "enabled": True,
+            # Retired on Station: :8768 is Kayock Writer, not a speech adapter
+            "base_url": "",
+            "enabled": False,
         },
         "stt": {
             "base_url": "http://127.0.0.1:8776",
             "transcribe_path": "/api/v1/stt",
             "timeout_sec": 120,
         },
-        "samwise_mcp": {"base_url": "", "enabled": False},
+        "samwise_mcp": {
+            "base_url": "",
+            "enabled": False,
+            "bearer_token": "",
+            "allow_memory_writes": False,
+        },
         "samwise_memory": {"base_url": "", "enabled": False},
         "qdrant": {
             "base_url": "http://127.0.0.1:6333",
             "enabled": False,
             "collection": "pocket_companion_memory",
+            "inject_on_chat": True,
+            "vector_size": 768,
         },
+    },
+    "intelligence": {
+        "profile": "smart",
+        "profiles": {},
     },
     "companion": {
         "name": "Pocket",

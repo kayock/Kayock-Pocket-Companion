@@ -1,25 +1,27 @@
 # Known limitations (honest)
 
-Updated for v1.1 (2026-12-16). Also see `docs/V1.1_NOTES.md`.
+Updated for **v1.3.0 Connected Intelligence** (2026-12-17).
 
-Discovered on Ubuntu Station during v1.0/v1.1 builds:
+| Dependency | Status | Notes / fallback |
+|------------|--------|------------------|
+| Ollama chat models (7 usable) | **Working** | Profiles Quick/Smart/Deep + failover |
+| Ollama `als-bryce-q4km:latest` | **Broken** | Skip list — missing SSM tensor |
+| Kayock Voice SDK `:8776` + Onyx | **Working** | Fallback production `:8766` |
+| Craft STT via SDK (Portable) | **Working** | iPhone PCM/WAV; Windows MediaRecorder |
+| Speech adapter `:8768` | **Disabled** | Port is Kayock Writer, not TTS |
+| llama.cpp forward `:11436` | **Unavailable** | socat up; upstream empty reply |
+| Qdrant `:6333` | **Optional** | `nomad_knowledge_base` only; companion collection off |
+| LocalForge companion `:7337` | **auth_required** | Health OK when paired; `/api/*` needs pairing |
+| Samwise MCP Bridge | **Disabled** | Not live on Station; Windows ~`:8793/mcp` when running |
+| Samwise Memory Core | **Optional** | Local SQLite is the working path |
+| Portable ALS | **Disabled** | Enable only with verified URL + token |
+| ChatGPT inference via MCP | **Not available** | See `FEASIBILITY_CHATGPT_SAMWISE_MCP.md` |
+| Mandatory paid cloud APIs | **None** | Local-first; no required subscriptions |
 
-| Dependency | Status | Fallback |
-|------------|--------|----------|
-| Ollama `qwen2.5:3b`, `llama3.1:8b-instruct-q2_K` | Working | — |
-| Ollama `als-bryce-q4km:latest` | **Broken** (tensor load error) | On skip list |
-| Kayock Voice `POST /speak` | Working (WAV) | Browser `speechSynthesis` |
-| Kayock Voice `GET /voices` | **404** on Station build | Configured voice ids |
-| Speech adapter `:8768` | Partial / odd health | Direct `/speak` |
-| ALS provider routing | Not listening / MCP error | Disabled in config |
-| Samwise MCP Bridge | Not configured with verified companion contract | Disabled |
-| Samwise Memory Core | No verified endpoint | Local SQLite |
-| llama.cpp OpenAI server | Not running on Station | Optional URL |
-| Faster-Whisper STT | Not on Station ports probed | Web Speech API |
-| Physical iPhone test | Not run in this session | Automated desktop browser + HTTPS curl |
+## Physical acceptance carried forward
 
-## Browser automation vs physical iPhone
+- iPhone Kayock Local STT (PCM→WAV) — verified in v1.1.9
+- Windows Kayock Local STT over same HTTPS — verified in v1.1.9
+- Face Gallery six themes — shipped in v1.2.0
 
-Acceptance scripts and Cursor browser tools exercise the PWA on desktop Chromium.
-That is **not** a substitute for a physical iPhone Safari install. Treat iPhone
-steps in `IPHONE.md` as owner verification.
+v1.3 intelligence/provider changes do **not** alter those capture paths.

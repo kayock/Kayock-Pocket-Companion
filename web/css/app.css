@@ -606,6 +606,9 @@ body[data-transcript="1"] .transcript-panel {
   border-radius: 10px;
   background: rgba(255, 255, 255, 0.04);
 }
+.warn {
+  color: #ffb46e;
+}
 .ok {
   color: var(--accent);
 }

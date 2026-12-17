@@ -2,6 +2,34 @@
 
 All notable changes to Kayock Pocket Companion are documented here.
 
+## [1.3.0] — 2026-12-17 — Connected Intelligence Edition
+
+### Added
+- Intelligence profiles: **Quick** (`deepseek-r1:1.5b`), **Smart** (`llama3.1:8b-instruct-q2_K`), **Deep** (`deepseek-r1:latest`) with failover chains.
+- Settings Intelligence profile selector; chat requests send `profile` for routing.
+- Provider dashboard states: `healthy` | `degraded` | `unavailable` | `optional` | `auth_required` | `disabled`, plus latency, capabilities, and actionable diagnostics.
+- Restricted Samwise MCP client (memory_* allowlist only; admin-gated `tools/call`; no shell/admin).
+- Optional Qdrant semantic memory helpers (`pocket_companion_memory`); local SQLite remains default.
+- `GET /api/intelligence/profiles`, `POST /api/intelligence/mcp/call` (admin).
+- Station model latency bench: `benchmarks/intelligence_v13.json`.
+
+### Fixed / clarified
+- `speech_adapter` retired as critical: Station `:8768` is Kayock Writer → disabled / optional.
+- Ollama `als-bryce-q4km:latest` remains skipped (missing SSM tensor) with explicit skip reason.
+- llama.cpp `:11436` reported honestly when forward is up but upstream returns empty.
+- LocalForge companion shown as `auth_required` (pairing), not a hard failure.
+- DeepSeek-R1 empty-content (thinking-only) responses fail over instead of blank bubbles.
+
+### Preserved
+- All six Face Gallery themes from v1.2.0.
+- iPhone PCM/WAV Local STT and Windows MediaRecorder from v1.1.9.
+- Onyx / Hybrid / Device Native TTS; camera privacy + hardware release.
+- No mandatory paid APIs; no invented live endpoints; no ChatGPT inference via MCP claims.
+
+### Notes
+- Samwise MCP Bridge and ALS stay **disabled** until a live verified base_url + token are configured.
+- Qdrant is reachable with `nomad_knowledge_base` only; companion collection stays off until enabled.
+
 ## [1.2.0] — 2026-12-17 — Personality Edition
 
 ### Added

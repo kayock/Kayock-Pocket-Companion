@@ -1,5 +1,5 @@
 /**
- * Kayock Pocket Companion v1.2.0 — Personality Edition (Face Gallery)
+ * Kayock Pocket Companion v1.3.0 — Connected Intelligence Edition (Face Gallery)
  * Voice / Local STT / camera paths unchanged from v1.1.9 stable.
  */
 (function () {
@@ -38,6 +38,7 @@
     faceIdleFrequency: 1,
     faceScale: 1,
     faceByMode: { desktop: "", bedside: "", portable: "", starship: "" },
+    intelligenceProfile: "smart",
     adminToken: "",
     showSubtitles: true,
     showTranscriptDefault: false,
@@ -195,7 +196,7 @@
   let lastSelfTest = null;
   let lastSttHealth = null;
   let lastSttProbe = null;
-  const BUILD = { version: "1.2.0", sw_expected: "kpc-shell-v1.2.0" };
+  const BUILD = { version: "1.3.0", sw_expected: "kpc-shell-v1.3.0" };
   let llmState = "idle";
   let activeRecognizer = "classic";
   let speakSafetyTimer = null;
@@ -680,6 +681,7 @@
           device_id: settings.deviceId,
           mode: settings.mode,
           model: settings.model || null,
+          profile: settings.intelligenceProfile || null,
           stream: true,
           conversation_id: conversationId,
         }),
@@ -977,7 +979,7 @@
       await refreshSttHealth();
     }
     const lines = [
-      `Version: 1.2.0`,
+      `Version: 1.3.0`,
       `SW expected: ${BUILD.sw_expected}`,
       `SW controlled: ${JSON.stringify(KPCVoice.swInterceptionStatus())}`,
       `Last Local STT corr_id: ${(lastSttProbe && lastSttProbe.corr_id) || localStt.lastCorrId || "—"}`,
@@ -1248,7 +1250,7 @@
   setTranscriptOpen(!!settings.showTranscriptDefault);
 
   if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("/sw.js?v=1.2.0").then((reg) => {
+    navigator.serviceWorker.register("/sw.js?v=1.3.0").then((reg) => {
       reg.update();
     }).catch(() => {});
     if (!sessionStorage.getItem("kpc.sw.cleared.118")) {
@@ -1324,7 +1326,7 @@
     setContinuousListen,
     startPTT,
     sendMessage,
-    version: "1.2.0",
+    version: "1.3.0",
     pipe,
     doPrewarm,
     runMicSelfTest,

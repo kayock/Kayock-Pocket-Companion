@@ -1,0 +1,59 @@
+{
+  "results": [
+    {
+      "model": "qwen2.5:3b",
+      "ok": true,
+      "ms": 5577,
+      "chars": 5,
+      "preview": "ready",
+      "eval_count": 2,
+      "eval_duration_ns": 192663000
+    },
+    {
+      "model": "deepseek-r1:1.5b",
+      "ok": true,
+      "ms": 4307,
+      "chars": 7,
+      "preview": "\n\nready",
+      "eval_count": 6,
+      "eval_duration_ns": 712146000
+    },
+    {
+      "model": "llama3.1:8b-instruct-q2_K",
+      "ok": true,
+      "ms": 12165,
+      "chars": 5,
+      "preview": "Ready",
+      "eval_count": 2,
+      "eval_duration_ns": 286035000
+    },
+    {
+      "model": "deepseek-r1:latest",
+      "ok": true,
+      "ms": 19839,
+      "chars": 0,
+      "preview": "",
+      "eval_count": 16,
+      "eval_duration_ns": 7207802000
+    }
+  ],
+  "prompt": "Reply with exactly: ready",
+  "recommendations": {
+    "quick": {
+      "model": "deepseek-r1:1.5b",
+      "reason": "lowest latency among chat models (~4.3s)"
+    },
+    "smart": {
+      "model": "llama3.1:8b-instruct-q2_K",
+      "reason": "best capability/latency balance (~12s)"
+    },
+    "deep": {
+      "model": "deepseek-r1:latest",
+      "reason": "reasoning model; require high num_predict; empty content fails over"
+    },
+    "skip": {
+      "als-bryce-q4km:latest": "missing blk.0.ssm_beta.weight"
+    },
+    "measured_at": "2026-12-17T07:16Z"
+  }
+}

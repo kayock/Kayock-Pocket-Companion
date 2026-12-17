@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 from . import __version__
 from .config import CERT_DIR, DATA_DIR, WEB_DIR, load_config, public_config, save_config
 from . import memory as mem
+from . import intelligence as intel
 from . import providers as prov
 
 logging.basicConfig(
@@ -144,10 +145,13 @@ class ChatRequest(BaseModel):
     device_id: str | None = None
     mode: str = "desktop"
     model: str | None = None
+    # quick | smart | deep — optional override of server intelligence.profile
+    profile: str | None = None
     speak: bool = False
     voice: str | None = None
     stream: bool = True
     conversation_id: str | None = None
+    use_semantic_memory: bool | None = None
 
 
 class SpeakRequest(BaseModel):
@@ -284,16 +288,39 @@ async def providers_status() -> dict[str, Any]:
     return await prov.gather_status(cfg())
 
 
+@app.get("/api/intelligence/profiles")
+async def intelligence_profiles() -> dict[str, Any]:
+    c = cfg()
+    return {
+        "ok": True,
+        "active": ((c.get("intelligence") or {}).get("profile") or "smart"),
+        "profiles": intel.list_profiles(c),
+    }
+
+
+@app.post("/api/intelligence/mcp/call")
+async def intelligence_mcp_call(body: dict[str, Any], _: None = Depends(require_admin)) -> dict[str, Any]:
+    """Restricted Samwise MCP tool call (allowlisted memory tools only)."""
+    tool = str(body.get("tool") or "")
+    args = body.get("arguments") if isinstance(body.get("arguments"), dict) else {}
+    allow_writes = bool(body.get("allow_writes"))
+    return await intel.samwise_mcp_call(cfg(), tool, args, allow_writes=allow_writes)
+
+
 @app.get("/api/models")
 async def list_models() -> dict[str, Any]:
     st = await prov.probe_ollama(cfg())
     return {
         "ok": st.ok,
         "detail": st.detail,
-        "models": st.extra.get("usable_models") or [],
+        "state": st.state,
+        "models": st.extra.get("chat_models") or st.extra.get("usable_models") or [],
+        "usable_models": st.extra.get("usable_models") or [],
         "all_models": st.extra.get("models") or [],
         "skip_models": st.extra.get("skip_models") or [],
+        "skip_reasons": st.extra.get("skip_reasons") or {},
         "default_model": st.extra.get("default_model"),
+        "profiles": intel.list_profiles(cfg()),
     }
 
 
@@ -619,11 +646,23 @@ async def chat(
         return {"reply": reply, "remembered": remember, "streamed": False}
 
     mem.add_message("user", text, body.device_id)
-    # Short history — long context made Station Ollama first-token ~30s (measured)
-    oc = (cfg().get("providers") or {}).get("ollama") or {}
-    hist_limit = int(oc.get("max_history_messages") or 8)
+    profile = intel.resolve_profile(cfg(), body.profile)
+    hist_limit = int(profile.get("max_history_messages") or 8)
     history = mem.recent_messages(limit=hist_limit, device_id=body.device_id)
     memory_block = mem.memory_prompt_block()
+    # Optional Qdrant semantic retrieval (never required)
+    qcfg = (cfg().get("providers") or {}).get("qdrant") or {}
+    use_sem = body.use_semantic_memory
+    if use_sem is None:
+        use_sem = bool(qcfg.get("enabled")) and bool(qcfg.get("inject_on_chat", True))
+    if use_sem:
+        try:
+            qres = await intel.qdrant_search(cfg(), text, limit=4)
+            sem = intel.memory_block_from_hits(qres.get("hits") or [])
+            if sem:
+                memory_block = (memory_block + "\n\n" + sem).strip() if memory_block else sem
+        except Exception as e:
+            log.info("semantic memory skipped: %s", e)
     system = prov.system_prompt(cfg(), memory_block, body.mode)
     messages = [{"role": "system", "content": system}]
     for m in history:
@@ -633,34 +672,54 @@ async def chat(
     conv_id = body.conversation_id or secrets.token_hex(8)
     _interrupt_flags[conv_id] = False
 
+    model_candidates: list[str] = []
+    if body.model:
+        model_candidates.append(body.model)
+    model_candidates.append(profile["model"])
+    for m in profile.get("failover_models") or []:
+        if m not in model_candidates:
+            model_candidates.append(m)
+
+    async def _stream_with_failover():
+        errors: list[str] = []
+        for model in model_candidates:
+            try:
+                async for piece in prov.chat_stream_ollama(
+                    cfg(), messages, model, profile=profile
+                ):
+                    yield ("ollama", model, piece)
+                return
+            except Exception as e:
+                errors.append(f"ollama/{model}: {e}")
+                log.warning("chat failover after %s: %s", model, e)
+        # llama.cpp OpenAI-compat fallback
+        llama = (cfg().get("providers") or {}).get("llama_cpp", {})
+        if llama.get("base_url"):
+            try:
+                reply = await prov.chat_complete_openai_compat(
+                    llama["base_url"],
+                    messages,
+                    body.model or profile["model"] or "local",
+                )
+                yield ("llama_cpp", body.model or profile["model"], reply)
+                return
+            except Exception as e2:
+                errors.append(f"llama_cpp: {e2}")
+        raise RuntimeError("; ".join(errors) if errors else "no AI providers")
+
     if not body.stream:
         chunks: list[str] = []
+        provider = "ollama"
+        used_model = profile["model"]
         try:
-            async for piece in prov.chat_stream_ollama(cfg(), messages, body.model):
-                if _interrupt_flags.get(conv_id):
+            async for prov_name, model, piece in _stream_with_failover():
+                provider = prov_name
+                used_model = model
+                if prov_name == "llama_cpp":
+                    chunks = [piece]
                     break
                 chunks.append(piece)
         except Exception as e:
-            # Fallback: try llama.cpp OpenAI-compat if configured
-            llama = (cfg().get("providers") or {}).get("llama_cpp", {})
-            if llama.get("base_url"):
-                try:
-                    reply = await prov.chat_complete_openai_compat(
-                        llama["base_url"],
-                        messages,
-                        body.model
-                        or (cfg()["providers"]["ollama"].get("default_model") or "local"),
-                    )
-                    mem.add_message("assistant", reply, body.device_id)
-                    return {
-                        "reply": reply,
-                        "provider": "llama_cpp",
-                        "conversation_id": conv_id,
-                    }
-                except Exception as e2:
-                    raise HTTPException(
-                        502, f"AI routing failed: ollama={e}; llama_cpp={e2}"
-                    ) from e2
             raise HTTPException(502, f"AI routing failed: {e}") from e
         reply = "".join(chunks).strip() or "(no response)"
         mem.add_message("assistant", reply, body.device_id)
@@ -673,18 +732,26 @@ async def chat(
                 audio_note = f"speak failed: {e}"
         return {
             "reply": reply,
-            "provider": "ollama",
+            "provider": provider,
+            "model": used_model,
+            "profile": profile["id"],
             "conversation_id": conv_id,
             "audio": audio_note,
         }
 
     async def event_gen():
-        yield f"data: {json.dumps({'type': 'start', 'conversation_id': conv_id})}\n\n"
+        yield f"data: {json.dumps({'type': 'start', 'conversation_id': conv_id, 'profile': profile['id']})}\n\n"
         buf: list[str] = []
+        used_model = profile["model"]
         try:
-            async for piece in prov.chat_stream_ollama(cfg(), messages, body.model):
+            async for prov_name, model, piece in _stream_with_failover():
+                used_model = model
                 if _interrupt_flags.get(conv_id):
                     yield f"data: {json.dumps({'type': 'interrupted'})}\n\n"
+                    break
+                if prov_name == "llama_cpp":
+                    buf.append(piece)
+                    yield f"data: {json.dumps({'type': 'delta', 'text': piece})}\n\n"
                     break
                 buf.append(piece)
                 yield f"data: {json.dumps({'type': 'delta', 'text': piece})}\n\n"
@@ -692,14 +759,13 @@ async def chat(
             reply = "".join(buf).strip()
             if reply:
                 mem.add_message("assistant", reply, body.device_id)
-            yield f"data: {json.dumps({'type': 'done', 'reply': reply})}\n\n"
+            yield f"data: {json.dumps({'type': 'done', 'reply': reply, 'model': used_model, 'profile': profile['id']})}\n\n"
         except Exception as e:
             err = str(e)
             log.warning("chat stream error: %s", err)
-            # Honest local fallback so the face still feels alive
             fallback = (
                 "I'm having trouble reaching the local model right now. "
-                "Voice and animations still work — check Models in Settings."
+                "Voice and animations still work — check Intelligence / Providers in Settings."
             )
             mem.add_message("assistant", fallback, body.device_id, meta={"error": err})
             yield f"data: {json.dumps({'type': 'error', 'error': err, 'reply': fallback})}\n\n"

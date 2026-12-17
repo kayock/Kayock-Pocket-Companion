@@ -1,4 +1,4 @@
-"""v1.2 Face SDK / Personality Edition contracts."""
+"""v1.2 Face SDK / Connected Intelligence Edition contracts."""
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -14,7 +14,7 @@ VOICE = (ROOT / "web" / "js" / "voice.js").read_text(encoding="utf-8")
 def test_version_120():
     from server import __version__
 
-    assert __version__ == "1.2.0"
+    assert __version__ == "1.3.0"
 
 
 def test_six_themes_registered():
@@ -60,9 +60,9 @@ def test_settings_gallery():
 
 
 def test_index_loads_sdk():
-    assert "face-sdk.js?v=1.2.0" in INDEX
-    assert "face-themes.js?v=1.2.0" in INDEX
-    assert 'CACHE = "kpc-shell-v1.2.0"' in SW
+    assert "face-sdk.js?v=1.3.0" in INDEX
+    assert "face-themes.js?v=1.3.0" in INDEX
+    assert 'CACHE = "kpc-shell-v1.3.0"' in SW
 
 
 def test_pixel_bot_cardputer_flag():

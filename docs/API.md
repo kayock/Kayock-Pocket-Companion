@@ -6,11 +6,20 @@ Optional header: `X-KPC-Token: <admin_token>` when configured.
 
 ## Health
 
-`GET /api/health` → `{ "status": "ok", "version": "1.1.9", ... }`
+`GET /api/health` → `{ "status": "ok", "version": "1.3.0", ... }`
 
 ## Chat
 
 `POST /api/chat` — SSE or JSON chat against configured LLM provider.
+
+Body fields include `message`, optional `model`, optional `profile` (`quick`|`smart`|`deep`),
+`stream`, `device_id`, `mode`, `conversation_id`. Profile selects verified Ollama defaults with failover.
+
+## Intelligence (v1.3)
+
+- `GET /api/intelligence/profiles` — active profile + Quick/Smart/Deep definitions
+- `POST /api/intelligence/mcp/call` — admin-gated restricted Samwise MCP `tools/call` (allowlisted memory tools only)
+- `GET /api/providers/status` — honest states (`healthy`|`degraded`|`unavailable`|`optional`|`auth_required`|`disabled`)
 
 ## Speak (TTS proxy)
 

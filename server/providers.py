@@ -12,19 +12,28 @@ log = logging.getLogger("kpc.providers")
 
 
 class ProviderStatus:
+    """Honest provider probe. `state` is the dashboard classification."""
+
     def __init__(self, name: str):
         self.name = name
         self.ok = False
         self.detail = "not probed"
         self.latency_ms: float | None = None
+        # healthy | degraded | unavailable | optional | auth_required | disabled
+        self.state = "unavailable"
+        self.capabilities: list[str] = []
+        self.action: str | None = None
         self.extra: dict[str, Any] = {}
 
     def as_dict(self) -> dict[str, Any]:
         return {
             "name": self.name,
             "ok": self.ok,
+            "state": self.state,
             "detail": self.detail,
             "latency_ms": self.latency_ms,
+            "capabilities": self.capabilities,
+            "action": self.action,
             **self.extra,
         }
 
@@ -50,48 +59,84 @@ async def probe_ollama(cfg: dict) -> ProviderStatus:
                 .get("skip_models", [])
             )
             usable = [m for m in models if m not in skip]
+            # Embedding-only models are listed but not chat-routable
+            chat = [
+                m
+                for m in usable
+                if "embed" not in (m or "").lower() and "nomic-embed" not in (m or "")
+            ]
             st.ok = True
-            st.detail = f"{len(usable)} usable / {len(models)} listed"
+            st.state = "healthy" if chat else "degraded"
+            st.capabilities = ["chat", "embeddings"] if any("embed" in (m or "") for m in models) else ["chat"]
+            st.detail = (
+                f"{len(chat)} chat / {len(usable)} usable / {len(models)} listed"
+                + (f"; skipped {sorted(skip)}" if skip else "")
+            )
             st.extra = {
                 "models": models,
                 "usable_models": usable,
+                "chat_models": chat,
                 "default_model": (cfg.get("providers") or {})
                 .get("ollama", {})
                 .get("default_model"),
                 "skip_models": list(skip),
+                "skip_reasons": {
+                    "als-bryce-q4km:latest": (
+                        "Verified broken on Station Ollama: missing tensor "
+                        "blk.0.ssm_beta.weight (incompatible SSM/Mamba weights)."
+                    )
+                },
             }
+            if skip:
+                st.action = "Skipped models remain listed for honesty; do not select them."
     except Exception as e:
+        st.state = "unavailable"
         st.detail = f"unreachable: {type(e).__name__}: {e}"
     return st
 
 
 async def probe_llama_cpp(cfg: dict) -> ProviderStatus:
     st = ProviderStatus("llama_cpp")
+    st.capabilities = ["chat", "openai_compat"]
     base = (cfg.get("providers") or {}).get("llama_cpp", {}).get("base_url", "").rstrip(
         "/"
     )
     if not base:
-        st.detail = "not configured (optional)"
+        st.state = "optional"
+        st.detail = "not configured (optional) — set providers.llama_cpp.base_url"
+        st.action = "Station forward :11436 → kayock-model when that service is running"
         return st
     t0 = time.perf_counter()
     try:
         async with httpx.AsyncClient(timeout=3.0) as client:
             r = await client.get(f"{base}/v1/models")
             st.latency_ms = (time.perf_counter() - t0) * 1000
-            if r.status_code == 200:
+            ctype = (r.headers.get("content-type") or "").lower()
+            text = r.text or ""
+            if r.status_code == 200 and "application/json" in ctype:
                 st.ok = True
+                st.state = "healthy"
                 data = r.json()
                 ids = [
                     m.get("id")
                     for m in (data.get("data") or [])
                     if isinstance(m, dict)
                 ]
-                st.detail = f"{len(ids)} models"
-                st.extra = {"models": ids}
+                st.detail = f"{len(ids)} models via {base}"
+                st.extra = {"models": ids, "base_url": base}
+            elif "text/html" in ctype or "<html" in text[:200].lower():
+                st.state = "unavailable"
+                st.detail = (
+                    f"{base} reachable but not llama.cpp (got HTML — kayock-model upstream likely down)"
+                )
+                st.action = "Start kayock-model / llama-server on Docker host :11435"
             else:
-                st.detail = f"HTTP {r.status_code}"
+                st.state = "degraded"
+                st.detail = f"HTTP {r.status_code}: {text[:160]}"
     except Exception as e:
+        st.state = "unavailable"
         st.detail = f"unreachable: {type(e).__name__}: {e}"
+        st.action = "Check kayock-station-llama-forward.service and upstream kayock-model"
     return st
 
 
@@ -121,6 +166,8 @@ async def probe_kayock_voice(cfg: dict) -> ProviderStatus:
                         body = r.json()
                     except Exception:
                         body = {}
+                    st.state = "healthy"
+                    st.capabilities = ["tts", "stt_proxy"] if ":8776" in base else ["tts"]
                     st.detail = f"healthy via {base}"
                     st.extra = {
                         "health": body,
@@ -130,35 +177,63 @@ async def probe_kayock_voice(cfg: dict) -> ProviderStatus:
                         "sdk3": ":8776" in base,
                     }
                     return st
+            st.state = "unavailable"
             st.detail = "no healthy voice endpoint"
     except Exception as e:
+        st.state = "unavailable"
         st.detail = f"unreachable: {type(e).__name__}: {e}"
     return st
 
 
 async def probe_speech_adapter(cfg: dict) -> ProviderStatus:
     st = ProviderStatus("speech_adapter")
+    st.capabilities = ["tts_adapter"]
     sa = (cfg.get("providers") or {}).get("speech_adapter", {})
     if not sa.get("enabled"):
-        st.detail = "disabled"
+        st.state = "disabled"
+        st.detail = "disabled by config — Kayock Voice SDK / production Voice cover TTS"
+        st.action = "Leave disabled; :8768 on this Station is Kayock Writer, not a speech adapter"
         return st
     base = (sa.get("base_url") or "").rstrip("/")
     if not base:
+        st.state = "optional"
         st.detail = "not configured"
         return st
     t0 = time.perf_counter()
     try:
         async with httpx.AsyncClient(timeout=3.0) as client:
-            # Station adapter may not expose /health; probe /v1/models
-            r = await client.get(f"{base}/v1/models")
-            st.latency_ms = (time.perf_counter() - t0) * 1000
-            if r.status_code == 200:
-                st.ok = True
-                st.detail = "v1/models ok"
-                st.extra = {"body_preview": r.text[:200]}
-            else:
-                st.detail = f"HTTP {r.status_code} (fallback to /speak still available)"
+            # Probe several paths; detect wrong services honestly
+            paths = ["/v1/models", "/health", "/api/health", "/"]
+            last = None
+            for path in paths:
+                r = await client.get(f"{base}{path}")
+                last = r
+                st.latency_ms = (time.perf_counter() - t0) * 1000
+                text = (r.text or "")[:240]
+                lower = text.lower()
+                if path == "/v1/models" and r.status_code == 200:
+                    st.ok = True
+                    st.state = "healthy"
+                    st.detail = "v1/models ok"
+                    st.extra = {"body_preview": text}
+                    return st
+                if "kayock writer" in lower or "<title>kayock writer" in lower:
+                    st.state = "optional"
+                    st.ok = False
+                    st.detail = (
+                        f"{base} is Kayock Writer (HTTP {r.status_code}) — not a speech adapter"
+                    )
+                    st.action = "Disable speech_adapter or point base_url at a real OpenAI-compat TTS adapter"
+                    st.extra = {"detected": "kayock_writer", "path": path}
+                    return st
+            st.state = "unavailable"
+            st.detail = (
+                f"no speech API at {base} "
+                f"(last HTTP {getattr(last, 'status_code', '?')})"
+            )
+            st.action = "Disable providers.speech_adapter.enabled — Voice SDK :8776 is the TTS path"
     except Exception as e:
+        st.state = "unavailable"
         st.detail = f"unreachable: {type(e).__name__}: {e}"
     return st
 
@@ -182,46 +257,90 @@ async def probe_optional(name: str, url: str, path: str = "/") -> ProviderStatus
 
 
 async def gather_status(cfg: dict) -> dict[str, Any]:
+    from . import intelligence as intel
+
     ollama = await probe_ollama(cfg)
     voice = await probe_kayock_voice(cfg)
     adapter = await probe_speech_adapter(cfg)
     llama = await probe_llama_cpp(cfg)
+
     als_cfg = (cfg.get("providers") or {}).get("als", {})
-    als = (
-        await probe_optional("als", als_cfg.get("base_url") or "", "/health")
-        if als_cfg.get("enabled")
-        else ProviderStatus("als")
-    )
+    als = ProviderStatus("als")
+    als.capabilities = ["agents", "missions"]
     if not als_cfg.get("enabled"):
-        als.detail = "disabled — not discovered on Station at build time"
-    mcp_cfg = (cfg.get("providers") or {}).get("samwise_mcp", {})
-    mcp = (
-        await probe_optional("samwise_mcp", mcp_cfg.get("base_url") or "", "/")
-        if mcp_cfg.get("enabled")
-        else ProviderStatus("samwise_mcp")
-    )
-    if not mcp_cfg.get("enabled"):
-        mcp.detail = "disabled — configure base_url after verifying MCP bridge contract"
+        als.state = "disabled"
+        als.detail = (
+            "disabled — Portable ALS (:8796) requires auth token; "
+            "enable only with verified API contract + token"
+        )
+        als.action = "Set providers.als.enabled + base_url + token after pairing"
+    else:
+        base = (als_cfg.get("base_url") or "").rstrip("/")
+        token = als_cfg.get("token") or als_cfg.get("api_token") or ""
+        if not base:
+            als.state = "optional"
+            als.detail = "enabled but base_url empty"
+        else:
+            try:
+                headers = {}
+                if token:
+                    headers["Authorization"] = f"Bearer {token}"
+                async with httpx.AsyncClient(timeout=3.0) as client:
+                    r = await client.get(f"{base}/api/health", headers=headers)
+                    als.latency_ms = None
+                    if r.status_code in (401, 403):
+                        als.state = "auth_required"
+                        als.detail = f"HTTP {r.status_code} — ALS token required"
+                        als.action = "Provide providers.als.token from Portable ALS"
+                    elif r.status_code == 200:
+                        als.ok = True
+                        als.state = "healthy"
+                        als.detail = f"healthy via {base}"
+                    else:
+                        als.state = "unavailable"
+                        als.detail = f"HTTP {r.status_code}"
+            except Exception as e:
+                als.state = "unavailable"
+                als.detail = f"unreachable: {type(e).__name__}: {e}"
+
+    mcp_info = await intel.samwise_mcp_status(cfg)
+    mcp = ProviderStatus("samwise_mcp")
+    mcp.ok = bool(mcp_info.get("ok"))
+    mcp.state = mcp_info.get("state") or "disabled"
+    mcp.detail = mcp_info.get("detail") or ""
+    mcp.capabilities = ["mcp_tools_restricted"]
+    mcp.extra = {k: v for k, v in mcp_info.items() if k not in ("ok", "state", "detail")}
+    if mcp.state == "disabled":
+        mcp.action = "Bridge runs on Windows (:8793/mcp typically); not inventing a live endpoint"
+
     mem_cfg = (cfg.get("providers") or {}).get("samwise_memory", {})
-    smem = (
-        await probe_optional("samwise_memory", mem_cfg.get("base_url") or "", "/health")
-        if mem_cfg.get("enabled")
-        else ProviderStatus("samwise_memory")
-    )
+    smem = ProviderStatus("samwise_memory")
+    smem.capabilities = ["memory"]
     if not mem_cfg.get("enabled"):
+        smem.state = "optional"
+        smem.ok = True  # local SQLite is the working path
         smem.detail = "using local SQLite memory (Samwise Memory Core not wired)"
-    qcfg = (cfg.get("providers") or {}).get("qdrant", {})
-    qdrant = await probe_optional("qdrant", qcfg.get("base_url") or "", "/collections")
-    if qdrant.ok and not qcfg.get("enabled"):
-        qdrant.detail += " (reachable; companion vector sync disabled by default)"
+        smem.action = "Optional: enable after Memory Core HTTP contract is verified"
+        smem.extra = {"fallback": "sqlite"}
+    else:
+        smem = await probe_optional("samwise_memory", mem_cfg.get("base_url") or "", "/health")
+        smem.state = "healthy" if smem.ok else "unavailable"
+
+    qinfo = await intel.qdrant_status(cfg)
+    qdrant = ProviderStatus("qdrant")
+    qdrant.ok = bool(qinfo.get("ok"))
+    qdrant.state = qinfo.get("state") or "optional"
+    qdrant.detail = qinfo.get("detail") or ""
+    qdrant.capabilities = ["semantic_memory"]
+    qdrant.extra = {k: v for k, v in qinfo.items() if k not in ("ok", "state", "detail")}
+    if qdrant.state == "optional":
+        qdrant.action = "Enable providers.qdrant.enabled to use pocket_companion_memory (separate from nomad_knowledge_base)"
+
     stt_url = (cfg.get("providers") or {}).get("stt", {}).get("base_url") or ""
-    # Voice SDK uses /api/health (not /health) — probe correctly
     health_path = "/api/health" if "8776" in stt_url or "voice" in stt_url.lower() else "/health"
+    stt = ProviderStatus("stt")
+    stt.capabilities = ["speech_to_text"]
     if stt_url:
-        stt = await probe_optional("stt", stt_url, health_path)
-        if stt.ok and isinstance(stt.extra.get("body_preview"), str):
-            pass
-        # Prefer nested STT status from SDK health when available
         try:
             async with httpx.AsyncClient(timeout=4.0) as client:
                 r = await client.get(f"{stt_url.rstrip('/')}{health_path}")
@@ -229,32 +348,46 @@ async def gather_status(cfg: dict) -> dict[str, Any]:
                     body = r.json()
                     nested = (body.get("stt") or {}) if isinstance(body, dict) else {}
                     stt.ok = bool(nested.get("ok") if "ok" in nested else True)
-                    stt.detail = nested.get("detail") or stt.detail
+                    stt.state = "healthy" if stt.ok else "degraded"
+                    stt.detail = nested.get("detail") or "SDK health ok"
                     stt.extra["sdk_stt"] = nested
-        except Exception:
-            pass
+                else:
+                    stt.state = "unavailable"
+                    stt.detail = f"HTTP {r.status_code}"
+        except Exception as e:
+            stt.state = "unavailable"
+            stt.detail = f"unreachable: {type(e).__name__}: {e}"
     else:
-        stt = ProviderStatus("stt")
-        craft = await probe_optional("stt_craft_candidate", "http://127.0.0.1:8769", "/health")
-        if craft.ok:
-            stt = craft
-            stt.name = "stt"
-            stt.detail = "craft STT :8769 reachable — enable providers.stt.base_url to use"
-        else:
-            stt.detail = (
-                "not running — craft STT source exists but :8769 closed; "
-                "browser Web Speech / PTT fallback"
-            )
+        stt.state = "optional"
+        stt.detail = "not configured — Classic Web Speech remains available"
 
-    # LocalForge companion (Samwise-adjacent bridge on Station) — verified health only
-    lf = await probe_optional("localforge_companion", "http://127.0.0.1:7337", "/health")
-    if lf.ok:
-        lf.detail = (
-            "reachable localforge-companion — /api/stt requires browser pairing; "
-            "not auto-wired (no unpaired contract)"
-        )
-    else:
-        lf.detail = "unreachable"
+    # LocalForge companion — public /health ok; APIs need browser pairing
+    lf = ProviderStatus("localforge_companion")
+    lf.capabilities = ["ide_companion"]
+    try:
+        async with httpx.AsyncClient(timeout=3.0) as client:
+            r = await client.get("http://127.0.0.1:7337/health")
+            if r.status_code == 200:
+                body = r.json()
+                lf.ok = True
+                lf.state = "auth_required"
+                lf.detail = (
+                    f"healthy {body.get('name')} {body.get('version')} "
+                    f"(paired={body.get('paired')}) — API routes require browser pairing code"
+                )
+                lf.action = "Pair browser in LocalForge companion console before calling /api/*"
+                lf.extra = {
+                    "health": {
+                        k: body.get(k)
+                        for k in ("ok", "name", "version", "paired", "platform")
+                    }
+                }
+            else:
+                lf.state = "unavailable"
+                lf.detail = f"HTTP {r.status_code}"
+    except Exception as e:
+        lf.state = "unavailable"
+        lf.detail = f"unreachable: {type(e).__name__}: {e}"
 
     return {
         "ollama": ollama.as_dict(),
@@ -267,6 +400,10 @@ async def gather_status(cfg: dict) -> dict[str, Any]:
         "qdrant": qdrant.as_dict(),
         "stt": stt.as_dict(),
         "localforge_companion": lf.as_dict(),
+        "intelligence": {
+            "profiles": intel.list_profiles(cfg),
+            "active": ((cfg.get("intelligence") or {}).get("profile") or "smart"),
+        },
     }
 
 
@@ -503,24 +640,38 @@ async def chat_stream_ollama(
     cfg: dict,
     messages: list[dict[str, str]],
     model: str | None = None,
+    *,
+    profile: dict | None = None,
 ) -> AsyncIterator[str]:
     oc = (cfg.get("providers") or {}).get("ollama", {})
     base = (oc.get("base_url") or "").rstrip("/")
-    model = model or oc.get("default_model") or "qwen2.5:3b"
+    model = model or (profile or {}).get("model") or oc.get("default_model") or "qwen2.5:3b"
     skip = set(oc.get("skip_models") or [])
     if model in skip:
         raise RuntimeError(
             f"Model {model} is on the skip list (known broken on this Station)."
         )
-    max_hist = int(oc.get("max_history_messages") or 8)
+    max_hist = int(
+        (profile or {}).get("max_history_messages")
+        or oc.get("max_history_messages")
+        or 8
+    )
     messages = trim_messages_for_latency(messages, max_history=max_hist)
     keep_alive = oc.get("keep_alive") or "60m"
+    opts = _ollama_options(cfg)
+    if profile:
+        if profile.get("num_ctx") is not None:
+            opts["num_ctx"] = int(profile["num_ctx"])
+        if profile.get("temperature") is not None:
+            opts["temperature"] = float(profile["temperature"])
+        if profile.get("num_predict") is not None:
+            opts["num_predict"] = int(profile["num_predict"])
     payload = {
         "model": model,
         "messages": messages,
         "stream": True,
         "keep_alive": keep_alive,
-        "options": _ollama_options(cfg),
+        "options": opts,
     }
     async with httpx.AsyncClient(timeout=120.0) as client:
         async with client.stream(
@@ -529,6 +680,8 @@ async def chat_stream_ollama(
             if resp.status_code >= 400:
                 body = await resp.aread()
                 raise RuntimeError(f"Ollama HTTP {resp.status_code}: {body[:300]!r}")
+            yielded = False
+            thinking_tail = ""
             async for line in resp.aiter_lines():
                 if not line:
                     continue
@@ -543,8 +696,22 @@ async def chat_stream_ollama(
                 msg = data.get("message") or {}
                 piece = msg.get("content") or ""
                 if piece:
+                    yielded = True
                     yield piece
+                # deepseek-r1 may fill thinking before content; keep a short tail for fallback
+                think = msg.get("thinking") or ""
+                if think:
+                    thinking_tail = (thinking_tail + think)[-800:]
                 if data.get("done"):
+                    if not yielded:
+                        # deepseek-r1 often spends the whole num_predict budget on
+                        # `thinking` with empty `content` — fail so profile failover runs.
+                        hint = (
+                            " (had thinking tokens)" if thinking_tail.strip() else ""
+                        )
+                        raise RuntimeError(
+                            f"Ollama model {model} returned empty content{hint}"
+                        )
                     break
 
 
