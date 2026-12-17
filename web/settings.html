@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#070b14" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="stylesheet" href="/css/app.css?v=1.3.0" />
+    <link rel="stylesheet" href="/css/app.css?v=1.4.0" />
     <title>Pocket Companion Settings</title>
   </head>
   <body class="settings-page">
@@ -53,9 +53,44 @@
           <option value="device_native">Device Native — browser speechSynthesis only</option>
         </select>
       </div>
+      <h2>Voice Gallery</h2>
+      <p class="hint">
+        Voices are discovered from the live Kayock network (Kokoro / Piper / RVC). Face and voice are
+        independent — changing a face never changes intelligence or memory.
+      </p>
       <div class="field">
-        <label for="voice">Kayock Premium voice id</label>
-        <input id="voice" placeholder="am_onyx" />
+        <label for="voice">Default Kayock Premium voice</label>
+        <input id="voice" placeholder="onyx" list="voiceDatalist" />
+        <datalist id="voiceDatalist"></datalist>
+      </div>
+      <div class="row">
+        <div class="field">
+          <label for="voiceSpeed">Speed <span id="voiceSpeedVal"></span></label>
+          <input id="voiceSpeed" type="range" min="0.7" max="1.4" step="0.05" value="1" />
+        </div>
+        <div class="field">
+          <label for="voicePitch">Pitch hint <span id="voicePitchVal"></span></label>
+          <input id="voicePitch" type="range" min="0.8" max="1.2" step="0.05" value="1" />
+          <p class="hint">Pitch applies to Device Native; Premium uses engine defaults where supported.</p>
+        </div>
+      </div>
+      <div class="field">
+        <label><input id="voiceFollowsFace" type="checkbox" /> Suggest face default voice when changing face</label>
+      </div>
+      <div id="voiceGallery" class="voice-gallery" role="listbox" aria-label="Network voices"></div>
+      <div class="row" style="margin-top: 8px">
+        <button id="refreshVoicesBtn" type="button">Refresh voices</button>
+        <button id="restoreVoiceDefaultsBtn" type="button">Restore voice defaults</button>
+      </div>
+      <pre id="voiceGalleryMeta" class="hint"></pre>
+      <h3>Per-face voice</h3>
+      <div class="row" id="voiceByFaceFields"></div>
+      <h3>Per-mode voice override</h3>
+      <div class="row">
+        <div class="field"><label>Desktop</label><input id="voiceModeDesktop" placeholder="(default)" /></div>
+        <div class="field"><label>Bedside</label><input id="voiceModeBedside" placeholder="(default)" /></div>
+        <div class="field"><label>Portable</label><input id="voiceModePortable" placeholder="(default)" /></div>
+        <div class="field"><label>Starship</label><input id="voiceModeStarship" placeholder="(default)" /></div>
       </div>
       <div class="field">
         <label for="nativeVoice">Device native voice</label>
@@ -68,8 +103,20 @@
       </div>
       <div class="card-note hint">
         <strong>Hybrid:</strong> short acknowledgments use the device voice; conversational replies use
-        Station Onyx (with phrase cache). iPhone/Android/Windows/Linux browsers differ — tap Preview on
-        the physical device. Windows OS installs are never modified.
+        Kayock Premium (with phrase cache). Windows OS installs are never modified.
+      </div>
+      <h2>Personality style</h2>
+      <div class="field">
+        <label for="personalityProfile">Style profile (independent of face &amp; voice)</label>
+        <select id="personalityProfile">
+          <option value="none">Off — use base personality note only</option>
+          <option value="classic">Classic</option>
+          <option value="little_robot">Little Robot</option>
+          <option value="lens_core">Lens Core</option>
+          <option value="federation">Federation Computer</option>
+          <option value="holographic">Holographic AI</option>
+          <option value="pixel_bot">Pixel Bot</option>
+        </select>
       </div>
       <div class="field">
         <label for="personality">Personality note</label>
@@ -274,22 +321,36 @@
       </div>
       <p id="saveMsg" class="hint"></p>
     </div>
-    <script src="/js/face-sdk.js?v=1.3.0"></script>
-    <script src="/js/face-themes.js?v=1.3.0"></script>
-    <script src="/js/face.js?v=1.3.0"></script>
+    <script src="/js/face-sdk.js?v=1.4.0"></script>
+    <script src="/js/face-themes.js?v=1.4.0"></script>
+    <script src="/js/face.js?v=1.4.0"></script>
     <script>
       const KEY = "kpc.v1";
       const defaults = {
         deviceId: "",
         deviceLabel: "",
         model: "",
-        voice: "am_onyx",
+        voice: "onyx",
         voiceMode: "kayock_premium",
+        voiceSpeed: 1,
+        voicePitch: 1,
+        voiceFollowsFace: true,
+        voiceFavorites: [],
+        voiceByFace: {
+          classic: "onyx",
+          little_robot: "af_sky",
+          lens_core: "lens_core",
+          federation: "federation_computer",
+          holographic: "fenrir",
+          pixel_bot: "data",
+        },
+        voiceByMode: { desktop: "", bedside: "", portable: "", starship: "" },
         nativeVoiceURI: "",
         recognitionProvider: "classic",
         cameraEnabled: false,
         portableCameraPowerSave: true,
         intelligenceProfile: "smart",
+        personalityProfile: "none",
         personality: "default",
         quality: "high",
         brightness: 0.85,
@@ -321,17 +382,37 @@
       if (!s.faceByMode || typeof s.faceByMode !== "object") {
         s.faceByMode = { desktop: "", bedside: "", portable: "", starship: "" };
       }
+      if (!s.voiceByFace || typeof s.voiceByFace !== "object") {
+        s.voiceByFace = Object.assign({}, defaults.voiceByFace);
+      }
+      if (!s.voiceByMode || typeof s.voiceByMode !== "object") {
+        s.voiceByMode = { desktop: "", bedside: "", portable: "", starship: "" };
+      }
+      if (!Array.isArray(s.voiceFavorites)) s.voiceFavorites = [];
+      let networkVoices = [];
+      let faceVoiceDefaults = Object.assign({}, defaults.voiceByFace);
       const $ = (id) => document.getElementById(id);
       const facePreviews = [];
       function fill() {
         $("deviceId").value = s.deviceId || "";
         $("deviceLabel").value = s.deviceLabel || "";
-        $("voice").value = s.voice || "am_onyx";
+        $("voice").value = s.voice || "onyx";
         $("voiceMode").value = s.voiceMode || "kayock_premium";
+        $("voiceSpeed").value = s.voiceSpeed != null ? s.voiceSpeed : 1;
+        $("voicePitch").value = s.voicePitch != null ? s.voicePitch : 1;
+        $("voiceSpeedVal").textContent = $("voiceSpeed").value;
+        $("voicePitchVal").textContent = $("voicePitch").value;
+        $("voiceFollowsFace").checked = s.voiceFollowsFace !== false;
         $("recognitionProvider").value = s.recognitionProvider || "classic";
         $("portableCameraPowerSave").checked = s.portableCameraPowerSave !== false;
         $("intelProfile").value = s.intelligenceProfile || "smart";
+        $("personalityProfile").value = s.personalityProfile || "none";
         $("personality").value = s.personality || "default";
+        $("voiceModeDesktop").value = (s.voiceByMode && s.voiceByMode.desktop) || "";
+        $("voiceModeBedside").value = (s.voiceByMode && s.voiceByMode.bedside) || "";
+        $("voiceModePortable").value = (s.voiceByMode && s.voiceByMode.portable) || "";
+        $("voiceModeStarship").value = (s.voiceByMode && s.voiceByMode.starship) || "";
+        renderVoiceByFaceFields();
         $("quality").value = s.quality || "high";
         $("brightness").value = s.brightness ?? 0.85;
         $("brVal").textContent = Number($("brightness").value).toFixed(2);
@@ -453,6 +534,15 @@
           btn.onclick = () => {
             $("faceTheme").value = t.id;
             s.faceTheme = t.id;
+            if ($("voiceFollowsFace").checked) {
+              const suggested =
+                (s.voiceByFace && s.voiceByFace[t.id]) || faceVoiceDefaults[t.id];
+              if (suggested) {
+                s.voice = suggested;
+                $("voice").value = suggested;
+                renderVoiceGallery();
+              }
+            }
             syncFaceGallerySelection();
           };
           gallery.appendChild(btn);
@@ -514,6 +604,124 @@
           }
         } catch {
           $("model").innerHTML = "<option>Unavailable</option>";
+        }
+      }
+
+      function renderVoiceByFaceFields() {
+        const box = $("voiceByFaceFields");
+        if (!box) return;
+        box.innerHTML = "";
+        const faces = [
+          ["classic", "Classic Samwise"],
+          ["little_robot", "Little Robot"],
+          ["lens_core", "Lens Core"],
+          ["federation", "Federation"],
+          ["holographic", "Holographic"],
+          ["pixel_bot", "Pixel Bot"],
+        ];
+        for (const [id, label] of faces) {
+          const wrap = document.createElement("div");
+          wrap.className = "field";
+          wrap.innerHTML = `<label>${label}</label><input data-face-voice="${id}" value="${
+            (s.voiceByFace && s.voiceByFace[id]) || faceVoiceDefaults[id] || ""
+          }" placeholder="${faceVoiceDefaults[id] || ""}" />`;
+          box.appendChild(wrap);
+        }
+      }
+
+      function renderVoiceGallery() {
+        const box = $("voiceGallery");
+        const dl = $("voiceDatalist");
+        if (!box) return;
+        box.innerHTML = "";
+        if (dl) dl.innerHTML = "";
+        const fav = new Set(s.voiceFavorites || []);
+        const selected = ($("voice").value || s.voice || "").trim();
+        const sorted = [...networkVoices].sort((a, b) => {
+          const af = fav.has(a.id) ? 0 : 1;
+          const bf = fav.has(b.id) ? 0 : 1;
+          if (af !== bf) return af - bf;
+          return String(a.engine).localeCompare(String(b.engine)) || String(a.id).localeCompare(String(b.id));
+        });
+        for (const v of sorted) {
+          if (dl) {
+            const o = document.createElement("option");
+            o.value = v.id;
+            o.label = `${v.name} (${v.engine})`;
+            dl.appendChild(o);
+          }
+          const card = document.createElement("div");
+          card.className = "voice-card" + (v.id === selected ? " selected" : "");
+          card.dataset.voiceId = v.id;
+          const lat = v.latency_ms != null ? ` · ${Math.round(v.latency_ms)}ms` : "";
+          card.innerHTML = `<div class="vg-name">${v.name || v.id}</div>
+            <div class="vg-meta">${v.engine || "?"} · ${v.lang || "en"}${lat}${
+            fav.has(v.id) ? " · ★" : ""
+          }</div>
+            <div class="vg-actions">
+              <button type="button" data-act="select">Use</button>
+              <button type="button" data-act="preview">Preview</button>
+              <button type="button" data-act="fav">${fav.has(v.id) ? "Unfav" : "Favorite"}</button>
+            </div>`;
+          card.querySelector('[data-act="select"]').onclick = (ev) => {
+            ev.stopPropagation();
+            s.voice = v.id;
+            $("voice").value = v.id;
+            renderVoiceGallery();
+          };
+          card.querySelector('[data-act="preview"]').onclick = async (ev) => {
+            ev.stopPropagation();
+            try {
+              const r = await fetch("/api/voices/preview", {
+                method: "POST",
+                headers: headers(),
+                body: JSON.stringify({
+                  text: `Hello, I am ${v.name || v.id}.`,
+                  voice: v.id,
+                  speed: Number($("voiceSpeed").value) || 1,
+                }),
+              });
+              if (!r.ok) throw new Error(await r.text());
+              const blob = await r.blob();
+              const url = URL.createObjectURL(blob);
+              const audio = new Audio(url);
+              audio.onended = () => URL.revokeObjectURL(url);
+              await audio.play();
+            } catch (e) {
+              alert("Preview failed: " + e);
+            }
+          };
+          card.querySelector('[data-act="fav"]').onclick = (ev) => {
+            ev.stopPropagation();
+            const set = new Set(s.voiceFavorites || []);
+            if (set.has(v.id)) set.delete(v.id);
+            else set.add(v.id);
+            s.voiceFavorites = [...set];
+            renderVoiceGallery();
+          };
+          box.appendChild(card);
+        }
+      }
+
+      async function loadVoices() {
+        const meta = $("voiceGalleryMeta");
+        meta.textContent = "Loading network voices…";
+        try {
+          const data = await (await fetch("/api/voices")).json();
+          networkVoices = data.voices || [];
+          if (data.face_voice_defaults) {
+            faceVoiceDefaults = Object.assign(faceVoiceDefaults, data.face_voice_defaults);
+          }
+          const eng = data.engines || {};
+          meta.textContent = data.ok
+            ? `${data.count || networkVoices.length} voices · kokoro ${eng.kokoro || 0} · piper ${
+                eng.piper || 0
+              } · rvc ${eng.rvc || 0}`
+            : `Voice discovery degraded: ${data.detail || "unknown"}`;
+          renderVoiceGallery();
+          renderVoiceByFaceFields();
+        } catch (e) {
+          meta.textContent = String(e);
         }
       }
 
@@ -582,12 +790,16 @@
       $("saveBtn").onclick = async () => {
         s.deviceLabel = $("deviceLabel").value.trim();
         s.model = $("model").value;
-        s.voice = $("voice").value.trim() || "am_onyx";
+        s.voice = $("voice").value.trim() || "onyx";
         s.voiceMode = $("voiceMode").value || "kayock_premium";
+        s.voiceSpeed = Number($("voiceSpeed").value) || 1;
+        s.voicePitch = Number($("voicePitch").value) || 1;
+        s.voiceFollowsFace = $("voiceFollowsFace").checked;
         s.nativeVoiceURI = $("nativeVoice").value || "";
         s.recognitionProvider = $("recognitionProvider").value || "classic";
         s.portableCameraPowerSave = $("portableCameraPowerSave").checked;
         s.intelligenceProfile = $("intelProfile").value || "smart";
+        s.personalityProfile = $("personalityProfile").value || "none";
         s.personality = $("personality").value.trim() || "default";
         s.quality = $("quality").value;
         s.brightness = Number($("brightness").value);
@@ -610,6 +822,16 @@
           bedside: $("faceModeBedside").value || "",
           portable: $("faceModePortable").value || "",
           starship: $("faceModeStarship").value || "",
+        };
+        s.voiceByFace = {};
+        document.querySelectorAll("[data-face-voice]").forEach((inp) => {
+          s.voiceByFace[inp.getAttribute("data-face-voice")] = inp.value.trim();
+        });
+        s.voiceByMode = {
+          desktop: $("voiceModeDesktop").value.trim(),
+          bedside: $("voiceModeBedside").value.trim(),
+          portable: $("voiceModePortable").value.trim(),
+          starship: $("voiceModeStarship").value.trim(),
         };
         s.adminToken = $("adminToken").value;
         s.showSubtitles = $("showSubtitles").checked;
@@ -743,10 +965,37 @@
         } catch {}
       };
 
+      $("voiceSpeed").oninput = () => {
+        $("voiceSpeedVal").textContent = $("voiceSpeed").value;
+      };
+      $("voicePitch").oninput = () => {
+        $("voicePitchVal").textContent = $("voicePitch").value;
+      };
+      $("refreshVoicesBtn").onclick = () => loadVoices();
+      $("restoreVoiceDefaultsBtn").onclick = () => {
+        s.voiceByFace = Object.assign({}, faceVoiceDefaults);
+        s.voice = faceVoiceDefaults[s.faceTheme || "classic"] || "onyx";
+        s.voiceSpeed = 1;
+        s.voicePitch = 1;
+        s.voiceByMode = { desktop: "", bedside: "", portable: "", starship: "" };
+        $("voice").value = s.voice;
+        $("voiceSpeed").value = 1;
+        $("voicePitch").value = 1;
+        $("voiceSpeedVal").textContent = "1";
+        $("voicePitchVal").textContent = "1";
+        $("voiceModeDesktop").value = "";
+        $("voiceModeBedside").value = "";
+        $("voiceModePortable").value = "";
+        $("voiceModeStarship").value = "";
+        renderVoiceByFaceFields();
+        renderVoiceGallery();
+      };
+
       loadModels();
       loadProviders();
       loadConfig();
       loadNativeVoices();
+      loadVoices();
     </script>
     <script src="/js/kayock-voice-providers.js?v=1.1.9"></script>
   </body>

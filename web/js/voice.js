@@ -225,9 +225,10 @@
   }
 
   class SpeechQueue {
-    constructor({ headers, voice, onState, onLevel, onSubtitle, onEchoMute, onTiming }) {
+    constructor({ headers, voice, speed, onState, onLevel, onSubtitle, onEchoMute, onTiming }) {
       this.headers = headers;
-      this.voice = voice || "am_onyx";
+      this.voice = voice || "onyx";
+      this.speed = speed != null ? speed : 1;
       this.onState = onState || (() => {});
       this.onLevel = onLevel || (() => {});
       this.onSubtitle = onSubtitle || (() => {});
@@ -243,7 +244,12 @@
     }
 
     setVoice(v) {
-      this.voice = v || "am_onyx";
+      this.voice = v || "onyx";
+    }
+
+    setSpeed(sp) {
+      const n = Number(sp);
+      this.speed = Number.isFinite(n) ? Math.min(1.4, Math.max(0.7, n)) : 1;
     }
 
     get isSpeaking() {
@@ -336,7 +342,11 @@
       const res = await fetch("/api/speak", {
         method: "POST",
         headers: this.headers(),
-        body: JSON.stringify({ text, voice: this.voice }),
+        body: JSON.stringify({
+          text,
+          voice: this.voice,
+          speed: this.speed != null ? this.speed : 1,
+        }),
       });
       if (!res.ok) throw new Error("TTS " + res.status);
       const buf = await res.arrayBuffer();

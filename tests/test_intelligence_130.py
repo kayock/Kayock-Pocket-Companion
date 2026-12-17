@@ -13,7 +13,7 @@ MAIN = (ROOT / "server" / "main.py").read_text(encoding="utf-8")
 def test_version_130():
     from server import __version__
 
-    assert __version__ == "1.3.0"
+    assert __version__ >= "1.3.0"
 
 
 def test_profiles_defined():

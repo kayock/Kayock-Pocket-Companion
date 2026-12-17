@@ -2,6 +2,21 @@
 
 All notable changes to Kayock Pocket Companion are documented here.
 
+## [1.4.0] — 2026-12-17 — Voice Personality Edition
+
+### Added
+- **Voice Gallery** in Settings: live discovery of Kokoro / Piper / RVC voices, previews, favorites, speed control, per-face and per-mode voice overrides, restore defaults.
+- Suggested face→voice defaults (Classic→onyx, Little Robot→af_sky, Lens Core→`lens_core`, Federation→federation_computer, Holographic→fenrir, Pixel Bot→data).
+- Optional **personality style profiles** (independent of face, voice, and intelligence).
+- `GET /api/voices`, `GET /api/voices/defaults`, `POST /api/voices/preview`.
+- Optional Piper **Lens Core** voice (`lens_core`) via Portable HAL-9000 ONNX (Apache-2.0 weights; film-data rights noted).
+
+### Integrates
+- Kayock Voice SDK **3.2.0** network voice discovery + portable routing for non-Station voices.
+
+### Preserved
+- Six Face Gallery themes; Connected Intelligence profiles; iPhone PCM/WAV + Windows Local STT; camera privacy; Hybrid/Premium/Native TTS modes.
+
 ## [1.3.0] — 2026-12-17 — Connected Intelligence Edition
 
 ### Added

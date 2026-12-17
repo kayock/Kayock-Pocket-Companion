@@ -35,10 +35,10 @@ def test_probe_uses_pcm_on_ios():
 
 
 def test_sw_and_cache_119():
-    assert 'CACHE = "kpc-shell-v1.3.0"' in SW
-    assert 'version: "1.3.0"' in APP
-    assert "sw.js?v=1.3.0" in APP
-    assert "voice.js?v=1.3.0" in INDEX
+    assert 'CACHE = "kpc-shell-v1.4.0"' in SW
+    assert 'version: "1.4.0"' in APP
+    assert "sw.js?v=1.4.0" in APP
+    assert "voice.js?v=1.4.0" in INDEX
 
 
 def test_sw_still_bypasses_api_posts():

@@ -1,5 +1,5 @@
 /**
- * Kayock Pocket Companion v1.3.0 — Connected Intelligence Edition (Face Gallery)
+ * Kayock Pocket Companion v1.4.0 — Voice Personality Edition (Face Gallery)
  * Voice / Local STT / camera paths unchanged from v1.1.9 stable.
  */
 (function () {
@@ -39,6 +39,20 @@
     faceScale: 1,
     faceByMode: { desktop: "", bedside: "", portable: "", starship: "" },
     intelligenceProfile: "smart",
+    personalityProfile: "none",
+    voiceSpeed: 1,
+    voicePitch: 1,
+    voiceFollowsFace: true,
+    voiceFavorites: [],
+    voiceByFace: {
+      classic: "onyx",
+      little_robot: "af_sky",
+      lens_core: "lens_core",
+      federation: "federation_computer",
+      holographic: "fenrir",
+      pixel_bot: "data",
+    },
+    voiceByMode: { desktop: "", bedside: "", portable: "", starship: "" },
     adminToken: "",
     showSubtitles: true,
     showTranscriptDefault: false,
@@ -156,6 +170,16 @@
       accent: settings.faceAccent || "#6be6dd",
     });
     face.setQuietMode(mode === "bedside");
+    // Optional face→voice suggestion only; never touches intelligence/memory.
+    if (settings.voiceFollowsFace !== false && settings.voiceByFace && settings.voiceByFace[theme]) {
+      settings.voice = settings.voiceByFace[theme];
+    }
+    try {
+      if (typeof speech !== "undefined" && speech && speech.setVoice) {
+        speech.setVoice(effectiveVoice());
+        if (speech.setSpeed) speech.setSpeed(settings.voiceSpeed || 1);
+      }
+    } catch {}
   }
 
   const face = new CompanionFace(els.canvas, {
@@ -196,7 +220,7 @@
   let lastSelfTest = null;
   let lastSttHealth = null;
   let lastSttProbe = null;
-  const BUILD = { version: "1.3.0", sw_expected: "kpc-shell-v1.3.0" };
+  const BUILD = { version: "1.4.0", sw_expected: "kpc-shell-v1.4.0" };
   let llmState = "idle";
   let activeRecognizer = "classic";
   let speakSafetyTimer = null;
@@ -263,9 +287,17 @@
     freeCameraForMic("mic_priority");
   }
 
+  function effectiveVoice() {
+    const mode = settings.mode || "desktop";
+    const byMode = settings.voiceByMode && settings.voiceByMode[mode];
+    if (byMode) return byMode;
+    return settings.voice || "onyx";
+  }
+
   const speech = new KPCVoice.SpeechQueue({
     headers,
-    voice: settings.voice,
+    voice: effectiveVoice(),
+    speed: settings.voiceSpeed || 1,
     onState: (st) => {
       if (st === "speaking") {
         face.setState("speaking");
@@ -682,6 +714,10 @@
           mode: settings.mode,
           model: settings.model || null,
           profile: settings.intelligenceProfile || null,
+          personality:
+            settings.personalityProfile && settings.personalityProfile !== "none"
+              ? settings.personalityProfile
+              : null,
           stream: true,
           conversation_id: conversationId,
         }),
@@ -979,7 +1015,7 @@
       await refreshSttHealth();
     }
     const lines = [
-      `Version: 1.3.0`,
+      `Version: 1.4.0`,
       `SW expected: ${BUILD.sw_expected}`,
       `SW controlled: ${JSON.stringify(KPCVoice.swInterceptionStatus())}`,
       `Last Local STT corr_id: ${(lastSttProbe && lastSttProbe.corr_id) || localStt.lastCorrId || "—"}`,
@@ -1250,7 +1286,7 @@
   setTranscriptOpen(!!settings.showTranscriptDefault);
 
   if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("/sw.js?v=1.3.0").then((reg) => {
+    navigator.serviceWorker.register("/sw.js?v=1.4.0").then((reg) => {
       reg.update();
     }).catch(() => {});
     if (!sessionStorage.getItem("kpc.sw.cleared.118")) {
@@ -1326,7 +1362,7 @@
     setContinuousListen,
     startPTT,
     sendMessage,
-    version: "1.3.0",
+    version: "1.4.0",
     pipe,
     doPrewarm,
     runMicSelfTest,

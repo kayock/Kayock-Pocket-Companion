@@ -609,6 +609,44 @@ body[data-transcript="1"] .transcript-panel {
 .warn {
   color: #ffb46e;
 }
+.voice-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 10px;
+  margin: 12px 0;
+  max-height: 420px;
+  overflow: auto;
+}
+.voice-card {
+  border: 1px solid rgba(133, 167, 255, 0.25);
+  border-radius: 12px;
+  padding: 10px 12px;
+  background: rgba(8, 14, 26, 0.55);
+  cursor: pointer;
+}
+.voice-card.selected {
+  border-color: #6be6dd;
+  box-shadow: 0 0 0 1px rgba(107, 230, 221, 0.35);
+}
+.voice-card .vg-name {
+  font-weight: 600;
+  font-size: 0.95rem;
+}
+.voice-card .vg-meta {
+  color: #94a9bf;
+  font-size: 0.78rem;
+  margin-top: 4px;
+}
+.voice-card .vg-actions {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+  flex-wrap: wrap;
+}
+.voice-card button {
+  font-size: 0.75rem;
+  padding: 4px 8px;
+}
 .ok {
   color: var(--accent);
 }

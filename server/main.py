@@ -21,6 +21,7 @@ from . import __version__
 from .config import CERT_DIR, DATA_DIR, WEB_DIR, load_config, public_config, save_config
 from . import memory as mem
 from . import intelligence as intel
+from . import personality as persona
 from . import providers as prov
 
 logging.basicConfig(
@@ -147,6 +148,8 @@ class ChatRequest(BaseModel):
     model: str | None = None
     # quick | smart | deep — optional override of server intelligence.profile
     profile: str | None = None
+    # optional style profile — independent of face/voice/intelligence
+    personality: str | None = None
     speak: bool = False
     voice: str | None = None
     stream: bool = True
@@ -158,6 +161,7 @@ class SpeakRequest(BaseModel):
     text: str
     voice: str | None = None
     speed: float | None = None
+    pitch: float | None = None  # reserved; forwarded when upstream supports it
 
 
 class DeviceRequest(BaseModel):
@@ -485,6 +489,30 @@ async def speak(body: SpeakRequest, _: None = Depends(require_chat_auth)):
     return Response(content=wav, media_type="audio/wav")
 
 
+@app.get("/api/voices")
+async def list_voices() -> dict[str, Any]:
+    """Discover Kayock network voices via Voice SDK (falls back to Portable adapter)."""
+    return await prov.discover_voices(cfg())
+
+
+@app.get("/api/voices/defaults")
+async def voice_defaults() -> dict[str, Any]:
+    return {
+        "face_voice_defaults": persona.FACE_VOICE_DEFAULTS,
+        "personalities": persona.list_personalities(),
+    }
+
+
+@app.post("/api/voices/preview")
+async def voice_preview(body: SpeakRequest, _: None = Depends(require_chat_auth)):
+    text = (body.text or "").strip() or "Pocket Companion voice preview."
+    try:
+        wav = await prov.speak_wav(cfg(), text, body.voice, body.speed)
+    except Exception as e:
+        raise HTTPException(502, f"preview failed: {e}") from e
+    return Response(content=wav, media_type="audio/wav")
+
+
 @app.get("/api/stt/health")
 async def stt_health() -> dict[str, Any]:
     """End-to-end Local STT path check (Pocket → SDK → Portable Craft)."""
@@ -663,7 +691,10 @@ async def chat(
                 memory_block = (memory_block + "\n\n" + sem).strip() if memory_block else sem
         except Exception as e:
             log.info("semantic memory skipped: %s", e)
-    system = prov.system_prompt(cfg(), memory_block, body.mode)
+    personality = persona.resolve_personality(cfg(), body.personality)
+    system = prov.system_prompt(
+        cfg(), memory_block, body.mode, personality_profile=personality
+    )
     messages = [{"role": "system", "content": system}]
     for m in history:
         if m["role"] in ("user", "assistant"):

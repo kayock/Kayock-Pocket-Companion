@@ -580,6 +580,13 @@ async def speak_wav(cfg: dict, text: str, voice: str | None = None, speed: float
         (vc.get("base_url") or "").rstrip("/"),
         (vc.get("fallback_base_url") or "").rstrip("/"),
     ]
+    # Portable Kayock Voice HTTPS — required for Piper/RVC when SDK path is down
+    portable = (vc.get("portable_speak_url") or "https://10.0.0.45:8766/speak").rstrip("/")
+    if portable.endswith("/speak"):
+        portable_base = portable[: -len("/speak")]
+    else:
+        portable_base = portable
+        portable = portable + "/speak"
     path = vc.get("speak_path") or "/speak"
     payload = {
         "text": text,
@@ -589,7 +596,7 @@ async def speak_wav(cfg: dict, text: str, voice: str | None = None, speed: float
         "app": vc.get("app_id") or "pocket-companion",
     }
     errors: list[str] = []
-    async with httpx.AsyncClient(timeout=60.0) as client:
+    async with httpx.AsyncClient(timeout=90.0, verify=False) as client:
         for base in bases:
             if not base:
                 continue
@@ -599,7 +606,70 @@ async def speak_wav(cfg: dict, text: str, voice: str | None = None, speed: float
                 return r.content
             except Exception as e:
                 errors.append(f"{base}: {e}")
+        try:
+            r = await client.post(portable, json=payload)
+            r.raise_for_status()
+            return r.content
+        except Exception as e:
+            errors.append(f"{portable_base}: {e}")
     raise RuntimeError("TTS failed all endpoints: " + "; ".join(errors))
+
+
+async def discover_voices(cfg: dict) -> dict:
+    """Prefer Voice SDK /api/v1/voices; fall back to Portable OpenAI adapter."""
+    vc = (cfg.get("providers") or {}).get("kayock_voice", {})
+    sdk = (vc.get("base_url") or "http://127.0.0.1:8776").rstrip("/")
+    adapter = (vc.get("voices_url") or "http://10.0.0.45:8768/v1/voices").rstrip("/")
+    from . import personality as persona
+
+    async with httpx.AsyncClient(timeout=8.0, verify=False) as client:
+        try:
+            r = await client.get(f"{sdk}/api/v1/voices")
+            if r.status_code == 200:
+                data = r.json()
+                data["face_voice_defaults"] = persona.FACE_VOICE_DEFAULTS
+                data["personalities"] = persona.list_personalities()
+                return data
+        except Exception as e:
+            log.info("SDK voices unavailable: %s", e)
+        try:
+            r = await client.get(adapter if adapter.endswith("/voices") else adapter)
+            r.raise_for_status()
+            raw = r.json()
+            rows = raw.get("data") or []
+            engines: dict[str, int] = {}
+            voices = []
+            for row in rows:
+                eng = (row.get("engine") or "unknown").lower()
+                engines[eng] = engines.get(eng, 0) + 1
+                voices.append(
+                    {
+                        "id": row.get("voice"),
+                        "name": row.get("name") or row.get("voice"),
+                        "engine": eng,
+                        "lang": row.get("lang") or "en",
+                        "langs": row.get("langs") or [row.get("lang") or "en"],
+                        "source": "portable-adapter",
+                    }
+                )
+            return {
+                "ok": True,
+                "count": len(voices),
+                "engines": engines,
+                "voices": voices,
+                "source": adapter,
+                "face_voice_defaults": persona.FACE_VOICE_DEFAULTS,
+                "personalities": persona.list_personalities(),
+            }
+        except Exception as e:
+            return {
+                "ok": False,
+                "count": 0,
+                "voices": [],
+                "detail": str(e),
+                "face_voice_defaults": persona.FACE_VOICE_DEFAULTS,
+                "personalities": persona.list_personalities(),
+            }
 
 
 def _ollama_options(cfg: dict) -> dict:
@@ -731,7 +801,13 @@ async def chat_complete_openai_compat(
         return data["choices"][0]["message"]["content"]
 
 
-def system_prompt(cfg: dict, memory_block: str, mode: str) -> str:
+def system_prompt(
+    cfg: dict,
+    memory_block: str,
+    mode: str,
+    *,
+    personality_profile: dict | None = None,
+) -> str:
     companion = cfg.get("companion") or {}
     name = companion.get("name") or "Pocket"
     personality = companion.get("personality") or "warm and curious"
@@ -743,12 +819,17 @@ def system_prompt(cfg: dict, memory_block: str, mode: str) -> str:
     }
     parts = [
         f"You are {name}, a local-first animated AI pocket companion.",
-        f"Personality: {personality}",
+        f"Base personality: {personality}",
         mode_hints.get(mode, mode_hints["desktop"]),
         "You run fully on the user's LAN. Prefer honesty about local capabilities.",
         "Keep spoken replies reasonably short unless asked for detail.",
         "Never invent that remote paid APIs are required.",
+        "Face theme and TTS voice are cosmetic — they do not change your tools, memory, or intelligence.",
     ]
+    if personality_profile and personality_profile.get("style"):
+        from .personality import style_block
+
+        parts.append(style_block(personality_profile))
     if memory_block:
         parts.append(memory_block)
     return "\n".join(parts)
