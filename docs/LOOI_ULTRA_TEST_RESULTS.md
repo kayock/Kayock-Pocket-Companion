@@ -87,6 +87,28 @@ Deploy/rollback rehearsal (isolated `/tmp` copy) passed: 1.4.1 → 2.0.0 → 1.4
 - The Station speaker→mic loopback test captured mostly room noise (“Two more.”); not counted as a pass.
 - Live :7474 STT test still calls the live v1.4.1 service; worktree v2.0.0 STT was verified separately against :7574.
 
+## Private LAN HTTPS preview (2026-12-21)
+
+- URL: `https://10.0.0.202:7476/` (candidate v2.0.0, branch `feature/looi-ultra`, commit `ee660e4`).
+- Trust path: preview leaf cert (`/tmp/kpc-preview-certs/preview-fullchain.crt`, SAN `10.0.0.202`/`127.0.0.1`/`localhost`/`eric-UbuntuStation`/`.local`) signed by the existing Father Fox LAN CA. That CA was added to Station's user NSS DB (`~/.pki/nssdb`) and is already installed on Eric's iPhone per the Portable Support Desk setup. No firewall/SSH changes; no system-wide CA change.
+- Data isolation: `KPC_DATA_DIR=/tmp/kpc-ultra-preview`, separate `companion.db` for memory facts, reminders and conversations; live `/home/kayock/Kayock-Pocket-Companion/data/companion.db` untouched (mtime unchanged; live v1.4.1 on `:7475` stayed up). No real conversation history copied.
+- Secure-context verification: loaded in Freebuff browser and Playwright Chromium at `https://10.0.0.202:7476/` with no certificate interstitial; HTTP 200; `window.isSecureContext === true`; `navigator.mediaDevices.getUserMedia` and `getDisplayMedia` present; `KPC`/`KPCUltra` loaded. Also reachable from Portable with the CA. Real iPhone Safari was not physically opened here.
+- Preview STT/TTS over HTTPS: `/api/speak` returned 24 kHz 16-bit WAV (2.5 s); `/api/stt` returned exact `Hello Samwise, this is a preview acceptance check.` (worker `portable-worker`, model `base.en`, 777 ms). Fresh browser profiles now default PTT to the local 16 kHz WAV path (`kayock_local`); existing saved `classic` settings are unchanged.
+- Vision cold vs warm on preview (`/api/vision/analyze`, test label JPG): cold 51.4 s total (vision 50.6 s, OCR 164 ms); warm 4.0 s total (vision 3.26 s, OCR 163 ms); OCR read `USB-C CABLE / 2m 1LOOW / TEST LABEL`; answer correct. Portable was idle (GPU 0%, 235 MiB, only idle Qwen3VL, no comic render running); no heavy model was loaded while comics were rendering.
+- UI review at 1366x900 and 390x844 (Playwright): no horizontal overflow; PTT hold shows red mic indicator and release stops; fake-device capture returned `Empty transcript` with mic off (not counted as a physical mic pass); camera preview/stop and camera-off states verified; screen share via headless `getDisplayMedia` showed preview/status, and a synthetic `ended` event cleared preview/label (real browser sharing-control Stop needs Eric); Memory panel shows `Profile (manual switch — not face recognition)` and scopes facts/reminders by profile; `Waiting on Portable vision...` appears in the result area and busy chip while vision runs; phone hands-free bar no longer overlaps controls; no console/page errors. Screenshots in `/tmp/ui-*.png`.
+- Bridge remains unconfigured (`state: disabled`, empty action list; read-only memory/health tools only). Fleet inventory read-only shows `Future Netbook` at `10.0.0.157:5001` discovered; no new access attempted.
+- Preview test data (synthetic conversation, seeded facts, reminders) was cleared after testing; the handover preview DB is fresh.
+
+## 45-minute synthetic conversation test (preview, smart default)
+
+- Script `/tmp/kpc_45min.py`; started 09:40:47 local, target duration 2700 s, profile `guest`, device `preview-synthetic-45`, conversation `preview-45min-20261221-094047`; elapsed 2851.1 s including the final wait. 27 requests: 22 filler turns plus early detail, interrupt, abort/reconnect and final recall.
+- Early detail: launch code `blue-heron-42`, notebook green. The in-script final recall hit the script's 95 s client read timeout after 95.1 s; retried on the same conversation with a 310 s read timeout: reply `The launch code was blue-heron-42.` in 88.7 s first text / 95.2 s total (recall passed).
+- Interrupt: after the first delta at 4.56 s, abort returned reply `Here` truncated to 4 characters; `interrupted_event: true`.
+- Reconnect: aborted mid-stream, reopened the same conversation; 5 messages persisted; the next turn continued the same conversation.
+- First-text latency (successful turns, n=18): min 4.56 s, median 61.1 s, max 93.8 s.
+- First-audio latency (TTS WAV ready, n=17): min 31.7 s, median 72.4 s, max 97.6 s.
+- Reliability finding: 9 requests hit the 95 s read timeout (8 filler turns + first final-recall attempt) and recorded empty replies/exception rows. The default Smart model (`llama3.1:8b-instruct-q2_K`) on Station CPU slows as context grows. Fresh single turn after preview restart: Smart 13.5 s first text / 19.2 s total; Quick first use 37.7 s (model load). This was a synthetic API/text conversation with TTS readiness, not a device microphone pass.
+
 ## One short hands-on session for Eric (after approval/deploy or on lab URL)
 
 1. Station browser (HTTPS): hold mic and say “Pocket, reply with one short sentence.” → one user transcript, one reply. Reload → same face and voice selected.
