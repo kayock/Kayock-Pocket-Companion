@@ -766,7 +766,9 @@ def get_reminder(rid: str) -> dict | None:
             conn.close()
 
 
-def list_reminders(device_id: str | None = None, *, include_done: bool = False) -> list[dict]:
+def list_reminders(
+    device_id: str | None = None, *, profile_id: str | None = None, include_done: bool = False
+) -> list[dict]:
     with _lock:
         conn = _connect()
         try:
@@ -775,6 +777,9 @@ def list_reminders(device_id: str | None = None, *, include_done: bool = False) 
             if device_id:
                 clauses.append("device_id=?")
                 params.append(device_id)
+            if profile_id:
+                clauses.append("profile_id=?")
+                params.append(profile_id)
             if not include_done:
                 clauses.append("acked_at IS NULL")
             where = ("WHERE " + " AND ".join(clauses)) if clauses else ""
@@ -786,10 +791,12 @@ def list_reminders(device_id: str | None = None, *, include_done: bool = False) 
             conn.close()
 
 
-def due_reminders(now: float | None = None, device_id: str | None = None) -> list[dict]:
+def due_reminders(
+    now: float | None = None, device_id: str | None = None, *, profile_id: str | None = None
+) -> list[dict]:
     """Reminders that are due and not acknowledged. Unacked reminders retry."""
     now = now if now is not None else time.time()
-    items = list_reminders(device_id)
+    items = list_reminders(device_id, profile_id=profile_id)
     out = []
     for r in items:
         if r["due_at"] > now:

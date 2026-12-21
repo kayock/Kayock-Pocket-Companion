@@ -233,8 +233,8 @@
       <div class="field">
         <label for="recognitionProvider">Speech recognition provider</label>
         <select id="recognitionProvider">
-          <option value="classic">Browser Classic (Web Speech — recommended on iPhone)</option>
-          <option value="kayock_local">Kayock Local STT (Portable via SDK3 — exclusive capture)</option>
+          <option value="kayock_local">Kayock Local STT (local WAV path — default)</option>
+          <option value="classic">Browser Classic (Web Speech — uses browser provider)</option>
           <option value="auto">Automatic fallback</option>
         </select>
       </div>
@@ -346,7 +346,7 @@
         },
         voiceByMode: { desktop: "", bedside: "", portable: "", starship: "" },
         nativeVoiceURI: "",
-        recognitionProvider: "classic",
+        recognitionProvider: "kayock_local",
         cameraEnabled: false,
         portableCameraPowerSave: true,
         intelligenceProfile: "smart",
@@ -403,7 +403,7 @@
         $("voiceSpeedVal").textContent = $("voiceSpeed").value;
         $("voicePitchVal").textContent = $("voicePitch").value;
         $("voiceFollowsFace").checked = s.voiceFollowsFace !== false;
-        $("recognitionProvider").value = s.recognitionProvider || "classic";
+        $("recognitionProvider").value = s.recognitionProvider || "kayock_local";
         $("portableCameraPowerSave").checked = s.portableCameraPowerSave !== false;
         $("intelProfile").value = s.intelligenceProfile || "smart";
         $("personalityProfile").value = s.personalityProfile || "none";
@@ -796,7 +796,7 @@
         s.voicePitch = Number($("voicePitch").value) || 1;
         s.voiceFollowsFace = $("voiceFollowsFace").checked;
         s.nativeVoiceURI = $("nativeVoice").value || "";
-        s.recognitionProvider = $("recognitionProvider").value || "classic";
+        s.recognitionProvider = $("recognitionProvider").value || "kayock_local";
         s.portableCameraPowerSave = $("portableCameraPowerSave").checked;
         s.intelligenceProfile = $("intelProfile").value || "smart";
         s.personalityProfile = $("personalityProfile").value || "none";

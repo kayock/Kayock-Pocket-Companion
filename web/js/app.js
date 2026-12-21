@@ -13,8 +13,8 @@
     /** Output: kayock_premium (default, reliable) | hybrid | device_native */
     voiceMode: "kayock_premium",
     nativeVoiceURI: "",
-    /** Recognition: classic | kayock_local | auto */
-    recognitionProvider: "classic",
+    /** Recognition: classic | kayock_local | auto (LOOI Ultra defaults to local WAV STT) */
+    recognitionProvider: "kayock_local",
     vadRmsThreshold: 0.02,
     personality: "default",
     quality: "high",
@@ -103,7 +103,7 @@
   // v1.1.4: hybrid default caused iPhone mic regressions — prefer Premium unless user chose otherwise
   if (!localStorage.getItem("kpc.mic.migrated.114")) {
     settings.voiceMode = "kayock_premium";
-    settings.recognitionProvider = settings.recognitionProvider || "classic";
+    settings.recognitionProvider = settings.recognitionProvider || "kayock_local";
     saveSettings(settings);
     localStorage.setItem("kpc.mic.migrated.114", "1");
   }
@@ -115,7 +115,7 @@
     localStorage.setItem("kpc.cam.migrated.117", "1");
   }
   if (!settings.voiceMode) settings.voiceMode = "kayock_premium";
-  if (!settings.recognitionProvider) settings.recognitionProvider = "classic";
+  if (!settings.recognitionProvider) settings.recognitionProvider = "kayock_local";
   // Camera remains opt-in only — do not treat stale true as auto-start without gesture
   settings.cameraEnabled = !!settings.cameraEnabled;
   if (!settings.faceTheme) settings.faceTheme = "classic";
@@ -498,7 +498,7 @@
     onError: (err) => {
       updateDiag({ lastError: err });
       // Auto mode: surface Classic as the working fallback after Local STT failure.
-      if ((settings.recognitionProvider || "classic") === "auto" && classic.available()) {
+      if ((settings.recognitionProvider || "kayock_local") === "auto" && classic.available()) {
         setStatus(
           "Local STT failed — Classic recognition still available. Tap Listen or Hold mic again."
         );
@@ -516,7 +516,7 @@
   });
 
   function resolveRecognitionProvider() {
-    const pref = settings.recognitionProvider || "classic";
+    const pref = settings.recognitionProvider || "kayock_local";
     if (pref === "kayock_local") return localStt.available() ? "kayock_local" : "classic";
     if (pref === "auto") {
       // Prefer Classic when available (browser STT), then Kayock Local STT.
@@ -940,7 +940,7 @@
     let ok = false;
     if (activeRecognizer === "kayock_local") {
       ok = await localStt.startPTT();
-      if (!ok && (settings.recognitionProvider || "classic") === "auto" && classic.available()) {
+      if (!ok && (settings.recognitionProvider || "kayock_local") === "auto" && classic.available()) {
         activeRecognizer = "classic";
         ok = classic.startPTT();
       }

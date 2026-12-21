@@ -291,7 +291,8 @@
 
   async function runLook(mode) {
     try {
-      lookResult.textContent = "Looking… (local vision on Portable; first run can take up to ~1 minute)";
+      setLookState("Waiting on Portable vision…");
+      lookResult.textContent = "Waiting on Portable vision… (local vision; first run can take up to ~1 minute)";
       let blob = null;
       let source = "camera";
       if (screenStream && screenPreview.videoWidth) {
@@ -308,6 +309,7 @@
         const cam = document.getElementById("camera");
         blob = await captureFrame(cam);
       }
+      setLookState("Waiting on Portable vision…");
       const r = await sendFrame(blob, {
         question: lookQuestion.value.trim(),
         mode: source === "screen" ? "screen" : mode,
@@ -315,7 +317,9 @@
       });
       renderVisionResult(r);
       speak(r.answer);
-      if (!liveMode && !screenStream && !keepPreview) stopCamera();
+      if (screenStream) setLookState("Screen shared — a frame is sent only when you ask.");
+      else if (keepPreview && cameraOn) setLookState("Camera on — local preview. Nothing is sent until you tap Snapshot, Read label, or Ask.");
+      else if (!liveMode) stopCamera();
     } catch (e) {
       const msg = String(e.message || e);
       lookResult.textContent =
@@ -331,25 +335,31 @@
     lookQuestion.value = "";
     if (screenStream && screenPreview.videoWidth) {
       try {
-        lookResult.textContent = "Looking at the shared screen…";
+        setLookState("Waiting on Portable vision…");
+        lookResult.textContent = "Waiting on Portable vision for the shared screen…";
         const blob = await captureFrame(screenPreview);
         const r = await sendFrame(blob, { question: q, mode: "screen", source: "screen" });
         renderVisionResult(r);
         speak(r.answer);
+        setLookState("Screen shared — a frame is sent only when you ask.");
       } catch (e) {
         lookResult.textContent = "Screen question failed: " + (e.message || e) + " — text chat still works.";
+        setLookState("Screen shared — a frame is sent only when you ask.");
       }
       return;
     }
     if (liveMode && !livePausedByGesture && (K.presence.hasLiveVideo && K.presence.hasLiveVideo())) {
       try {
-        lookResult.textContent = "Looking (live)…";
+        setLookState("Waiting on Portable vision…");
+        lookResult.textContent = "Waiting on Portable vision (live camera)…";
         const blob = await captureFrame(document.getElementById("camera"));
         const r = await sendFrame(blob, { question: q, mode: "object", source: "camera" });
         renderVisionResult(r);
         speak(r.answer);
+        setLookState("Live mode on — camera stays on. Sampling happens only on Ask/Snapshot or a gesture. Stop releases the camera.");
       } catch (e) {
         lookResult.textContent = "Live question failed: " + (e.message || e) + " — voice and text still work.";
+        setLookState("Live mode on — camera stays on. Sampling happens only on Ask/Snapshot or a gesture. Stop releases the camera.");
       }
       return;
     }
@@ -493,14 +503,14 @@
   // ---------- MEMORY ----------
   const memToggle = el("input", { id: "memEnabled", type: "checkbox" });
   const memProfile = el("select", { id: "profileSelect" });
-  for (const [v, t] of [["default", "Default profile"], ["eric", "Eric"], ["guest", "Guest"]]) {
+  for (const [v, t] of [["default", "Default (manual)"], ["eric", "Eric (manual)"], ["guest", "Guest (test profile)"]]) {
     memProfile.appendChild(el("option", { value: v, text: t }));
   }
   memProfile.value = profileId();
   memProfile.addEventListener("change", () => {
     S.profileId = memProfile.value;
     K.saveSettings(S);
-    setStatusSafe("Profile: " + memProfile.selectedOptions[0].textContent);
+    setStatusSafe("Manual profile: " + memProfile.selectedOptions[0].textContent + " — not face recognition");
     loadMemory();
   });
   const memList = el("div", { id: "memList", class: "ultra-list" });
@@ -516,7 +526,8 @@
   secMemory.append(
     el("label", { class: "ultra-check" }, [memToggle, " Durable memory on"]),
     el("p", { class: "hint", text: "Raw microphone, camera and screen input is never saved as memory. Only explicit facts and chat decisions are stored." }),
-    el("div", { class: "ultra-row" }, [el("label", { text: "Profile" }), memProfile]),
+    el("div", { class: "ultra-row" }, [el("label", { text: "Profile (manual switch — not face recognition)" }), memProfile]),
+    el("p", { class: "hint", text: "You choose the profile by hand. Pocket does not recognize faces or identify people automatically." }),
     memNote,
     el("h4", { text: "Remembered facts" }),
     memList,
@@ -528,7 +539,8 @@
 
   async function loadMemory() {
     try {
-      const [st, facts] = await Promise.all([uapi("/api/memory/status"), uapi("/api/memory/facts")]);
+      const q = "?profile_id=" + encodeURIComponent(profileId());
+      const [st, facts] = await Promise.all([uapi("/api/memory/status" + q), uapi("/api/memory/facts" + q)]);
       memToggle.checked = !!st.enabled;
       memNote.textContent = st.enabled
         ? `Memory on · ${facts.facts.length} total facts · ${st.note}`
@@ -658,7 +670,7 @@
 
   async function loadReminders() {
     try {
-      const r = await uapi("/api/reminders?device_id=" + encodeURIComponent(deviceId()));
+      const r = await uapi("/api/reminders?device_id=" + encodeURIComponent(deviceId()) + "&profile_id=" + encodeURIComponent(profileId()));
       remList.textContent = "";
       for (const rem of r.reminders || []) {
         const row = el("div", { class: "ultra-item" }, [
@@ -701,7 +713,7 @@
     if (reminderBusy) return;
     reminderBusy = true;
     try {
-      const r = await uapi("/api/reminders/due?device_id=" + encodeURIComponent(deviceId()));
+      const r = await uapi("/api/reminders/due?device_id=" + encodeURIComponent(deviceId()) + "&profile_id=" + encodeURIComponent(profileId()));
       for (const rem of r.reminders || []) {
         const card = showToast("⏰ Reminder: " + rem.text, "Done", async () => {
           try { await uapi("/api/reminders/" + rem.id + "/ack", { method: "POST" }); } catch {}
@@ -1030,7 +1042,8 @@
     setChip("internet", !!S.internetLookup, S.internetLookup ? "Internet: opt-in on" : "Internet: off (LAN)", S.internetLookup ? "ok" : "neutral");
     try {
       const v = await uapi("/api/vision/status");
-      if (v.ok) setChip("vision", true, "Vision: ready (Portable)", "ok");
+      if (v.ok && (v.active_jobs || v.queued)) setChip("vision", false, "Vision: busy — waiting on Portable", "warn");
+      else if (v.ok) setChip("vision", true, "Vision: ready (Portable)", "ok");
       else setChip("vision", false, "Vision: unavailable — voice/text still work", "warn");
     } catch {
       setChip("vision", false, "Vision: unavailable — voice/text still work", "warn");
@@ -1052,9 +1065,11 @@
           ? "Camera on — local preview. Nothing is sent until you tap Snapshot, Read label, or Ask."
           : screenStream
             ? "Screen shared — a frame is sent only when you ask."
-            : v.ok
-              ? "Camera off. Vision worker ready on Portable. Voice and text still work."
-              : "Camera off. Vision worker unavailable — voice and text still work."
+            : v.ok && (v.active_jobs || v.queued)
+              ? "Camera off. Vision worker busy — waiting on Portable…"
+              : v.ok
+                ? "Camera off. Vision worker ready on Portable. Voice and text still work."
+                : "Camera off. Vision worker unavailable — voice and text still work."
       );
     } catch {}
   }

@@ -203,6 +203,7 @@ class FactRequest(BaseModel):
     subject: str = "user"
     pinned: bool = False
     device_id: str | None = None
+    profile_id: str = "default"
 
 
 class EnrollmentRequest(BaseModel):
@@ -405,8 +406,8 @@ async def history(limit: int = 40, device_id: str | None = None) -> dict[str, An
 
 
 @app.get("/api/memory/facts")
-async def facts() -> dict[str, Any]:
-    return {"facts": mem.list_facts()}
+async def facts(profile_id: str | None = None) -> dict[str, Any]:
+    return {"facts": mem.list_facts(profile_id=profile_id)}
 
 
 @app.post("/api/memory/facts")
@@ -414,7 +415,11 @@ async def create_fact(
     body: FactRequest, _: None = Depends(require_chat_auth)
 ) -> dict[str, Any]:
     return mem.add_fact(
-        body.content, subject=body.subject, pinned=body.pinned, device_id=body.device_id
+        body.content,
+        subject=body.subject,
+        pinned=body.pinned,
+        device_id=body.device_id,
+        profile_id=body.profile_id or "default",
     )
 
 
@@ -1256,10 +1261,10 @@ async def conversation_new(body: dict[str, Any]) -> dict[str, Any]:
 
 
 @app.get("/api/memory/status")
-async def memory_status() -> dict[str, Any]:
+async def memory_status(profile_id: str | None = None) -> dict[str, Any]:
     return {
         "enabled": mem.memory_enabled(),
-        "facts_count": len(mem.list_facts(limit=200)),
+        "facts_count": len(mem.list_facts(limit=200, profile_id=profile_id)),
         "note": "Raw microphone, camera and screen input is never saved as memory.",
     }
 
@@ -1447,8 +1452,12 @@ async def pc_task(body: PcTaskIn, _: None = Depends(require_admin)):
 
 
 @app.get("/api/reminders")
-async def reminders_list(device_id: str | None = None, include_done: bool = False) -> dict[str, Any]:
-    return {"reminders": mem.list_reminders(device_id, include_done=include_done)}
+async def reminders_list(
+    device_id: str | None = None,
+    profile_id: str | None = None,
+    include_done: bool = False,
+) -> dict[str, Any]:
+    return {"reminders": mem.list_reminders(device_id, profile_id=profile_id, include_done=include_done)}
 
 
 @app.post("/api/reminders")
@@ -1469,8 +1478,8 @@ async def reminders_create(body: ReminderIn) -> dict[str, Any]:
 
 
 @app.get("/api/reminders/due")
-async def reminders_due(device_id: str | None = None) -> dict[str, Any]:
-    due = mem.due_reminders(device_id=device_id)
+async def reminders_due(device_id: str | None = None, profile_id: str | None = None) -> dict[str, Any]:
+    due = mem.due_reminders(device_id=device_id, profile_id=profile_id)
     for r in due:
         mem.mark_reminder_fired(r["id"])
     return {"reminders": due, "checked_at": time.time()}

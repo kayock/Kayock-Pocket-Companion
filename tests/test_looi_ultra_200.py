@@ -63,7 +63,7 @@ def test_look_screen_privacy_contract():
 
 
 def test_memory_tools_ui_contract():
-    for token in ("Durable memory on", "Correct", "Forget", "profileSelect", "Memory is off"):
+    for token in ("Durable memory on", "Correct", "Forget", "profileSelect", "Memory is off", "not face recognition", "Waiting on Portable vision"):
         assert token in ULTRA, token
     for token in ("Allow internet lookup", "Weather", "Reminders", "Trivia", "Riddle", "20 Questions", "Wave game"):
         assert token in ULTRA, token
@@ -220,7 +220,11 @@ def test_api_memory_remember_correct_forget_and_off(tmp_path, monkeypatch):
     assert r.status_code == 200
     body = r.json()
     assert body["source"] == "memory" and "remembered" in body["reply"].lower()
-    facts = client.get("/api/memory/facts").json()["facts"]
+    # Profile-scoped reads must not leak another profile's facts.
+    assert client.get("/api/memory/facts?profile_id=guest").json()["facts"] == []
+    assert client.get("/api/memory/status?profile_id=guest").json()["facts_count"] == 0
+    assert client.get("/api/memory/status?profile_id=eric").json()["facts_count"] == 1
+    facts = client.get("/api/memory/facts?profile_id=eric").json()["facts"]
     f = [x for x in facts if "tea at 7" in x["content"]][0]
     assert f["source"].startswith("chat:")
     # Correct it
@@ -241,13 +245,16 @@ def test_api_memory_remember_correct_forget_and_off(tmp_path, monkeypatch):
 
 def test_api_reminder_confirmed_and_due_ack(tmp_path, monkeypatch):
     client, _ = _test_client(tmp_path, monkeypatch)
-    r = client.post("/api/reminders", json={"text": "test reminder fires", "in_seconds": 1, "device_id": "dev1"})
+    r = client.post("/api/reminders", json={"text": "test reminder fires", "in_seconds": 1, "device_id": "dev1", "profile_id": "guest"})
     assert r.status_code == 200 and r.json()["saved"] is True
     rid = r.json()["reminder"]["id"]
-    assert any(x["id"] == rid for x in client.get("/api/reminders?device_id=dev1").json()["reminders"])
+    assert any(x["id"] == rid for x in client.get("/api/reminders?device_id=dev1&profile_id=guest").json()["reminders"])
+    # A different profile must not see this reminder queue entry.
+    assert client.get("/api/reminders?device_id=dev1&profile_id=eric").json()["reminders"] == []
     time.sleep(1.1)
-    due = client.get("/api/reminders/due?device_id=dev1").json()["reminders"]
+    due = client.get("/api/reminders/due?device_id=dev1&profile_id=guest").json()["reminders"]
     assert any(x["id"] == rid for x in due)
+    assert client.get("/api/reminders/due?device_id=dev1&profile_id=eric").json()["reminders"] == []
     ack = client.post(f"/api/reminders/{rid}/ack")
     assert ack.status_code == 200 and ack.json()["reminder"]["acked_at"]
 

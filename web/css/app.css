@@ -844,7 +844,11 @@ a.back {
   .ultra-hf-bar { bottom: calc(118px + var(--safe-bottom)); flex-wrap: wrap; border-radius: 14px; }
 }
 @media (max-width: 520px) {
-  .ultra-avail { max-width: 95%; }
+  .ultra-avail { max-width: calc(100% - 20px); }
+  .status-pill { top: calc(94px + var(--safe-top)); max-width: 92%; }
   .ultra-toasts { left: calc(10px + var(--safe-left)); right: calc(10px + var(--safe-right)); max-width: none; }
   #controls button { flex: 1 1 auto; }
+}
+@media (max-width: 900px) and (orientation: portrait) {
+  .ultra-hf-bar { bottom: calc(320px + var(--safe-bottom)); }
 }
