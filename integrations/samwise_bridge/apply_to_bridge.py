@@ -6,8 +6,9 @@ Usage:
 
 The script refuses to modify the known live staging tree unless --allow-staging
 is passed, and it is idempotent. It never restarts or installs Windows services.
-After applying to a copy, add the three tool grants to the Bridge client
-(pocket_status=read_only, pocket_speak=approve, pocket_stop=approve), set
+After applying to a copy, add the four tool grants to the Bridge client
+(pocket_status=read_only, pocket_speak=approve, pocket_stop=approve,
+pocket_read_transcript=read_only), set
 POCKET_SAMWISE_URL/POCKET_SAMWISE_TOKEN/POCKET_SAMWISE_CA_FILE, and restart the
 Bridge during a later approved deployment window.
 """
@@ -120,7 +121,10 @@ def main(argv: list[str] | None = None) -> int:
             print("  " + item)
     else:
         print("Pocket Samwise drop-in already present.")
-    print("Not restarted or installed. Add grants for pocket_status/pocket_speak/pocket_stop later.")
+    print(
+        "Not restarted or installed. Add grants for "
+        "pocket_status/pocket_speak/pocket_stop/pocket_read_transcript later."
+    )
     return 0
 
 

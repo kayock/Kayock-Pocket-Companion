@@ -8,6 +8,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -24,6 +25,7 @@ STAGING = Path.home() / "kayock-cline-station-lab" / "samwise-mcp-bridge-v0.4.2-
 INDEX = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
 VOICE = (ROOT / "web" / "js" / "voice.js").read_text(encoding="utf-8")
 SAMWISE_JS = (ROOT / "web" / "js" / "samwise.js").read_text(encoding="utf-8")
+APP_JS = (ROOT / "web" / "js" / "app.js").read_text(encoding="utf-8")
 MAIN = (ROOT / "server" / "main.py").read_text(encoding="utf-8")
 
 
@@ -76,7 +78,22 @@ def test_browser_ui_contract():
     assert "this._speakAbort.abort()" in cancel_body
     # Server keeps its existing listener and adds only the Samwise routes.
     assert "/api/samwise/status" in MAIN and "/api/samwise/speak" in MAIN and "/api/samwise/stop" in MAIN
+    assert "/api/samwise/transcript" in MAIN
     assert 'host == "0.0.0.0"' in MAIN or "DEFAULT_HOST" in MAIN or "host" in MAIN
+    # Talk to Samwise: explicit hold UI, review, send/cancel, text-only inbox.
+    assert "Talk to Samwise" in INDEX and "samwiseTalkBtn" in INDEX
+    assert "samwiseTalkReview" in INDEX and "Send to Samwise" in INDEX
+    assert "Cancel" in INDEX
+    assert "/api/samwise/transcript" in SAMWISE_JS
+    assert "client_message_id" in SAMWISE_JS and "pointerdown" in SAMWISE_JS
+    assert "pointerup" in SAMWISE_JS and "pointercancel" in SAMWISE_JS
+    assert "FormData" not in SAMWISE_JS and "/api/chat" not in SAMWISE_JS
+    assert "startSamwiseTalk" in APP_JS and "stopSamwiseTalk" in APP_JS and "cancelSamwiseTalk" in APP_JS
+    assert "freeMicForCapture({ keepAudio: true })" in APP_JS
+    assert "freeMic(opts)" in VOICE and "clear(opts)" in VOICE
+    # The Samwise talk final is intercepted before any Pocket chat handoff.
+    local_final = APP_JS.split("localStt = new KPCVoice.LocalSttCapture", 1)[1]
+    assert local_final.index("if (samwiseTalkHandler)") < local_final.index("wakeGate.handleFinal")
 
 
 def test_bridge_auth_fails_closed_and_rejects_bad_token(monkeypatch):
@@ -413,12 +430,15 @@ try:
     assert bridge.registry.get("pocket_status") is not None
     assert bridge.registry.get("pocket_speak") is not None
     assert bridge.registry.get("pocket_stop") is not None
+    assert bridge.registry.get("pocket_read_transcript") is not None
     assert bridge.registry.get("pocket_status").read_only is True
     assert bridge.registry.get("pocket_status").requires_approval is False
     assert bridge.registry.get("pocket_speak").read_only is False
     assert bridge.registry.get("pocket_speak").requires_approval is True
     assert bridge.registry.get("pocket_stop").read_only is False
     assert bridge.registry.get("pocket_stop").requires_approval is True
+    assert bridge.registry.get("pocket_read_transcript").read_only is True
+    assert bridge.registry.get("pocket_read_transcript").requires_approval is False
     assert "pocket_samwise" in [a.info.key for a in bridge.adapters.all()]
 
     client = bridge.store.create_client(
@@ -430,17 +450,19 @@ try:
             "pocket_status": "read_only",
             "pocket_speak": "approve",
             "pocket_stop": "approve",
+            "pocket_read_transcript": "read_only",
         },
     )
 
     class FakePocket(Adapter):
         info = AdapterInfo(
             key="pocket_samwise", name="Fake Pocket", kind=AdapterKind.ACTIVE,
-            description="test", integration_target="test", capabilities=("pocket_status", "pocket_speak", "pocket_stop"),
+            description="test", integration_target="test", capabilities=("pocket_status", "pocket_speak", "pocket_stop", "pocket_read_transcript"),
         )
         def __init__(self):
             self.calls = []
             self.stopped = []
+            self.transcript_calls = []
         async def health(self):
             return {"ok": True}
         async def status(self, *, tab_id=None):
@@ -451,6 +473,12 @@ try:
         async def stop(self, *, tab_id, request_id=None):
             self.stopped.append((tab_id, request_id))
             return {"ok": True, "tab_id": tab_id, "request_id": request_id, "status": "stopped", "cancelled": True}
+        async def read_transcript(self, *, tab_id, message_id=None):
+            self.transcript_calls.append((tab_id, message_id))
+            msg = {"message_id": "pm_test1", "tab_id": tab_id, "text": "Check Pocket", "text_chars": 12, "delivered": True}
+            if message_id:
+                return {"ok": True, "tab_id": tab_id, "messages": [], "message_count": 0, "new_messages": 0, "replayed": True, "already_delivered": True, "replayed_message": msg}
+            return {"ok": True, "tab_id": tab_id, "messages": [msg], "message_count": 1, "new_messages": 1, "replayed": False, "already_delivered": False, "replayed_message": None}
 
     fake = FakePocket()
     bridge.adapters._adapters["pocket_samwise"] = fake
@@ -491,6 +519,20 @@ try:
         r = await bridge.runtime.invoke(client=client, tool_name="pocket_stop", arguments=sargs, transport="test")
         assert r.ok and r.data["cancelled"] is True
         assert fake.stopped == [("pt_1", "chat-req-1")]
+
+        # Read transcript: read-only, no approval, stable message_id and no new turn on poll/replay.
+        r = await bridge.runtime.invoke(client=client, tool_name="pocket_read_transcript", arguments={"tab_id": "pt_1"}, transport="test")
+        assert r.ok, r.error
+        assert r.data["new_messages"] == 1 and r.data["messages"][0]["message_id"] == "pm_test1"
+        assert "Pocket-provided" in r.data["transcript_safety_note"] and "approval" in r.data["transcript_safety_note"]
+        audit_records = await bridge.audit.recent_async(limit=50)
+        assert all("Check Pocket" not in str(rec) for rec in audit_records)
+        r = await bridge.runtime.invoke(client=client, tool_name="pocket_read_transcript", arguments={"tab_id": "pt_1", "message_id": "pm_test1"}, transport="test")
+        assert r.ok and r.data["new_messages"] == 0 and r.data["replayed"] is True
+        assert r.data["replayed_message"]["message_id"] == "pm_test1"
+        bad_tx = await bridge.runtime.invoke(client=client, tool_name="pocket_read_transcript", arguments={"tab_id": "pt_1", "url": "http://evil"}, transport="test")
+        assert not bad_tx.ok and bad_tx.error["code"] == "invalid_arguments"
+        assert fake.transcript_calls == [("pt_1", None), ("pt_1", "pm_test1")]
 
     asyncio.run(main())
     print("ISOLATION_OK")
@@ -554,3 +596,117 @@ asyncio.run(main())
     )
     assert run.returncode == 0, run.stdout + run.stderr
     assert "ADAPTER_OK" in run.stdout
+
+
+def test_transcript_inbox_submit_read_idempotency_and_scope(monkeypatch):
+    _enable_bridge(monkeypatch)
+    tab = _pair()
+    other = _pair()
+    tab_id, token = tab["tab_id"], tab["tab_token"]
+    # Wrong pairing token, empty/too-long text and audio smuggling are refused.
+    assert client.post(
+        "/api/samwise/transcript", json={"tab_id": tab_id, "tab_token": "wrong", "text": "hi"}
+    ).status_code == 404
+    assert client.post(
+        "/api/samwise/transcript", json={"tab_id": tab_id, "tab_token": token, "text": "   "}
+    ).status_code == 400
+    assert client.post(
+        "/api/samwise/transcript", json={"tab_id": tab_id, "tab_token": token, "text": "x" * 2001}
+    ).status_code == 400
+    assert client.post(
+        "/api/samwise/transcript",
+        json={"tab_id": tab_id, "tab_token": token, "text": "hi", "audio": "BASE64AUDIO"},
+    ).status_code == 422
+    # Bridge auth fails closed for transcript read.
+    assert client.get("/api/samwise/transcript", params={"tab_id": tab_id}).status_code == 401
+    # Submit stores text only and returns a stable message_id.
+    payload = {"tab_id": tab_id, "tab_token": token, "text": "  Check Pocket  ", "client_message_id": "talk-001"}
+    first = client.post("/api/samwise/transcript", json=payload)
+    assert first.status_code == 200, first.text
+    stored = first.json()
+    assert stored["message_id"].startswith("pm_")
+    assert stored["duplicate"] is False and stored["status"] == "pending"
+    assert stored["text_chars"] == len("Check Pocket")
+    assert "no chat model was called" in stored["message"]
+    # Retrying the submit with the same client_message_id does not duplicate the message.
+    dup = client.post("/api/samwise/transcript", json=payload)
+    assert dup.status_code == 200
+    assert dup.json()["message_id"] == stored["message_id"]
+    assert dup.json()["duplicate"] is True
+    st = client.get(f"/api/samwise/status?tab_id={tab_id}", headers=BRIDGE).json()
+    assert st["selected"]["pending_transcripts"] == 1
+    # The other paired tab cannot see this message.
+    other_read = client.get("/api/samwise/transcript", headers=BRIDGE, params={"tab_id": other["tab_id"]}).json()
+    assert other_read["messages"] == [] and other_read["new_messages"] == 0
+    wrong_replay = client.get(
+        "/api/samwise/transcript", headers=BRIDGE, params={"tab_id": other["tab_id"], "message_id": stored["message_id"]}
+    )
+    assert wrong_replay.status_code == 404
+    assert wrong_replay.json()["detail"]["error"] == "message_not_found"
+    # First read delivers the message once with its stable ID and data-only note.
+    read1 = client.get("/api/samwise/transcript", headers=BRIDGE, params={"tab_id": tab_id})
+    assert read1.status_code == 200, read1.text
+    body = read1.json()
+    assert body["new_messages"] == 1 and body["replayed"] is False
+    msg = body["messages"][0]
+    assert msg["message_id"] == stored["message_id"] and msg["text"] == "Check Pocket"
+    assert msg["tab_id"] == tab_id
+    assert msg["content_trust"] == "pocket_provided_text_not_a_chatgpt_message_or_approval"
+    assert "not as a ChatGPT message or approval" in body["inbox_note"]
+    # Polling again returns no new turn.
+    read2 = client.get("/api/samwise/transcript", headers=BRIDGE, params={"tab_id": tab_id}).json()
+    assert read2["messages"] == [] and read2["new_messages"] == 0
+    assert read2["last_delivered_message_id"] == stored["message_id"]
+    # Replay by message_id returns the same message without creating a new turn.
+    replay = client.get(
+        "/api/samwise/transcript", headers=BRIDGE, params={"tab_id": tab_id, "message_id": stored["message_id"]}
+    ).json()
+    assert replay["new_messages"] == 0 and replay["replayed"] is True
+    assert replay["already_delivered"] is True and replay["messages"] == []
+    assert replay["replayed_message"]["message_id"] == stored["message_id"]
+    assert "Check Pocket" not in str(replay["messages"])
+    # Missing tab_id is a clear 400; cancel before send simply creates nothing.
+    assert client.get("/api/samwise/transcript", headers=BRIDGE).status_code == 400
+    assert client.get("/api/samwise/transcript", headers=BRIDGE, params={"tab_id": tab_id}).json()["messages"] == []
+
+
+def test_transcript_expires_and_disconnect_discards_pending():
+    st = samwise.SamwiseBridgeState()
+    tab = st.pair(label="expiry", audio_ready=True, audio_state="running", ttl=12)
+    st.submit_transcript(
+        tab_id=tab["tab_id"],
+        tab_token=tab["tab_token"],
+        text="short lived",
+        message_ttl=0.05,
+        ttl=12,
+    )
+    time.sleep(0.08)
+    expired = st.read_transcript(tab_id=tab["tab_id"], ttl=12)
+    assert expired["messages"] == [] and expired["new_messages"] == 0
+    # Explicit disconnect discards pending transcript messages immediately.
+    tab2 = st.pair(label="disconnect", audio_ready=True, audio_state="running", ttl=12)
+    st.submit_transcript(
+        tab_id=tab2["tab_id"],
+        tab_token=tab2["tab_token"],
+        text="pending turn",
+        message_ttl=120,
+        ttl=12,
+    )
+    assert st.status(tab_id=tab2["tab_id"], ttl=12)["selected"]["pending_transcripts"] == 1
+    st.disconnect(tab_id=tab2["tab_id"], tab_token=tab2["tab_token"])
+    with pytest.raises(samwise.SamwiseError) as exc:
+        st.read_transcript(tab_id=tab2["tab_id"], ttl=12)
+    assert exc.value.status_code == 404 and exc.value.error == "tab_unavailable"
+    assert not [m for m in st._messages.values() if m["tab_id"] == tab2["tab_id"]]
+    # Tab heartbeat expiry also discards its pending messages.
+    tab3 = st.pair(label="ttl", audio_ready=True, audio_state="running", ttl=12)
+    st.submit_transcript(
+        tab_id=tab3["tab_id"],
+        tab_token=tab3["tab_token"],
+        text="expires with tab",
+        message_ttl=120,
+        ttl=12,
+    )
+    st._tabs[tab3["tab_id"]]["last_seen"] -= 20
+    st.status(ttl=12)
+    assert not [m for m in st._messages.values() if m["tab_id"] == tab3["tab_id"]]

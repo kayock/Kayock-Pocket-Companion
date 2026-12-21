@@ -472,8 +472,8 @@
     }
 
     /** Hard-stop playback for mic takeover (PTT / Listen / Local STT). */
-    freeMic() {
-      this.clear();
+    freeMic(opts) {
+      this.clear(opts);
     }
 
     enqueue(text, opts) {

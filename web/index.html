@@ -19,7 +19,7 @@
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
     <link rel="icon" type="image/png" sizes="512x512" href="/icons/icon-512.png" />
-    <link rel="stylesheet" href="/css/app.css?v=2.0.0-samwise1" />
+    <link rel="stylesheet" href="/css/app.css?v=2.0.0-samwise2" />
     <title>Kayock Pocket Companion</title>
   </head>
   <body data-mode="desktop" data-charging="0" data-ui="calm" data-transcript="0" data-subs="1">
@@ -80,6 +80,16 @@
           </div>
         </aside>
 
+        <section id="samwiseTalkReview" class="samwise-talk-review" aria-label="Talk to Samwise transcript" hidden>
+          <div class="samwise-talk-head">Talk to Samwise</div>
+          <div id="samwiseTalkText" class="samwise-talk-text"></div>
+          <div id="samwiseTalkState" class="samwise-talk-state" role="status"></div>
+          <div class="samwise-talk-actions">
+            <button id="samwiseTalkSendBtn" type="button">Send to Samwise</button>
+            <button id="samwiseTalkCancelBtn" type="button">Cancel</button>
+          </div>
+        </section>
+
         <footer id="controls" class="chrome controls">
           <button id="ptt" type="button" aria-label="Push to talk">Hold mic</button>
           <input
@@ -101,6 +111,7 @@
           <button id="interruptBtn" type="button">Stop</button>
           <span id="samwiseControls" class="samwise-controls" aria-label="Samwise Bridge">
             <button id="samwiseEnableBtn" type="button" title="Pair this tab and unlock browser audio for Samwise">Enable Samwise</button>
+            <button id="samwiseTalkBtn" type="button" hidden title="Hold to record a message for Samwise. Only the reviewed final text is sent.">Talk to Samwise</button>
             <button id="samwiseDisconnectBtn" type="button" hidden>Disconnect Samwise</button>
             <span id="samwiseStatus" class="samwise-status" role="status" data-state="off">Samwise off</span>
           </span>
@@ -108,17 +119,17 @@
         </footer>
       </main>
     </div>
-    <script src="/js/kayock-vocab.js?v=2.0.0-samwise1"></script>
-    <script src="/js/kayock-voice-providers.js?v=2.0.0-samwise1"></script>
-    <script src="/js/face-sdk.js?v=2.0.0-samwise1"></script>
-    <script src="/js/face-themes.js?v=2.0.0-samwise1"></script>
-    <script src="/js/face.js?v=2.0.0-samwise1"></script>
-    <script src="/js/voice.js?v=2.0.0-samwise1"></script>
-    <script src="/js/presence.js?v=2.0.0-samwise1"></script>
-    <script src="/js/latency.js?v=2.0.0-samwise1"></script>
-    <script src="/js/app.js?v=2.0.0-samwise1"></script>
-    <script src="/js/arcade.js?v=2.0.0-samwise1"></script>
-    <script src="/js/ultra.js?v=2.0.0-samwise1"></script>
-    <script src="/js/samwise.js?v=2.0.0-samwise1"></script>
+    <script src="/js/kayock-vocab.js?v=2.0.0-samwise2"></script>
+    <script src="/js/kayock-voice-providers.js?v=2.0.0-samwise2"></script>
+    <script src="/js/face-sdk.js?v=2.0.0-samwise2"></script>
+    <script src="/js/face-themes.js?v=2.0.0-samwise2"></script>
+    <script src="/js/face.js?v=2.0.0-samwise2"></script>
+    <script src="/js/voice.js?v=2.0.0-samwise2"></script>
+    <script src="/js/presence.js?v=2.0.0-samwise2"></script>
+    <script src="/js/latency.js?v=2.0.0-samwise2"></script>
+    <script src="/js/app.js?v=2.0.0-samwise2"></script>
+    <script src="/js/arcade.js?v=2.0.0-samwise2"></script>
+    <script src="/js/ultra.js?v=2.0.0-samwise2"></script>
+    <script src="/js/samwise.js?v=2.0.0-samwise2"></script>
   </body>
 </html>

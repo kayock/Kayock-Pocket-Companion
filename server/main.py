@@ -251,6 +251,14 @@ def _samwise_max_chars() -> int:
         return 2000
 
 
+def _samwise_message_ttl() -> float:
+    sb = cfg().get("samwise_bridge") or {}
+    try:
+        return max(0.05, float(sb.get("message_ttl_seconds") or 120.0))
+    except (TypeError, ValueError):
+        return 120.0
+
+
 def _samwise_raise(exc: samwise.SamwiseError) -> None:
     raise HTTPException(status_code=exc.status_code, detail=exc.detail()) from exc
 
@@ -322,6 +330,15 @@ class SamwiseSpeakRequest(BaseModel):
 class SamwiseStopRequest(BaseModel):
     tab_id: str
     request_id: str | None = None
+
+
+class SamwiseTranscriptRequest(BaseModel):
+    model_config = {"extra": "forbid"}
+
+    tab_id: str
+    tab_token: str
+    text: str
+    client_message_id: str | None = None
 
 
 class DeviceRequest(BaseModel):
@@ -835,7 +852,7 @@ async def interrupt(body: InterruptRequest) -> dict[str, Any]:
     return {"ok": True}
 
 
-# ---------- Pocket Samwise Bridge (three controls: Status, Speak, Stop) ----------
+# ---------- Pocket Samwise Bridge (Status, Speak, Stop, transcript inbox) ----------
 # Bridge control routes need the private bridge token; browser pairing routes use
 # the explicit per-tab pairing token. No new port, no mic/camera controls.
 
@@ -922,6 +939,38 @@ async def samwise_stop(
 ) -> dict[str, Any]:
     try:
         return samwise.state.stop(tab_id=body.tab_id, request_id=body.request_id, ttl=_samwise_ttl())
+    except samwise.SamwiseError as exc:
+        _samwise_raise(exc)
+
+
+@app.post("/api/samwise/transcript")
+async def samwise_transcript_submit(
+    body: SamwiseTranscriptRequest,
+    _: None = Depends(require_chat_auth),
+) -> dict[str, Any]:
+    """Store final transcript text explicitly sent by a paired tab (text only)."""
+    try:
+        return samwise.state.submit_transcript(
+            tab_id=body.tab_id,
+            tab_token=body.tab_token,
+            text=body.text,
+            client_message_id=body.client_message_id,
+            max_chars=_samwise_max_chars(),
+            message_ttl=_samwise_message_ttl(),
+            ttl=_samwise_ttl(),
+        )
+    except samwise.SamwiseError as exc:
+        _samwise_raise(exc)
+
+
+@app.get("/api/samwise/transcript")
+async def samwise_transcript_read(
+    tab_id: str | None = None,
+    message_id: str | None = None,
+    _: None = Depends(require_samwise_bridge),
+) -> dict[str, Any]:
+    try:
+        return samwise.state.read_transcript(tab_id=tab_id, message_id=message_id, ttl=_samwise_ttl())
     except samwise.SamwiseError as exc:
         _samwise_raise(exc)
 

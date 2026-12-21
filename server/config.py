@@ -33,6 +33,7 @@ DEFAULTS: dict[str, Any] = {
         "token_env": "KPC_SAMWISE_BRIDGE_TOKEN",
         "tab_ttl_seconds": 12.0,
         "max_text_chars": 2000,
+        "message_ttl_seconds": 120.0,
     },
     "providers": {
         # LOOI Ultra: Station runs UI/sessions/memory/reminders only. All inference

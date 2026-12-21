@@ -1,7 +1,10 @@
 /* Pocket Samwise Bridge client.
  * Explicitly pairs this tab on Enable Samwise, unlocks browser audio on that
  * click, polls for Speak/Stop commands, reports browser playback events, and
- * disconnects on button click or pagehide. Never touches microphone or camera.
+ * disconnects on button click or pagehide. Speak/Stop and polling never touch
+ * microphone or camera. Talk to Samwise captures only while the user holds the
+ * Talk button, through the app's existing Portable STT path, and sends only the
+ * reviewed final text to the short-lived transcript inbox.
  */
 (() => {
   "use strict";
@@ -12,9 +15,22 @@
   let polling = false;
   let lastPlayback = null;
   const playbackLog = [];
+  let talkCapturing = false;
+  let talkStarting = false;
+  let talkTranscribing = false;
+  let talkSending = false;
+  let talkPending = null; // { text, clientMessageId }
+  let talkLastSent = null;
+  let talkLastError = "";
+  const talkLog = [];
 
   function el(id) {
     return document.getElementById(id);
+  }
+
+  function logTalk(event, detail) {
+    talkLog.push(Object.assign({ event, at: Date.now() }, detail || {}));
+    if (talkLog.length > 40) talkLog.shift();
   }
 
   function speechQueue() {
@@ -46,6 +62,7 @@
     }
     const enableBtn = el("samwiseEnableBtn");
     const disconnectBtn = el("samwiseDisconnectBtn");
+    const talkBtn = el("samwiseTalkBtn");
     const audioReady = !!(speechQueue() && speechQueue().isAudioReady && speechQueue().isAudioReady());
     if (enableBtn) {
       enableBtn.hidden = !!(paired && audioReady);
@@ -53,6 +70,16 @@
       enableBtn.textContent = "Enable Samwise";
     }
     if (disconnectBtn) disconnectBtn.hidden = !paired;
+    if (talkBtn) {
+      talkBtn.hidden = !paired;
+      talkBtn.dataset.capturing = talkCapturing || talkStarting ? "1" : "0";
+      talkBtn.textContent = talkTranscribing
+        ? "Transcribing…"
+        : talkCapturing || talkStarting
+          ? "Release Talk"
+          : "Talk to Samwise";
+      talkBtn.disabled = !!talkPending || talkSending || talkTranscribing;
+    }
     document.dispatchEvent(new CustomEvent("kpc-samwise-status", { detail: { paired: !!paired, state, text } }));
   }
 
@@ -164,10 +191,319 @@
     refreshStatus();
   }
 
+  // ------------------------------------------------------------------ Talk to Samwise
+  function talkEls() {
+    return {
+      btn: el("samwiseTalkBtn"),
+      review: el("samwiseTalkReview"),
+      text: el("samwiseTalkText"),
+      state: el("samwiseTalkState"),
+      send: el("samwiseTalkSendBtn"),
+      cancel: el("samwiseTalkCancelBtn"),
+    };
+  }
+
+  function clearTalkReview() {
+    const t = talkEls();
+    if (t.review) t.review.hidden = true;
+    if (t.text) t.text.textContent = "";
+    if (t.state) t.state.textContent = "";
+    if (t.send) t.send.disabled = false;
+    if (t.cancel) {
+      t.cancel.disabled = false;
+      t.cancel.textContent = "Cancel";
+    }
+  }
+
+  function resetTalkButton() {
+    const t = talkEls();
+    if (t.btn) {
+      t.btn.dataset.capturing = "0";
+      t.btn.textContent = "Talk to Samwise";
+      t.btn.disabled = !!talkPending || talkSending;
+    }
+  }
+
+  function clearTalkState() {
+    talkCapturing = false;
+    talkStarting = false;
+    talkTranscribing = false;
+    talkSending = false;
+    talkPending = null;
+    talkLastError = "";
+    const K = window.KPC || {};
+    if (typeof K.cancelSamwiseTalk === "function") {
+      try {
+        K.cancelSamwiseTalk();
+      } catch {}
+    }
+    clearTalkReview();
+    resetTalkButton();
+  }
+
+  function makeClientMessageId() {
+    return "talk_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 10);
+  }
+
+  function showTalkReview(text) {
+    talkPending = { text, clientMessageId: makeClientMessageId() };
+    const t = talkEls();
+    if (t.text) t.text.textContent = text;
+    if (t.state) t.state.textContent = "Transcript ready. Send it to Samwise or cancel.";
+    if (t.review) t.review.hidden = false;
+    if (t.send) t.send.disabled = false;
+    if (t.cancel) {
+      t.cancel.disabled = false;
+      t.cancel.textContent = "Cancel";
+    }
+    if (t.btn) t.btn.disabled = true;
+    logTalk("review_ready", { chars: text.length });
+  }
+
+  function onTalkFinal(text) {
+    talkCapturing = false;
+    talkStarting = false;
+    talkLastError = "";
+    const clean = String(text || "").trim();
+    resetTalkButton();
+    if (!clean) {
+      const t = talkEls();
+      if (t.review) t.review.hidden = true;
+      if (t.state) t.state.textContent = "";
+      if (paired) setStatus("ready", "Samwise: ready");
+      return;
+    }
+    showTalkReview(clean);
+  }
+
+  function onTalkError(err) {
+    talkCapturing = false;
+    talkStarting = false;
+    const msg = String((err && err.message) || err || "unknown error");
+    talkLastError = msg;
+    resetTalkButton();
+    const t = talkEls();
+    if (t.text) t.text.textContent = "";
+    if (t.state) t.state.textContent = "Talk failed: " + msg;
+    if (t.review) t.review.hidden = false;
+    if (t.send) t.send.disabled = true;
+    if (t.cancel) {
+      t.cancel.disabled = false;
+      t.cancel.textContent = "Close";
+    }
+    logTalk("error", {});
+  }
+
+  async function startTalk(ev) {
+    if (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+    }
+    if (!paired || talkCapturing || talkStarting || talkTranscribing || talkSending || talkPending) return;
+    const K = window.KPC || {};
+    const t = talkEls();
+    if (typeof K.startSamwiseTalk !== "function") {
+      if (t.text) t.text.textContent = "";
+      if (t.state) t.state.textContent = "Talk to Samwise is unavailable in this build.";
+      if (t.review) t.review.hidden = false;
+      if (t.send) t.send.disabled = true;
+      if (t.cancel) {
+        t.cancel.disabled = false;
+        t.cancel.textContent = "Close";
+      }
+      return;
+    }
+    talkLastError = "";
+    talkStarting = true;
+    logTalk("hold_start", {});
+    if (t.btn) {
+      t.btn.dataset.capturing = "1";
+      t.btn.textContent = "Release Talk";
+      if (ev && ev.pointerId != null && typeof t.btn.setPointerCapture === "function") {
+        try {
+          t.btn.setPointerCapture(ev.pointerId);
+        } catch {}
+      }
+    }
+    try {
+      const ok = await K.startSamwiseTalk({
+        onFinal: onTalkFinal,
+        onError: onTalkError,
+        onCancel: () => {
+          talkCapturing = false;
+          talkStarting = false;
+          resetTalkButton();
+        },
+      });
+      if (!ok) {
+        talkStarting = false;
+        talkCapturing = false;
+        resetTalkButton();
+        if (t.text) t.text.textContent = "";
+        if (t.state) t.state.textContent = "Microphone or Local STT is not available.";
+        if (t.review) t.review.hidden = false;
+        if (t.send) t.send.disabled = true;
+        if (t.cancel) {
+          t.cancel.disabled = false;
+          t.cancel.textContent = "Close";
+        }
+        return;
+      }
+      if (!talkStarting) {
+        // Released before microphone startup completed; stop at once.
+        talkCapturing = true;
+        await stopTalk();
+        return;
+      }
+      talkCapturing = true;
+      talkStarting = false;
+      if (t.btn) t.btn.dataset.capturing = "1";
+    } catch (e) {
+      talkStarting = false;
+      talkCapturing = false;
+      onTalkError(e);
+    }
+  }
+
+  async function stopTalk(ev) {
+    if (ev) {
+      try {
+        ev.preventDefault();
+      } catch {}
+    }
+    if (talkStarting && !talkCapturing) {
+      talkStarting = false;
+      return;
+    }
+    if (!talkCapturing) return;
+    talkCapturing = false;
+    talkStarting = false;
+    talkTranscribing = true;
+    logTalk("hold_release", {});
+    const t = talkEls();
+    const K = window.KPC || {};
+    if (t.btn) {
+      t.btn.dataset.capturing = "0";
+      t.btn.textContent = "Transcribing…";
+      t.btn.disabled = true;
+    }
+    if (t.state) t.state.textContent = "Transcribing…";
+    if (t.review) t.review.hidden = true;
+    try {
+      const text = typeof K.stopSamwiseTalk === "function" ? await K.stopSamwiseTalk() : "";
+      if (!talkPending) {
+        const clean = String(text || "").trim();
+        if (clean) {
+          onTalkFinal(clean);
+        } else if (!talkCapturing && !talkLastError) {
+          resetTalkButton();
+          if (t.review) t.review.hidden = true;
+          if (paired) setStatus("ready", "Samwise: ready");
+        }
+      }
+    } catch (e) {
+      onTalkError(e);
+    } finally {
+      talkTranscribing = false;
+      talkLastError = "";
+      if (!talkPending) resetTalkButton();
+    }
+  }
+
+  function cancelTalkCapture(ev) {
+    if (ev) {
+      try {
+        ev.preventDefault();
+      } catch {}
+    }
+    const wasActive = talkCapturing || talkStarting;
+    talkCapturing = false;
+    talkStarting = false;
+    talkTranscribing = false;
+    const K = window.KPC || {};
+    if (wasActive && typeof K.cancelSamwiseTalk === "function") {
+      try {
+        K.cancelSamwiseTalk();
+      } catch {}
+    }
+    resetTalkButton();
+    if (wasActive) {
+      logTalk("capture_cancelled", {});
+      if (paired) setStatus("ready", "Samwise: ready");
+    }
+  }
+
+  function cancelTalkReview() {
+    talkPending = null;
+    talkSending = false;
+    talkLastError = "";
+    logTalk("review_cancelled", {});
+    clearTalkReview();
+    resetTalkButton();
+    if (paired) setStatus("ready", "Samwise: ready");
+  }
+
+  async function sendTalkReview() {
+    if (!paired || !talkPending || talkSending) return { ok: false, error: "not_ready" };
+    talkSending = true;
+    const t = talkEls();
+    const pendingAtSend = talkPending;
+    if (t.send) t.send.disabled = true;
+    if (t.cancel) t.cancel.disabled = true;
+    if (t.state) t.state.textContent = "Sending to Samwise…";
+    try {
+      const res = await fetch("/api/samwise/transcript", {
+        method: "POST",
+        headers: requestHeaders(),
+        body: JSON.stringify({
+          tab_id: paired.tabId,
+          tab_token: paired.tabToken,
+          text: pendingAtSend.text,
+          client_message_id: pendingAtSend.clientMessageId,
+        }),
+      });
+      if (res.status === 404 || res.status === 403) {
+        handleTabGone();
+        return { ok: false, error: "tab_unavailable" };
+      }
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const detail = data && data.detail
+          ? typeof data.detail === "string"
+            ? data.detail
+            : data.detail.message || data.detail.error
+          : "";
+        throw new Error(detail || "HTTP " + res.status);
+      }
+      talkLastSent = {
+        messageId: data.message_id || null,
+        duplicate: !!data.duplicate,
+        at: Date.now(),
+        textChars: pendingAtSend.text.length,
+      };
+      logTalk("sent", { messageId: talkLastSent.messageId, duplicate: talkLastSent.duplicate });
+      talkSending = false;
+      talkPending = null;
+      clearTalkReview();
+      resetTalkButton();
+      if (paired) setStatus("ready", "Samwise: transcript sent");
+      return { ok: true, message_id: talkLastSent.messageId, duplicate: talkLastSent.duplicate };
+    } catch (e) {
+      talkSending = false;
+      const msg = String((e && e.message) || e || "send failed");
+      if (t.send) t.send.disabled = false;
+      if (t.cancel) t.cancel.disabled = false;
+      if (t.state) t.state.textContent = "Send failed — retry or cancel: " + msg;
+      logTalk("send_failed", {});
+      return { ok: false, error: msg };
+    }
+  }
+
   function handleTabGone() {
     const wasPlayingReq = currentRequestId();
     paired = null;
     stopPolling();
+    clearTalkState();
     const q = speechQueue();
     if (wasPlayingReq && q && typeof q.cancelSamwise === "function") q.cancelSamwise(wasPlayingReq);
     setStatus("off", "Samwise off");
@@ -228,6 +564,7 @@
     const curReq = currentRequestId();
     paired = null;
     stopPolling();
+    clearTalkState();
     const speech = speechQueue();
     if (speech) {
       speech.onSamwiseEvent = null;
@@ -276,6 +613,9 @@
   function init() {
     const enableBtn = el("samwiseEnableBtn");
     const disconnectBtn = el("samwiseDisconnectBtn");
+    const talkBtn = el("samwiseTalkBtn");
+    const sendBtn = el("samwiseTalkSendBtn");
+    const cancelBtn = el("samwiseTalkCancelBtn");
     if (enableBtn) {
       enableBtn.addEventListener("click", () => {
         pairTab();
@@ -286,7 +626,41 @@
         disconnectTab();
       });
     }
+    if (talkBtn) {
+      talkBtn.addEventListener("pointerdown", (ev) => {
+        if (ev.button != null && ev.button !== 0) return;
+        startTalk(ev);
+      });
+      talkBtn.addEventListener("pointerup", (ev) => {
+        stopTalk(ev);
+      });
+      talkBtn.addEventListener("pointercancel", (ev) => {
+        cancelTalkCapture(ev);
+      });
+      // Avoid a synthetic click after a hold from doing anything extra.
+      talkBtn.addEventListener("click", (ev) => {
+        ev.preventDefault();
+      });
+    }
+    window.addEventListener("pointerup", (ev) => {
+      if (talkCapturing || talkStarting) stopTalk(ev);
+    });
+    window.addEventListener("blur", () => {
+      if (talkCapturing || talkStarting) cancelTalkCapture();
+    });
+    if (sendBtn) {
+      sendBtn.addEventListener("click", () => {
+        sendTalkReview();
+      });
+    }
+    if (cancelBtn) {
+      cancelBtn.addEventListener("click", () => {
+        if (talkSending) return;
+        cancelTalkReview();
+      });
+    }
     window.addEventListener("pagehide", () => {
+      clearTalkState();
       if (paired) disconnectTab({ beacon: true });
     });
     // Expose a small read-only debug/verification surface.
@@ -295,12 +669,28 @@
       pair: pairTab,
       disconnect: disconnectTab,
       refreshStatus,
+      sendTranscript: sendTalkReview,
+      cancelTranscript: cancelTalkReview,
+      talk: {
+        start: startTalk,
+        stop: stopTalk,
+        cancel: cancelTalkCapture,
+      },
       state: () => ({
         paired: !!paired,
         tabId: paired ? paired.tabId : null,
         paired_label: paired ? paired.label : null,
         lastPlayback,
         playbackLog: playbackLog.slice(),
+        talk: {
+          capturing: talkCapturing,
+          starting: talkStarting,
+          transcribing: talkTranscribing,
+          sending: talkSending,
+          pending: talkPending ? { text: talkPending.text, clientMessageId: talkPending.clientMessageId } : null,
+          lastSent: talkLastSent,
+          log: talkLog.slice(),
+        },
       }),
     };
     setStatus("off", "Samwise off");

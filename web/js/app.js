@@ -243,6 +243,7 @@
   let activeRecognizer = "classic";
   let speakSafetyTimer = null;
   let localStt = null;
+  let samwiseTalkHandler = null;
   let lastRecDiag = null;
   let cameraStats = null;
 
@@ -290,12 +291,12 @@
   }
 
   /** Release TTS so mic can start — independent of output provider. */
-  function freeMicForCapture() {
+  function freeMicForCapture(opts) {
     try {
-      speech.freeMic();
+      speech.freeMic(opts);
     } catch {
       try {
-        speech.clear();
+        speech.clear(opts);
       } catch {}
     }
     clearTimeout(speakSafetyTimer);
@@ -485,6 +486,16 @@
       updateDiag();
     },
     onFinal: (text, meta) => {
+      if (samwiseTalkHandler) {
+        // Talk to Samwise: send the reviewed transcript only, never Pocket chat.
+        const handler = samwiseTalkHandler;
+        samwiseTalkHandler = null;
+        if (handler.cancelled) return;
+        try {
+          if (typeof handler.onFinal === "function") handler.onFinal(text, meta);
+        } catch {}
+        return;
+      }
       // Local STT PTT / continuous finals must not be swallowed by TTS echo mute.
       const isPtt = !!(meta && meta.ptt);
       if (!isPtt && (speech.isSpeaking || speech.echoMuted)) {
@@ -504,6 +515,15 @@
     },
     onError: (err) => {
       updateDiag({ lastError: err });
+      if (samwiseTalkHandler) {
+        const handler = samwiseTalkHandler;
+        samwiseTalkHandler = null;
+        if (handler.cancelled) return;
+        try {
+          if (typeof handler.onError === "function") handler.onError(err);
+        } catch {}
+        return;
+      }
       // Auto mode: surface Classic as the working fallback after Local STT failure.
       if ((settings.recognitionProvider || "kayock_local") === "auto" && classic.available()) {
         setStatus(
@@ -1071,6 +1091,82 @@
     updateDiag();
   }
 
+  /**
+   * Talk to Samwise: explicit hold gesture only, using the existing Portable
+   * STT path. Finals go to the Samwise transcript review box, never to Pocket's
+   * chat model. Capture stops on release/cancel/disconnect.
+   */
+  async function startSamwiseTalk(handler) {
+    if (!handler || typeof handler.onFinal !== "function") return false;
+    if (!localStt || typeof localStt.startPTT !== "function") return false;
+    if (settings.continuousListen) {
+      // An explicit Talk hold must not leave continuous capture running after release.
+      try {
+        setContinuousListen(false);
+      } catch {}
+    }
+    // Keep the unlocked audio context so existing Speak still works after Talk.
+    freeMicForCapture({ keepAudio: true });
+    try {
+      if (speech.audioCtx && speech.audioCtx.state === "suspended") {
+        speech.audioCtx.resume().catch(() => {});
+      }
+    } catch {}
+    try {
+      classic.stopSession();
+    } catch {}
+    try {
+      localStt.stopSession();
+    } catch {}
+    localStt.continuousListen = false;
+    localStt._shouldRun = false;
+    activeRecognizer = "kayock_local";
+    samwiseTalkHandler = handler;
+    const ok = await localStt.startPTT();
+    if (!ok) {
+      if (samwiseTalkHandler === handler) samwiseTalkHandler = null;
+      return false;
+    }
+    els.micInd.dataset.on = "1";
+    setStatus("Listening… (Talk to Samwise — release to review)");
+    updateDiag();
+    return true;
+  }
+
+  async function stopSamwiseTalk() {
+    const handlerAtStop = samwiseTalkHandler;
+    let text = "";
+    try {
+      if (localStt && (localStt.running || localStt._stopPromise)) {
+        text = await localStt.stopPTTAndTranscribe();
+      }
+    } finally {
+      if (samwiseTalkHandler === handlerAtStop) samwiseTalkHandler = null;
+      setTimeout(() => restoreCameraAfterMic(), 400);
+      updateDiag();
+    }
+    return text;
+  }
+
+  function cancelSamwiseTalk() {
+    const handlerAtCancel = samwiseTalkHandler;
+    if (handlerAtCancel) {
+      handlerAtCancel.cancelled = true;
+      try {
+        if (typeof handlerAtCancel.onCancel === "function") handlerAtCancel.onCancel();
+      } catch {}
+    }
+    try {
+      localStt.stopSession();
+    } catch {}
+    if (!localStt || (!localStt.running && !localStt._stopPromise)) samwiseTalkHandler = null;
+    els.micInd.dataset.on = "0";
+    face.setAudioLevel(0);
+    if (!speech.isSpeaking) face.setState("idle");
+    setTimeout(() => restoreCameraAfterMic(), 400);
+    updateDiag();
+  }
+
   async function refreshStarship() {
     if (settings.mode !== "starship" || document.body.dataset.arcade === "1") return;
     try {
@@ -1593,6 +1689,9 @@
     presence,
     setContinuousListen,
     startPTT,
+    startSamwiseTalk,
+    stopSamwiseTalk,
+    cancelSamwiseTalk,
     sendMessage,
     runVoiceControl,
     version: "2.0.0",

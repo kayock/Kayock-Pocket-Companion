@@ -882,3 +882,19 @@ a.back {
 .samwise-status[data-state="stopped"] { color: #c8d2de; }
 .samwise-status[data-state="blocked"] { color: #ffb3b3; }
 @media (max-width: 520px) { .samwise-controls { flex: 1 1 100%; justify-content: center; } }
+#samwiseTalkBtn { border-color: rgba(107, 230, 221, 0.65); color: #d8fffb; font-weight: 600; touch-action: none; user-select: none; -webkit-user-select: none; }
+#samwiseTalkBtn[hidden] { display: none; }
+#samwiseTalkBtn[data-capturing="1"] { background: rgba(255, 122, 154, 0.25); border-color: rgba(255, 122, 154, 0.8); color: #fff; }
+#samwiseTalkBtn:disabled { opacity: 0.55; }
+.samwise-talk-review { position: fixed; left: 50%; bottom: calc(92px + var(--safe-bottom)); transform: translateX(-50%); width: min(92vw, 560px); z-index: 60; display: flex; flex-direction: column; gap: 8px; padding: 12px 14px; border-radius: 14px; border: 1px solid rgba(107, 230, 221, 0.45); background: rgba(7, 11, 20, 0.94); box-shadow: 0 12px 36px rgba(0, 0, 0, 0.45); backdrop-filter: blur(10px); color: #e8eef7; }
+.samwise-talk-review[hidden] { display: none; }
+.samwise-talk-head { font-size: 12px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.samwise-talk-text { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 28vh; overflow-y: auto; font-size: 15px; line-height: 1.4; }
+.samwise-talk-text:empty { display: none; }
+.samwise-talk-state { font-size: 12px; color: var(--muted); }
+.samwise-talk-actions { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+.samwise-talk-actions button { flex: 0 1 auto; }
+.samwise-talk-actions button:disabled { opacity: 0.55; }
+#samwiseTalkSendBtn { border-color: rgba(107, 230, 221, 0.65); color: #c9fbf6; font-weight: 600; }
+#samwiseTalkCancelBtn { border-color: rgba(255, 130, 130, 0.55); color: #ffd4d4; }
+@media (max-width: 520px) { .samwise-talk-review { bottom: calc(150px + var(--safe-bottom)); } }

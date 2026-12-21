@@ -1,8 +1,9 @@
 """Pocket Samwise Bridge adapter for Samwise MCP Bridge (staging contract 0.4.3).
 
-Private Bridge -> Pocket Ultra preview control adapter. It exposes exactly three
+Private Bridge -> Pocket Ultra preview control adapter. It exposes exactly four
 fixed routes on one operator-configured Pocket URL; no arbitrary URL argument is
-accepted and no microphone, camera or chat-model route is called.
+accepted and no microphone, camera or chat-model route is called. Transcript
+reads deliver only text that the paired tab explicitly sent after review.
 
 Environment:
   POCKET_SAMWISE_URL          default https://10.0.0.202:7476 (Pocket Ultra preview)
@@ -115,7 +116,7 @@ def _classify(status: int, decoded: Any, url: str) -> BridgeError:
                 details["pocket_error"] = detail.get("error")
             if detail.get("message"):
                 message = str(detail.get("message"))
-            for key in ("tab_id", "request_id", "state", "audio_state", "active_request_id"):
+            for key in ("tab_id", "request_id", "message_id", "state", "audio_state", "active_request_id"):
                 if key in detail:
                     details[key] = detail[key]
         elif isinstance(detail, str) and detail:
@@ -131,16 +132,20 @@ class PocketSamwiseAdapter(Adapter):
         description=(
             "Private Bridge control of explicitly paired Pocket Ultra browser tabs: "
             "Status (read-only), Speak literal text through the existing Portable TTS route, "
-            "and Stop one request. No chat model, microphone, camera or arbitrary URL."
+            "Stop one request, and read reviewed Talk to Samwise transcript text. "
+            "No chat model, microphone, camera or arbitrary URL."
         ),
         integration_target="Pocket Ultra preview (operator-configured URL; default Station LAN preview :7476)",
-        capabilities=("pocket_status", "pocket_speak", "pocket_stop"),
+        capabilities=("pocket_status", "pocket_speak", "pocket_stop", "pocket_read_transcript"),
         version=VERSION,
-        contact="HTTP GET/POST to three fixed Pocket Samwise routes; bearer token required",
+        contact="HTTP to four fixed Pocket Samwise routes; bearer token required",
         notes=(
             "The Pocket tab must be explicitly paired with Enable Samwise and have unlocked browser audio.",
             "Speak sends literal text with the tab's current voice; it never calls a chat model or logs the text.",
             "request_id makes Speak idempotent and Stop cancels queued, playing or generating audio for that request.",
+            "Read transcript returns only reviewed text sent to the paired tab's short-lived inbox; no audio is uploaded there.",
+            "Each transcript message has a stable message_id and is delivered once; message_id replay does not create a new turn.",
+            "Transcript text is Pocket-provided data, not a ChatGPT message or approval.",
             "Browser playback events are evidence of the browser audio element, not proof a human heard a speaker.",
             "Token comes from POCKET_SAMWISE_TOKEN and is never returned or accepted as a tool argument.",
         ),
@@ -228,3 +233,9 @@ class PocketSamwiseAdapter(Adapter):
         if request_id:
             payload["request_id"] = request_id
         return await self._call("POST", "/api/samwise/stop", payload=payload, timeout=max(self._timeout, 15.0))
+
+    async def read_transcript(self, *, tab_id: str, message_id: str | None = None) -> dict[str, Any]:
+        params: dict[str, Any] = {"tab_id": tab_id}
+        if message_id:
+            params["message_id"] = message_id
+        return await self._call("GET", "/api/samwise/transcript", params=params)
