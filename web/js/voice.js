@@ -300,6 +300,11 @@
       this._pendingReply = [];
       this._lastReplyAudio = [];
       this._replayActive = false;
+      /** Pocket Samwise playback/cancel hooks (set by samwise.js). */
+      this.onSamwiseEvent = null;
+      this._currentItem = null;
+      this._samwiseStartedFor = null;
+      this._audioUnlocked = false;
     }
 
     setVoice(v) {
@@ -321,6 +326,44 @@
         } catch {}
       }
       return this.volume;
+    }
+
+    /** Explicit user-gesture audio unlock for remote (Samwise) speech. */
+    async unlockAudio() {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return "unsupported";
+      if (!this.audioCtx) this.audioCtx = new AC();
+      this._audioUnlocked = true;
+      try {
+        if (this.audioCtx.state === "suspended") await this.audioCtx.resume();
+      } catch {}
+      try {
+        const silent = this.audioCtx.createBuffer(1, 1, 22050);
+        const src = this.audioCtx.createBufferSource();
+        src.buffer = silent;
+        src.connect(this.audioCtx.destination);
+        src.start(0);
+      } catch {}
+      return this.audioCtx.state || "unknown";
+    }
+
+    audioState() {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return "unsupported";
+      if (!this.audioCtx) return this._audioUnlocked ? "unlocked" : "closed";
+      return this.audioCtx.state || "unknown";
+    }
+
+    isAudioReady() {
+      return !!(this.audioCtx && this.audioCtx.state === "running");
+    }
+
+    _emitSamwise(event, requestId, detail) {
+      try {
+        if (typeof this.onSamwiseEvent === "function") {
+          this.onSamwiseEvent(event, requestId, detail || {});
+        }
+      } catch {}
     }
 
     /** Start a new assistant reply cache. The previous reply stays repeatable until new audio arrives. */
@@ -369,10 +412,13 @@
       this.onEchoMute(false, 0);
     }
 
-    clear() {
+    clear(opts) {
+      const currentReq = this._currentItem && this._currentItem.samwiseRequestId;
       this._gen++;
       this.queue = [];
       this.playing = false;
+      this._currentItem = null;
+      this._samwiseStartedFor = null;
       this._replayActive = false;
       this._firstAudibleMarked = false;
       this.clearEchoMute();
@@ -414,12 +460,13 @@
       try {
         if (global.speechSynthesis) speechSynthesis.cancel();
       } catch {}
-      if (this.audioCtx) {
+      if (this.audioCtx && !(opts && opts.keepAudio)) {
         try {
           this.audioCtx.close();
         } catch {}
         this.audioCtx = null;
       }
+      if (currentReq) this._emitSamwise("stopped", currentReq, { reason: "local_stop" });
       // Always release speaking state so mic ignore cannot stick
       this.onState("idle");
     }
@@ -432,11 +479,80 @@
     enqueue(text, opts) {
       const parts = splitSentences(text);
       if (!parts.length) return;
-      const reply = !!(opts && opts.reply);
+      const o = opts || {};
+      const reply = !!o.reply;
       if (!this.queue.length && !this.playing) this._firstAudibleMarked = false;
-      for (const s of parts) this.queue.push({ text: s, reply });
+      for (const s of parts) {
+        this.queue.push({
+          text: s,
+          reply,
+          samwiseRequestId: o.samwiseRequestId || null,
+          noFallback: !!o.noFallback,
+        });
+      }
       this.onTiming("tts_enqueue", { text: parts[0], queued: this.queue.length });
       if (!this.playing) this._pump();
+    }
+
+    /** Pocket Samwise: literal text, current voice, existing Portable TTS route, no chat. */
+    speakSamwise(requestId, text) {
+      if (!requestId || !String(text || "").trim()) return false;
+      const parts = splitSentences(String(text));
+      if (!parts.length) return false;
+      if (!this.queue.length && !this.playing) this._firstAudibleMarked = false;
+      for (const s of parts) {
+        this.queue.push({ text: s, reply: false, samwiseRequestId: requestId, noFallback: true });
+      }
+      this.onTiming("tts_enqueue", { text: parts[0], queued: this.queue.length });
+      if (!this.playing) this._pump();
+      return true;
+    }
+
+    /** Pocket Samwise Stop: cancel only that request's queued/current/decoding audio. */
+    cancelSamwise(requestId) {
+      if (!requestId) return false;
+      let cancelled = false;
+      const before = this.queue.length;
+      this.queue = this.queue.filter((x) => !(x && x.samwiseRequestId === requestId));
+      if (this.queue.length !== before) cancelled = true;
+      const cur = this._currentItem;
+      if (cur && cur.samwiseRequestId === requestId) {
+        cancelled = true;
+        this._gen++;
+        this._samwiseStartedFor = null;
+        try {
+          if (this._speakAbort) this._speakAbort.abort();
+        } catch {}
+        this._speakAbort = null;
+        const src = this._currentSource;
+        this._currentSource = null;
+        this._currentGain = null;
+        if (src) {
+          try {
+            src.stop();
+          } catch {}
+          try {
+            src.disconnect();
+          } catch {}
+        }
+        const done = this._currentResolve;
+        this._currentResolve = null;
+        if (done) {
+          try {
+            done();
+          } catch {}
+        }
+        this.playing = false;
+        this._currentItem = null;
+        this.onLevel(0);
+        this.onSubtitle("");
+        this.onState("idle");
+        this._emitSamwise("stopped", requestId, { reason: "stop_command" });
+        if (this.queue.length) this._pump();
+      } else if (cancelled) {
+        this._emitSamwise("stopped", requestId, { reason: "stop_command" });
+      }
+      return cancelled;
     }
 
     async _pump() {
@@ -446,6 +562,8 @@
         const item = this.queue.shift();
         const sentence = typeof item === "string" ? item : item.text;
         const cached = item && item.bytes;
+        this._currentItem = item;
+        let failed = false;
         this.playing = true;
         this.onState("speaking");
         this.onSubtitle(sentence);
@@ -456,15 +574,30 @@
         } catch (e) {
           if (gen === this._gen) {
             console.warn("TTS", e);
+            // Samwise must use Portable TTS only; never silently switch to device speech.
+            if (item && item.noFallback) failed = true;
             // Cached replay never regenerates audio; a failed buffer is skipped.
-            if (!cached) await this._browserFallback(sentence, gen);
+            else if (!cached) await this._browserFallback(sentence, gen);
           }
         }
+        if (gen === this._gen && item && item.samwiseRequestId) {
+          if (failed) {
+            this._emitSamwise("failed", item.samwiseRequestId, { reason: "portable_tts_failed" });
+            this.queue = this.queue.filter((x) => !(x && x.samwiseRequestId === item.samwiseRequestId));
+          } else {
+            const next = this.queue[0];
+            if (!next || next.samwiseRequestId !== item.samwiseRequestId) {
+              this._emitSamwise("completed", item.samwiseRequestId);
+            }
+          }
+        }
+        if (this._currentItem === item) this._currentItem = null;
         // Brief mute so recognition does not ingest tail of playback
         if (gen === this._gen) this.armEchoMute(450);
       }
       if (gen === this._gen) {
         this.playing = false;
+        this._currentItem = null;
         this._replayActive = false;
         this.onLevel(0);
         this.onSubtitle("");
@@ -476,15 +609,17 @@
       const ac = new AbortController();
       this._speakAbort = ac;
       try {
+        const payload = {
+          text,
+          voice: this.voice,
+          speed: this.speed != null ? this.speed : 1,
+        };
+        if (item && item.samwiseRequestId) payload.request_id = item.samwiseRequestId;
         const res = await fetch("/api/speak", {
           method: "POST",
           headers: this.headers(),
           signal: ac.signal,
-          body: JSON.stringify({
-            text,
-            voice: this.voice,
-            speed: this.speed != null ? this.speed : 1,
-          }),
+          body: JSON.stringify(payload),
         });
         if (!res.ok) throw new Error("TTS " + res.status);
         const buf = await res.arrayBuffer();
@@ -499,9 +634,12 @@
           this.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
         }
         if (this.audioCtx.state === "suspended") await this.audioCtx.resume();
+        if (this.audioCtx.state !== "running") {
+          throw new Error("Browser audio is blocked; click Enable Samwise in the tab");
+        }
         const audioBuf = await this.audioCtx.decodeAudioData(buf.slice(0));
         if (gen !== this._gen || ac.signal.aborted) return;
-        await this._playBuffer(audioBuf, gen, false);
+        await this._playBuffer(audioBuf, gen, false, item);
       } finally {
         if (this._speakAbort === ac) this._speakAbort = null;
       }
@@ -515,10 +653,10 @@
       if (this.audioCtx.state === "suspended") await this.audioCtx.resume();
       const audioBuf = await this.audioCtx.decodeAudioData(bytes.slice(0));
       if (gen !== this._gen) return;
-      await this._playBuffer(audioBuf, gen, true);
+      await this._playBuffer(audioBuf, gen, true, null);
     }
 
-    async _playBuffer(audioBuf, gen, isReplay) {
+    async _playBuffer(audioBuf, gen, isReplay, item) {
       await new Promise((resolve) => {
         if (gen !== this._gen || !this.audioCtx) return resolve();
         const ctx = this.audioCtx;
@@ -545,6 +683,10 @@
         this._currentGain = gain;
         this._currentResolve = finish;
         src.onended = finish;
+        if (item && item.samwiseRequestId && this._samwiseStartedFor !== item.samwiseRequestId) {
+          this._samwiseStartedFor = item.samwiseRequestId;
+          this._emitSamwise("playing", item.samwiseRequestId, { source: "browser_audio_buffer" });
+        }
         src.start();
         if (!isReplay && !this._firstAudibleMarked) {
           this._firstAudibleMarked = true;

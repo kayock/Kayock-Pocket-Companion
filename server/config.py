@@ -27,6 +27,13 @@ DEFAULTS: dict[str, Any] = {
         "admin_token": "",
         "require_token_for_chat": False,
     },
+    "samwise_bridge": {
+        # Private Bridge -> Pocket control token. The env var overrides this value.
+        "token": "",
+        "token_env": "KPC_SAMWISE_BRIDGE_TOKEN",
+        "tab_ttl_seconds": 12.0,
+        "max_text_chars": 2000,
+    },
     "providers": {
         # LOOI Ultra: Station runs UI/sessions/memory/reminders only. All inference
         # endpoints must be remote LAN model servers; localhost/Station is rejected.
@@ -239,6 +246,13 @@ def public_config(cfg: dict[str, Any]) -> dict[str, Any]:
         "auth": {
             "admin_required": bool(auth.get("admin_token")),
             "chat_requires_token": bool(auth.get("require_token_for_chat")),
+        },
+        "samwise_bridge": {
+            "configured": bool(
+                os.environ.get((cfg.get("samwise_bridge") or {}).get("token_env") or "KPC_SAMWISE_BRIDGE_TOKEN")
+                or (cfg.get("samwise_bridge") or {}).get("token")
+            ),
+            "paired_tab_ttl_seconds": float((cfg.get("samwise_bridge") or {}).get("tab_ttl_seconds") or 12.0),
         },
         "version": "1.1.4",
         "edition": "Responsiveness",

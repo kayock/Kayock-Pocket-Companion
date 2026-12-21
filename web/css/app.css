@@ -870,3 +870,15 @@ a.back {
 @media (max-width: 900px) and (orientation: portrait) {
   .ultra-hf-bar { bottom: calc(320px + var(--safe-bottom)); }
 }
+
+/* Pocket Samwise Bridge: explicit Enable/Disconnect controls in the footer */
+.samwise-controls { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.samwise-controls button[hidden] { display: none; }
+#samwiseEnableBtn { border-color: rgba(107, 230, 221, 0.65); color: #bff7f2; font-weight: 600; }
+#samwiseDisconnectBtn { border-color: rgba(255, 130, 130, 0.55); color: #ffd4d4; }
+.samwise-status { font-size: 12px; color: var(--muted); white-space: nowrap; }
+.samwise-status[data-state="ready"] { color: #8ef0c0; }
+.samwise-status[data-state="playing"] { color: #ffd28a; }
+.samwise-status[data-state="stopped"] { color: #c8d2de; }
+.samwise-status[data-state="blocked"] { color: #ffb3b3; }
+@media (max-width: 520px) { .samwise-controls { flex: 1 1 100%; justify-content: center; } }

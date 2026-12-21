@@ -79,6 +79,13 @@ providers:
     enabled: false
     bearer_token: ""
     allow_memory_writes: false
+
+# Private Bridge -> Pocket Samwise controls. Set token via KPC_SAMWISE_BRIDGE_TOKEN.
+samwise_bridge:
+  token: ""
+  token_env: "KPC_SAMWISE_BRIDGE_TOKEN"
+  tab_ttl_seconds: 12.0
+  max_text_chars: 2000
   samwise_memory:
     base_url: ""
     enabled: false

@@ -19,7 +19,7 @@
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
     <link rel="icon" type="image/png" sizes="512x512" href="/icons/icon-512.png" />
-    <link rel="stylesheet" href="/css/app.css?v=2.0.0-arcade3" />
+    <link rel="stylesheet" href="/css/app.css?v=2.0.0-samwise1" />
     <title>Kayock Pocket Companion</title>
   </head>
   <body data-mode="desktop" data-charging="0" data-ui="calm" data-transcript="0" data-subs="1">
@@ -99,20 +99,26 @@
           </select>
           <button id="listenBtn" type="button" title="Toggle continuous listen">Listen</button>
           <button id="interruptBtn" type="button">Stop</button>
+          <span id="samwiseControls" class="samwise-controls" aria-label="Samwise Bridge">
+            <button id="samwiseEnableBtn" type="button" title="Pair this tab and unlock browser audio for Samwise">Enable Samwise</button>
+            <button id="samwiseDisconnectBtn" type="button" hidden>Disconnect Samwise</button>
+            <span id="samwiseStatus" class="samwise-status" role="status" data-state="off">Samwise off</span>
+          </span>
           <button id="settingsBtn" type="button">Settings</button>
         </footer>
       </main>
     </div>
-    <script src="/js/kayock-vocab.js?v=2.0.0-arcade3"></script>
-    <script src="/js/kayock-voice-providers.js?v=2.0.0-arcade3"></script>
-    <script src="/js/face-sdk.js?v=2.0.0-arcade3"></script>
-    <script src="/js/face-themes.js?v=2.0.0-arcade3"></script>
-    <script src="/js/face.js?v=2.0.0-arcade3"></script>
-    <script src="/js/voice.js?v=2.0.0-arcade3"></script>
-    <script src="/js/presence.js?v=2.0.0-arcade3"></script>
-    <script src="/js/latency.js?v=2.0.0-arcade3"></script>
-    <script src="/js/app.js?v=2.0.0-arcade3"></script>
-    <script src="/js/arcade.js?v=2.0.0-arcade3"></script>
-    <script src="/js/ultra.js?v=2.0.0-arcade3"></script>
+    <script src="/js/kayock-vocab.js?v=2.0.0-samwise1"></script>
+    <script src="/js/kayock-voice-providers.js?v=2.0.0-samwise1"></script>
+    <script src="/js/face-sdk.js?v=2.0.0-samwise1"></script>
+    <script src="/js/face-themes.js?v=2.0.0-samwise1"></script>
+    <script src="/js/face.js?v=2.0.0-samwise1"></script>
+    <script src="/js/voice.js?v=2.0.0-samwise1"></script>
+    <script src="/js/presence.js?v=2.0.0-samwise1"></script>
+    <script src="/js/latency.js?v=2.0.0-samwise1"></script>
+    <script src="/js/app.js?v=2.0.0-samwise1"></script>
+    <script src="/js/arcade.js?v=2.0.0-samwise1"></script>
+    <script src="/js/ultra.js?v=2.0.0-samwise1"></script>
+    <script src="/js/samwise.js?v=2.0.0-samwise1"></script>
   </body>
 </html>

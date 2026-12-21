@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hmac
 import json
 import logging
 import os
@@ -24,6 +25,7 @@ from . import memory as mem
 from . import intelligence as intel
 from . import personality as persona
 from . import providers as prov
+from . import samwise
 from . import vision as vis
 from . import tools as tools_mod
 
@@ -207,6 +209,52 @@ def require_chat_auth(
         raise HTTPException(status_code=401, detail="chat token required")
 
 
+def _samwise_bridge_token() -> str:
+    sb = cfg().get("samwise_bridge") or {}
+    env_name = str(sb.get("token_env") or "KPC_SAMWISE_BRIDGE_TOKEN")
+    env = os.environ.get(env_name)
+    if env is not None and env.strip():
+        return env.strip()
+    return str(sb.get("token") or "").strip()
+
+
+def require_samwise_bridge(
+    authorization: str | None = Header(default=None),
+    x_kpc_token: str | None = Header(default=None),
+) -> None:
+    """Bridge control routes require the private Bridge token (fail closed)."""
+    expected = _samwise_bridge_token()
+    if not expected:
+        raise HTTPException(status_code=503, detail="Samwise Bridge token not configured")
+    provided = ""
+    if x_kpc_token:
+        provided = x_kpc_token.strip()
+    elif authorization and authorization.lower().startswith("bearer "):
+        provided = authorization[7:].strip()
+    if not provided or not hmac.compare_digest(provided, expected):
+        raise HTTPException(status_code=401, detail="invalid Samwise Bridge token")
+
+
+def _samwise_ttl() -> float:
+    sb = cfg().get("samwise_bridge") or {}
+    try:
+        return max(1.0, float(sb.get("tab_ttl_seconds") or 12.0))
+    except (TypeError, ValueError):
+        return 12.0
+
+
+def _samwise_max_chars() -> int:
+    sb = cfg().get("samwise_bridge") or {}
+    try:
+        return max(1, int(sb.get("max_text_chars") or 2000))
+    except (TypeError, ValueError):
+        return 2000
+
+
+def _samwise_raise(exc: samwise.SamwiseError) -> None:
+    raise HTTPException(status_code=exc.status_code, detail=exc.detail()) from exc
+
+
 # ---------- models ----------
 
 
@@ -234,6 +282,46 @@ class SpeakRequest(BaseModel):
     voice: str | None = None
     speed: float | None = None
     pitch: float | None = None  # reserved; forwarded when upstream supports it
+    request_id: str | None = None  # Pocket Samwise idempotency/cancel key
+
+
+class SamwisePairRequest(BaseModel):
+    label: str = ""
+    audio_ready: bool = False
+    audio_state: str = "unknown"
+
+
+class SamwisePollRequest(BaseModel):
+    tab_id: str
+    tab_token: str
+    audio_ready: bool | None = None
+    audio_state: str | None = None
+    playing: bool | None = None
+    current_request_id: str | None = None
+
+
+class SamwiseEventRequest(BaseModel):
+    tab_id: str
+    tab_token: str
+    request_id: str
+    event: str
+    reason: str = ""
+
+
+class SamwiseDisconnectRequest(BaseModel):
+    tab_id: str
+    tab_token: str
+
+
+class SamwiseSpeakRequest(BaseModel):
+    tab_id: str
+    text: str
+    request_id: str
+
+
+class SamwiseStopRequest(BaseModel):
+    tab_id: str
+    request_id: str | None = None
 
 
 class DeviceRequest(BaseModel):
@@ -545,10 +633,37 @@ async def admin_put_config(
 
 @app.post("/api/speak")
 async def speak(body: SpeakRequest, _: None = Depends(require_chat_auth)):
+    request_id = (body.request_id or "").strip() or None
+    cancel_ev = samwise.state.register_generation(request_id)
+    if cancel_ev is not None and cancel_ev.is_set():
+        samwise.state.finish_generation(request_id, cancel_ev)
+        raise HTTPException(409, "Samwise request cancelled")
+    task = asyncio.create_task(prov.speak_wav(cfg(), body.text, body.voice, body.speed))
     try:
-        wav = await prov.speak_wav(cfg(), body.text, body.voice, body.speed)
+        if cancel_ev is not None:
+            while not task.done():
+                if cancel_ev.is_set():
+                    task.cancel()
+                    with contextlib.suppress(BaseException):
+                        await task
+                    raise HTTPException(409, "Samwise request cancelled")
+                await asyncio.wait({task}, timeout=0.05)
+            wav = await task
+        else:
+            wav = await task
+    except HTTPException:
+        raise
+    except asyncio.CancelledError:
+        task.cancel()
+        with contextlib.suppress(BaseException):
+            await task
+        raise
     except Exception as e:
+        if cancel_ev is not None and cancel_ev.is_set():
+            raise HTTPException(409, "Samwise request cancelled") from e
         raise HTTPException(502, f"TTS failed: {e}") from e
+    finally:
+        samwise.state.finish_generation(request_id, cancel_ev)
     return Response(content=wav, media_type="audio/wav")
 
 
@@ -718,6 +833,97 @@ async def interrupt(body: InterruptRequest) -> dict[str, Any]:
     if ev is not None:
         ev.set()
     return {"ok": True}
+
+
+# ---------- Pocket Samwise Bridge (three controls: Status, Speak, Stop) ----------
+# Bridge control routes need the private bridge token; browser pairing routes use
+# the explicit per-tab pairing token. No new port, no mic/camera controls.
+
+
+@app.post("/api/samwise/pair")
+async def samwise_pair(body: SamwisePairRequest, _: None = Depends(require_chat_auth)) -> dict[str, Any]:
+    """Pair this browser tab explicitly and report its audio unlock state."""
+    return samwise.state.pair(
+        label=body.label,
+        audio_ready=body.audio_ready,
+        audio_state=body.audio_state,
+        ttl=_samwise_ttl(),
+    )
+
+
+@app.post("/api/samwise/poll")
+async def samwise_poll(body: SamwisePollRequest) -> dict[str, Any]:
+    try:
+        return samwise.state.poll(
+            tab_id=body.tab_id,
+            tab_token=body.tab_token,
+            audio_ready=body.audio_ready,
+            audio_state=body.audio_state,
+            playing=body.playing,
+            current_request_id=body.current_request_id,
+            ttl=_samwise_ttl(),
+        )
+    except samwise.SamwiseError as exc:
+        _samwise_raise(exc)
+
+
+@app.post("/api/samwise/event")
+async def samwise_event(body: SamwiseEventRequest) -> dict[str, Any]:
+    try:
+        return samwise.state.report_event(
+            tab_id=body.tab_id,
+            tab_token=body.tab_token,
+            request_id=body.request_id,
+            event=body.event,
+            reason=body.reason,
+            ttl=_samwise_ttl(),
+        )
+    except samwise.SamwiseError as exc:
+        _samwise_raise(exc)
+
+
+@app.post("/api/samwise/disconnect")
+async def samwise_disconnect(body: SamwiseDisconnectRequest) -> dict[str, Any]:
+    try:
+        return samwise.state.disconnect(tab_id=body.tab_id, tab_token=body.tab_token)
+    except samwise.SamwiseError as exc:
+        _samwise_raise(exc)
+
+
+@app.get("/api/samwise/status")
+async def samwise_status(
+    tab_id: str | None = None,
+    _: None = Depends(require_samwise_bridge),
+) -> dict[str, Any]:
+    return samwise.state.status(tab_id=tab_id, ttl=_samwise_ttl())
+
+
+@app.post("/api/samwise/speak")
+async def samwise_speak(
+    body: SamwiseSpeakRequest,
+    _: None = Depends(require_samwise_bridge),
+) -> dict[str, Any]:
+    try:
+        return samwise.state.speak(
+            tab_id=body.tab_id,
+            text=body.text,
+            request_id=body.request_id,
+            max_chars=_samwise_max_chars(),
+            ttl=_samwise_ttl(),
+        )
+    except samwise.SamwiseError as exc:
+        _samwise_raise(exc)
+
+
+@app.post("/api/samwise/stop")
+async def samwise_stop(
+    body: SamwiseStopRequest,
+    _: None = Depends(require_samwise_bridge),
+) -> dict[str, Any]:
+    try:
+        return samwise.state.stop(tab_id=body.tab_id, request_id=body.request_id, ttl=_samwise_ttl())
+    except samwise.SamwiseError as exc:
+        _samwise_raise(exc)
 
 
 async def _legacy_chat(
