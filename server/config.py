@@ -82,6 +82,23 @@ DEFAULTS: dict[str, Any] = {
         "profile": "smart",
         "profiles": {},
     },
+    "vision": {
+        # Portable is the lab baseline. Calls go over the existing SSH key
+        # (stdin/stdout); no new network port is opened on Station or Portable.
+        "enabled": True,
+        "transport": "portable_ssh",
+        "ssh_host": "kayock@10.0.0.45",
+        "worker_path": "~/pocket-vision-worker.py",
+        "max_concurrent": 1,
+        "queue_timeout_sec": 45,
+        "timeout_sec": 165,
+        "max_image_bytes": 8388608,
+    },
+    "tools": {
+        # Internet lookup is opt-in: browser toggle sends allow_internet=true.
+        "internet_enabled": False,
+        "weather_location": "",
+    },
     "companion": {
         "name": "Pocket",
         "personality": "warm, curious, concise, playful without being childish",
@@ -92,6 +109,7 @@ DEFAULTS: dict[str, Any] = {
         "quiet_hours_start": 22,
         "quiet_hours_end": 7,
         "wake_phrase": "Hey Samwise",
+        "location": "",
         "presence_greetings": True,
         "show_subtitles_default": True,
     },
@@ -186,6 +204,14 @@ def public_config(cfg: dict[str, Any]) -> dict[str, Any]:
             "samwise_memory": {
                 "enabled": bool(cfg["providers"]["samwise_memory"].get("enabled"))
             },
+        },
+        "vision": {
+            "enabled": bool((cfg.get("vision") or {}).get("enabled", True)),
+            "max_concurrent": int((cfg.get("vision") or {}).get("max_concurrent") or 1),
+        },
+        "tools": {
+            "internet_enabled": bool((cfg.get("tools") or {}).get("internet_enabled")),
+            "weather_location": (cfg.get("tools") or {}).get("weather_location") or "",
         },
         "auth": {
             "admin_required": bool(auth.get("admin_token")),

@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# Rollback LOOI Ultra to the pre-deploy backup (keeps data/certs/venv).
+# Usage: rollback_looi_ultra.sh <backup-dir>
+set -euo pipefail
+BACKUP="${1:-}"
+ROOT="${KPC_ROOT:-$HOME/Kayock-Pocket-Companion}"
+REHEARSAL="${KPC_REHEARSAL:-0}"
+[ -n "$BACKUP" ] && [ -f "$BACKUP/server/main.py" ] && [ -f "$BACKUP/web/index.html" ] || {
+  echo "usage: $0 <backup-dir containing server/ and web/>"; exit 1;
+}
+if [ "$REHEARSAL" != "1" ]; then
+  systemctl --user stop kayock-pocket-companion.service kayock-pocket-companion-tls.service || true
+fi
+for d in server web deploy tests scripts docs; do
+  [ -e "$BACKUP/$d" ] || continue
+  rm -rf "$ROOT/$d"
+  cp -a "$BACKUP/$d" "$ROOT/$d"
+done
+find "$ROOT/server" "$ROOT/tests" -name '__pycache__' -type d -prune -exec rm -rf {} + 2>/dev/null || true
+
+if [ "$REHEARSAL" = "1" ]; then
+  echo "REHEARSAL=1: skipped systemctl start and live health check"
+  python3 - "$ROOT" <<'PY'
+import re, sys
+p = sys.argv[1] + "/server/__init__.py"
+print("rolled back version:", re.search(r'__version__ = "([^"]+)"', open(p).read()).group(1))
+PY
+  exit 0
+fi
+systemctl --user start kayock-pocket-companion.service kayock-pocket-companion-tls.service
+sleep 2
+echo "HTTP health:"; curl -sf -m 5 http://127.0.0.1:7474/api/health; echo
+echo "HTTPS health:"; curl -skf -m 5 https://127.0.0.1:7475/api/health; echo

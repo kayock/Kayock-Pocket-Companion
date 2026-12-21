@@ -7,6 +7,28 @@
  * Shared KayockVocab corrections preserve original_text for diagnostics.
  */
 (function (global) {
+  function pttTraceEnabled() {
+    try {
+      if (global.KPC_PTT_TRACE) return true;
+      if (typeof localStorage !== "undefined" && localStorage.getItem("kpc.ptt.trace") === "1") return true;
+      if (typeof location !== "undefined" && /(?:^|[?&])pttTrace=1(?:&|$)/.test(location.search || "")) return true;
+    } catch (e) {}
+    return false;
+  }
+  function pttTrace(entry) {
+    if (!pttTraceEnabled()) return;
+    const log = (global.KPC_PTT_TRACE_LOG = global.KPC_PTT_TRACE_LOG || []);
+    log.push({
+      t: Date.now(),
+      kind: entry.kind || "",
+      event: entry.event || "",
+      session: entry.session || 0,
+      engine: entry.engine || "",
+    });
+    if (log.length > 300) log.shift();
+  }
+  global.KPC_PTT_TRACE_FN = pttTrace;
+
   const WAKE_PATTERNS = [
     /hey\s*samwise/i,
     /hey\s*sam\s*wise/i,
@@ -449,13 +471,26 @@
       this.lastInterim = "";
       this.lastFinal = "";
       this._pttMode = false;
+      this._pttStarting = false;
       this._shouldRun = false;
       this._restartTimer = null;
       this._ignoreResultsUntil = 0;
+      this._captureSession = 0;
+      this._pendingSession = 0;
+      this._armedSession = 0;
+      this._startIssuedSession = 0;
     }
 
     available() {
       return hasSpeechRecognition();
+    }
+
+    _beginCaptureSession() {
+      this._captureSession += 1;
+      this._pendingSession = this._captureSession;
+      this._armedSession = 0;
+      this._startIssuedSession = 0;
+      return this._captureSession;
     }
 
     _diag(extra) {
@@ -487,13 +522,22 @@
       r.onstart = () => {
         this.running = true;
         this.lastError = "";
+        this._armedSession = this._pendingSession || this._captureSession;
         this.onListening(true);
         if (this.onActivate) this.onActivate({ ptt: this._pttMode });
+        pttTrace({ kind: "start", engine: "classic", session: this._armedSession || this._captureSession || 0 });
         this._diag({ event: "start" });
       };
 
       r.onresult = (ev) => {
-        if (Date.now() < this._ignoreResultsUntil) {
+        // Keep the abort-gap drop, but do not require onstart. iOS can deliver
+        // a final after start() and before/without the start event.
+        const resultSession = this._armedSession || this._startIssuedSession;
+        if (!resultSession) {
+          this._diag({ event: "result_ignored_stale_session" });
+          return;
+        }
+        if (Date.now() < this._ignoreResultsUntil && !this._pttMode) {
           this._diag({ event: "result_ignored_echo" });
           return;
         }
@@ -512,8 +556,10 @@
           const corr = applyVocab(final.trim());
           this.lastOriginal = corr.original_text;
           this.lastFinal = corr.text;
+          pttTrace({ kind: "browser_final", engine: "classic", session: resultSession });
           this.onFinal(this.lastFinal, {
             ptt: this._pttMode,
+            session: resultSession,
             original_text: corr.original_text,
             corrected: corr.corrected,
             corrections: corr.corrections,
@@ -543,9 +589,10 @@
       r.onend = () => {
         this.running = false;
         this.onListening(false);
+        pttTrace({ kind: "stop", engine: "classic", session: this._armedSession || this._captureSession || 0, event: "recognition_end" });
         this._diag({ event: "end" });
         const ptt = this._pttMode;
-        this._pttMode = false;
+        if (!this._pttStarting) this._pttMode = false;
         // Restart continuous listen (v1.0 behavior) — not after one-shot PTT unless listen on
         if (this._shouldRun && this.continuousListen) {
           clearTimeout(this._restartTimer);
@@ -566,6 +613,7 @@
       if (!this._shouldRun && !this._pttMode) return;
       try {
         this._ensure().start();
+        this._startIssuedSession = this._pendingSession || this._captureSession;
         this.onStatus(this._pttMode ? "Listening…" : "Listening (classic)…");
       } catch (err) {
         this.lastError = String(err && err.message ? err.message : err);
@@ -578,6 +626,7 @@
         this._restartTimer = setTimeout(() => {
           try {
             this._ensure().start();
+            this._startIssuedSession = this._pendingSession || this._captureSession;
           } catch (e2) {
             this.lastError = String(e2 && e2.message ? e2.message : e2);
             this.onStatus("Mic start failed (iOS needs HTTPS + tap)");
@@ -589,6 +638,8 @@
 
     /** Hard stop recognition without disabling continuous preference. */
     stopSession() {
+      pttTrace({ kind: "stop", engine: "classic", session: this._armedSession || this._captureSession || 0, event: "stop_session" });
+      this._startIssuedSession = 0;
       clearTimeout(this._restartTimer);
       try {
         if (this._rec) this._rec.abort();
@@ -614,12 +665,16 @@
         this.onStatus("Speech recognition not available — type instead");
         return false;
       }
+      pttTrace({ kind: "start", engine: "classic", session: this._captureSession || 0, event: "ptt_start" });
       MicLock.forceRelease();
       MicLock.take("classic");
       this.clearIgnore();
+      this._beginCaptureSession();
       this._pttMode = true;
       this._shouldRun = true;
+      this._pttStarting = true;
       this.stopSession();
+      this._pttStarting = false;
       MicLock.take("classic");
       // Immediate start in same gesture tick after abort — delay slightly for iOS
       clearTimeout(this._restartTimer);
@@ -894,6 +949,10 @@
       this._restartTimer = null;
       this._peakLevel = 0;
       this._levelFromPcm = false;
+      this._captureSession = 0;
+      this._armedSession = 0;
+      this._stopSession = 0;
+      this._stopPromise = null;
     }
 
     available() {
@@ -1008,9 +1067,12 @@
         MicLock.forceRelease();
         MicLock.take("local_stt");
       }
+      this._captureSession += 1;
+      this._armedSession = this._captureSession;
       this._pttMode = true;
       this._shouldRun = true;
       this._peakLevel = 0;
+      pttTrace({ kind: "start", engine: "local", session: this._captureSession || 0, event: "ptt_start" });
       this.chunks = [];
       this.lastBytes = 0;
       this.recorder = null;
@@ -1061,6 +1123,21 @@
     }
 
     async stopPTTAndTranscribe() {
+      const session = this._armedSession;
+      if (this._stopPromise && this._stopSession === session) {
+        return this._stopPromise;
+      }
+      this._stopSession = session;
+      this._stopPromise = this._stopPTTAndTranscribeOnce(session);
+      try {
+        return await this._stopPromise;
+      } finally {
+        if (this._stopSession === session) this._stopPromise = null;
+      }
+    }
+
+    async _stopPTTAndTranscribeOnce(session) {
+      pttTrace({ kind: "stop", engine: "local", session: session || this._armedSession || this._captureSession || 0, event: "ptt_stop" });
       const ptt = this._pttMode;
       let blob = null;
       let filename = "pocket-ptt.webm";
@@ -1164,6 +1241,7 @@
         const h = this.headers();
         const hdrs = { "X-KPC-Stt-Id": corr_id };
         if (h["X-KPC-Token"]) hdrs["X-KPC-Token"] = h["X-KPC-Token"];
+        pttTrace({ kind: "stt_request", engine: "local", session: this._armedSession || this._captureSession || 0 });
         const res = await fetch(this.sttUrl + "?language=en", { method: "POST", headers: hdrs, body: fd });
         const rawText = await res.text();
         let body = {};
@@ -1237,7 +1315,7 @@
           captureMode: this.captureMode,
         });
         MicLock.release("local_stt");
-        if (text) this.onFinal(text, { ptt, original_text: original, corrected, corrections });
+        if (text) this.onFinal(text, { ptt, session, original_text: original, corrected, corrections });
         else this.onStatus("Empty transcript");
         if (this.continuousListen && this._shouldRun) {
           clearTimeout(this._restartTimer);
@@ -1672,9 +1750,269 @@
     return lines.join("\n");
   }
 
+  /**
+   * Hands-free session (LOOI Ultra): continuous PCM capture with VAD,
+   * streaming interim transcription, sentence replies and barge-in.
+   * Uses the same 16 kHz mono WAV path and /api/stt endpoint as PTT.
+   */
+  class HandsFreeSession {
+    constructor({
+      headers,
+      sttUrl,
+      language,
+      onPartial,
+      onFinal,
+      onState,
+      onLevel,
+      isSpeaking,
+      onBargeIn,
+      vadThreshold,
+      bargeThreshold,
+    }) {
+      this.headers = headers || (() => ({}));
+      this.sttUrl = sttUrl || "/api/stt";
+      this.language = language || "en";
+      this.onPartial = onPartial || (() => {});
+      this.onFinal = onFinal || (() => {});
+      this.onState = onState || (() => {});
+      this.onLevel = onLevel || (() => {});
+      this.isSpeaking = isSpeaking || (() => false);
+      this.onBargeIn = onBargeIn || (() => {});
+      this.vadThreshold = vadThreshold != null ? vadThreshold : 0.022;
+      this.bargeThreshold = bargeThreshold != null ? bargeThreshold : 0.11;
+      this.stream = null;
+      this.ctx = null;
+      this.node = null;
+      this.source = null;
+      this.running = false;
+      this.inputRate = 48000;
+      this.chunks = [];
+      this.speaking = false;
+      this.speechChunks = [];
+      this.speechSamples = 0;
+      this.silenceMs = 0;
+      this.loudMs = 0;
+      this.lastPartialAt = 0;
+      this.partialInFlight = false;
+      this.finalInFlight = false;
+      this.session = 0;
+      this._echoCooldownUntil = 0;
+      this._speechWasActive = false;
+    }
+
+    async start() {
+      if (this.running) return true;
+      try {
+        this.stream = await navigator.mediaDevices.getUserMedia({
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+          video: false,
+        });
+        this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+        this.inputRate = this.ctx.sampleRate || 48000;
+        if (this.ctx.state === "suspended") await this.ctx.resume();
+        this.source = this.ctx.createMediaStreamSource(this.stream);
+        const bufferSize = 4096;
+        const proc = this.ctx.createScriptProcessor(bufferSize, 1, 1);
+        proc.onaudioprocess = (ev) => {
+          if (!this.running) return;
+          const input = ev.inputBuffer.getChannelData(0);
+          this._onAudio(input);
+        };
+        const mute = this.ctx.createGain();
+        mute.gain.value = 0;
+        this.source.connect(proc);
+        proc.connect(mute);
+        mute.connect(this.ctx.destination);
+        this.node = proc;
+        this.running = true;
+        this.session += 1;
+        this.chunks = [];
+        this.speechChunks = [];
+        this.speechSamples = 0;
+        this.speaking = false;
+        this.onState("listening");
+        return true;
+      } catch (e) {
+        this.onState("error", String(e && e.message ? e.message : e));
+        return false;
+      }
+    }
+
+    _onAudio(input) {
+      const frameMs = (input.length / this.inputRate) * 1000;
+      let sum = 0;
+      for (let i = 0; i < input.length; i++) sum += input[i] * input[i];
+      const rms = Math.sqrt(sum / input.length);
+      this.onLevel(Math.min(1, rms * 5));
+      const now = performance.now();
+      const tts = this.isSpeaking();
+      if (tts) {
+        // Echo handling: while Pocket speaks, require a loud sustained voice to barge in.
+        if (rms >= this.bargeThreshold) {
+          this.loudMs += frameMs;
+          if (this.loudMs >= 480) {
+            this.loudMs = 0;
+            this.onBargeIn();
+            this._echoCooldownUntil = now + 350;
+            this.speaking = true;
+            this.speechChunks = [];
+            this.speechSamples = 0;
+            this.silenceMs = 0;
+            this._speechWasActive = true;
+            // Keep this frame as the start of the new utterance.
+            const c = new Float32Array(input.length);
+            c.set(input);
+            this.speechChunks.push(c);
+            this.speechSamples += c.length;
+          }
+        } else {
+          this.loudMs = Math.max(0, this.loudMs - frameMs * 0.5);
+        }
+        return;
+      }
+      if (now < this._echoCooldownUntil) return;
+      // Drain a short tail after TTS so playback echo is not transcribed.
+      if (this._ttsWas && now - (this._ttsEndedAt || 0) < 260) return;
+      this._ttsWas = tts;
+      const c = new Float32Array(input.length);
+      c.set(input);
+      this.chunks.push(c);
+      if (this.chunks.length > 160) this.chunks.shift();
+
+      if (rms >= this.vadThreshold) {
+        this.silenceMs = 0;
+        this.speaking = true;
+        this.speechChunks.push(c);
+        this.speechSamples += c.length;
+        this._speechWasActive = true;
+        // Streaming partial every ~1.4s while speech continues.
+        if (!this.partialInFlight && now - this.lastPartialAt > 1400 && this.speechSamples > this.inputRate * 0.9) {
+          this.lastPartialAt = now;
+          this._uploadPartial();
+        }
+      } else if (this.speaking) {
+        this.speechChunks.push(c);
+        this.speechSamples += c.length;
+        this.silenceMs += frameMs;
+        if (this.silenceMs >= 850) {
+          this._finishUtterance();
+        }
+      } else {
+        this._ttsWas = false;
+      }
+    }
+
+    _takeSpeechWav() {
+      const chunks = this.speechChunks;
+      const seconds = this.speechSamples / this.inputRate;
+      this.speechChunks = [];
+      this.speechSamples = 0;
+      this.speaking = false;
+      this.silenceMs = 0;
+      this.lastPartialAt = 0;
+      if (seconds < 0.35) return null;
+      return encodeWavMono16(chunks, this.inputRate, 16000);
+    }
+
+    async _uploadPartial() {
+      if (this.partialInFlight || !this.speechChunks.length) return;
+      this.partialInFlight = true;
+      const session = this.session;
+      try {
+        const blob = encodeWavMono16(this.speechChunks.slice(), this.inputRate, 16000);
+        const text = await this._postStt(blob);
+        if (session === this.session && text && !this.isSpeaking()) this.onPartial(text);
+      } catch (e) {
+        /* partials are best effort */
+      } finally {
+        this.partialInFlight = false;
+      }
+    }
+
+    async _finishUtterance() {
+      const session = this.session;
+      const blob = this._takeSpeechWav();
+      if (!blob || this.finalInFlight) return;
+      this.finalInFlight = true;
+      this.onState("transcribing");
+      try {
+        const text = await this._postStt(blob);
+        if (session === this.session && this.running) {
+          if (text) this.onFinal(text);
+          this.onState("listening");
+        }
+      } catch (e) {
+        if (session === this.session && this.running) {
+          this.onState("error", String(e && e.message ? e.message : e));
+        }
+      } finally {
+        this.finalInFlight = false;
+      }
+    }
+
+    async _postStt(blob) {
+      const fd = new FormData();
+      fd.append("file", new Blob([blob], { type: "audio/wav" }), "hands-free.wav");
+      const h = this.headers() || {};
+      const hdrs = { "X-KPC-Stt-Id": newSttCorrId() };
+      if (h["X-KPC-Token"]) hdrs["X-KPC-Token"] = h["X-KPC-Token"];
+      const res = await fetch(this.sttUrl + "?language=" + encodeURIComponent(this.language), {
+        method: "POST",
+        headers: hdrs,
+        body: fd,
+      });
+      const raw = await res.text();
+      let body = {};
+      try {
+        body = JSON.parse(raw);
+      } catch {
+        body = {};
+      }
+      if (!res.ok) {
+        const d = body && typeof body.detail === "object" ? body.detail && body.detail.detail : body.detail;
+        throw new Error(d || "STT HTTP " + res.status);
+      }
+      return (body.text || "").trim();
+    }
+
+    async stop() {
+      this.running = false;
+      this.session += 1;
+      try {
+        if (this.node) this.node.disconnect();
+      } catch {}
+      try {
+        if (this.source) this.source.disconnect();
+      } catch {}
+      if (this.ctx) {
+        try {
+          await this.ctx.close();
+        } catch {}
+      }
+      this.ctx = null;
+      this.node = null;
+      this.source = null;
+      if (this.stream) {
+        this.stream.getTracks().forEach((t) => {
+          try {
+            t.stop();
+          } catch {}
+        });
+      }
+      this.stream = null;
+      this.speechChunks = [];
+      this.chunks = [];
+      this.onLevel(0);
+      this.onState("stopped");
+    }
+  }
+
   global.KPCVoice = {
     SpeechQueue,
     ClassicRecognizer,
+    HandsFreeSession,
+    PcmWavRecorder,
+    encodeWavMono16,
     WakeGate,
     MicLevelMonitor,
     LocalSttCapture,

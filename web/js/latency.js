@@ -72,6 +72,9 @@
         turnId: this.turnId,
         marks,
         bottlenecks,
+        // Measured separately: first text (LLM token) and first audio (audible).
+        time_to_first_text_ms: this.span("final", "llm_first_token"),
+        time_to_first_audio_ms: this.span("final", "first_audible"),
         total_after_final_ms: this.span("final", "first_audible"),
       };
     }

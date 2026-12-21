@@ -1,6 +1,6 @@
 /**
- * Kayock Pocket Companion v1.4.1 — Speech recognition repair (Face Gallery)
- * Voice / Local STT / camera paths unchanged from v1.1.9 stable.
+ * Kayock Pocket Companion v2.0.0 — LOOI Ultra
+ * Preserves the v1.4.1 PCM/WAV PTT path, voices, faces and active-model warmup.
  */
 (function () {
   const STORAGE_KEY = "kpc.v1";
@@ -61,6 +61,11 @@
     quietHoursStart: 22,
     quietHoursEnd: 7,
     presenceGreetings: true,
+    // LOOI Ultra
+    profileId: "default",
+    internetLookup: false,
+    cameraGestures: true,
+    faceRecognition: false,
   };
 
   function loadSettings() {
@@ -170,10 +175,8 @@
       accent: settings.faceAccent || "#6be6dd",
     });
     face.setQuietMode(mode === "bedside");
-    // Optional face→voice suggestion only; never touches intelligence/memory.
-    if (settings.voiceFollowsFace !== false && settings.voiceByFace && settings.voiceByFace[theme]) {
-      settings.voice = settings.voiceByFace[theme];
-    }
+    // Keep the user's selected voice across reloads. Face→voice suggestions are
+    // applied in Settings only when the user actually changes the face.
     try {
       if (typeof speech !== "undefined" && speech && speech.setVoice) {
         speech.setVoice(effectiveVoice());
@@ -202,7 +205,17 @@
   face.start();
   applyFaceAppearance(settings.mode);
 
-  let conversationId = uuid();
+  let conversationId = (() => {
+    try {
+      const saved = localStorage.getItem("kpc.conversationId");
+      if (saved) return saved;
+    } catch {}
+    const id = uuid();
+    try {
+      localStorage.setItem("kpc.conversationId", id);
+    } catch {}
+    return id;
+  })();
   let online = navigator.onLine;
   let wakeLock = null;
   let uiTimer = null;
@@ -220,7 +233,8 @@
   let lastSelfTest = null;
   let lastSttHealth = null;
   let lastSttProbe = null;
-  const BUILD = { version: "1.4.1", sw_expected: "kpc-shell-v1.4.1" };
+  const BUILD = { version: "2.0.0", sw_expected: "kpc-shell-v2.0.0" };
+  let lastChatSource = "";
   let llmState = "idle";
   let activeRecognizer = "classic";
   let speakSafetyTimer = null;
@@ -345,11 +359,13 @@
         lastLatencySnap = pipe.finish();
         reportLatency(lastLatencySnap);
         const total = lastLatencySnap.total_after_final_ms;
+        const ttft = lastLatencySnap.time_to_first_text_ms;
+        const tta = lastLatencySnap.time_to_first_audio_ms;
         if (total != null) {
           setStatus(
-            total <= 3000
-              ? `Heard you — replied in ${(total / 1000).toFixed(1)}s`
-              : `First audio ${total}ms after final (see Mic diag)`
+            (total <= 3000 ? `Heard you — ` : `Replied — `) +
+              (ttft != null ? `text ${ttft}ms, ` : "") +
+              `audio ${tta != null ? tta : total}ms`
           );
         }
       }
@@ -408,6 +424,10 @@
         updateDiag({ droppedEcho: text });
         return;
       }
+      if (!takeSpeechFinal(text, meta)) {
+        updateDiag({ droppedDuplicate: text });
+        return;
+      }
       if (!pipe.marks.first_audio) pipe.mark("first_audio");
       pipe.mark("final");
       face.setEmotion("thinking");
@@ -463,6 +483,10 @@
       const isPtt = !!(meta && meta.ptt);
       if (!isPtt && (speech.isSpeaking || speech.echoMuted)) {
         updateDiag({ droppedEcho: text });
+        return;
+      }
+      if (!takeSpeechFinal(text, meta)) {
+        updateDiag({ droppedDuplicate: text });
         return;
       }
       if (!pipe.marks.first_audio) pipe.mark("first_audio");
@@ -667,7 +691,6 @@
     } catch {}
     speech.clear();
     classic.clearIgnore();
-    conversationId = uuid();
     face.setState(classic.continuousListen ? "listening" : "idle");
     setStatus("Interrupted");
     bumpUI();
@@ -696,15 +719,36 @@
     return null;
   }
 
+  function pttTrace(entry) {
+    try {
+      if (globalThis.KPC_PTT_TRACE_FN) globalThis.KPC_PTT_TRACE_FN(entry);
+    } catch (e) {}
+  }
+
+  const acceptedSpeechSessions = new Set();
+  function takeSpeechFinal(text, meta) {
+    const t = (text || "").trim();
+    if (!t) return false;
+    const session = meta && meta.session;
+    if (session == null || session === "") return true;
+    if (acceptedSpeechSessions.has(session)) return false;
+    acceptedSpeechSessions.add(session);
+    return true;
+  }
+
   async function sendMessage(text) {
     text = (text || "").trim();
     if (!text) return;
+    pttTrace({ kind: "chat_handoff", event: "send" });
     bumpUI();
     appendTranscript("user", text);
     els.textInput.value = "";
     face.setState("thinking");
     setStatus("Thinking…");
-    conversationId = uuid();
+    // LOOI Ultra: keep one conversation id across turns AND reloads.
+    try {
+      localStorage.setItem("kpc.conversationId", conversationId);
+    } catch {}
     streamAbort = false;
     let spokenCursor = 0;
     let reply = "";
@@ -731,6 +775,8 @@
             settings.personalityProfile && settings.personalityProfile !== "none"
               ? settings.personalityProfile
               : null,
+          profile_id: settings.profileId || "default",
+          allow_internet: !!settings.internetLookup,
           stream: true,
           conversation_id: conversationId,
         }),
@@ -770,6 +816,26 @@
           } else if (payload.type === "done") {
             reply = payload.reply || reply;
             bubble.textContent = reply;
+            lastChatSource = payload.source || "";
+            const tag = document.createElement("div");
+            tag.className = "source-tag " + (payload.source || "local");
+            tag.textContent = payload.source_label || payload.source || "Local";
+            bubble.appendChild(document.createElement("br"));
+            bubble.appendChild(tag);
+            if (Array.isArray(payload.sources) && payload.sources.length) {
+              const list = document.createElement("div");
+              list.className = "source-links";
+              payload.sources.slice(0, 3).forEach((s) => {
+                const a = document.createElement("a");
+                a.href = s.url; a.target = "_blank"; a.rel = "noopener noreferrer";
+                a.textContent = s.title || s.url;
+                list.appendChild(a);
+              });
+              bubble.appendChild(list);
+            }
+            if (payload.game) {
+              window.dispatchEvent(new CustomEvent("kpc-game", { detail: payload.game }));
+            }
           } else if (payload.type === "interrupted") {
             setStatus("Interrupted");
           }
@@ -834,11 +900,33 @@
    * Push-to-talk — user gesture required on iOS.
    * Always bypasses wake-word. Exactly one capture owner (classic XOR local STT).
    */
+  let pttHeld = false;
+  let pttClickGuardUntil = 0;
+
   async function startPTT(ev) {
     if (ev) {
       ev.preventDefault();
       ev.stopPropagation();
     }
+    if (ev && ev.type === "click" && Date.now() < pttClickGuardUntil) {
+      pttTrace({ kind: "input", event: "click:ignored_guard", session: 0 });
+      return;
+    }
+    if (pttHeld && ev && ev.type !== "click") {
+      pttTrace({ kind: "input", event: ((ev && ev.type) || "startPTT") + ":ignored_held", session: 0 });
+      return;
+    }
+    if (ev && (ev.type === "pointerdown" || ev.type === "touchstart")) {
+      pttHeld = true;
+    }
+    pttTrace({
+      kind: "input",
+      event: (ev && ev.type) || "startPTT",
+      session:
+        (classic && (classic._armedSession || classic._captureSession)) ||
+        (localStt && (localStt._armedSession || localStt._captureSession)) ||
+        0,
+    });
     bumpUI();
     freeMicForCapture();
     // Stop the other recognizer so sessions never compete
@@ -870,12 +958,24 @@
       } else {
         setStatus("Listening… (classic push-to-talk)");
       }
+    } else {
+      pttHeld = false;
     }
     updateDiag();
   }
 
-  async function endPTT() {
-    if (activeRecognizer === "kayock_local" && localStt.running) {
+  async function endPTT(ev) {
+    pttHeld = false;
+    pttClickGuardUntil = Date.now() + 700;
+    pttTrace({
+      kind: "input",
+      event: (ev && ev.type) || "endPTT",
+      session:
+        (classic && (classic._armedSession || classic._captureSession)) ||
+        (localStt && (localStt._armedSession || localStt._captureSession)) ||
+        0,
+    });
+    if (activeRecognizer === "kayock_local" && (localStt.running || localStt._stopPromise)) {
       await localStt.stopPTTAndTranscribe();
     }
     // Restore camera only if user explicitly left it enabled
@@ -1030,7 +1130,7 @@
       await refreshSttHealth();
     }
     const lines = [
-      `Version: 1.4.1`,
+      `Version: 2.0.0`,
       `SW expected: ${BUILD.sw_expected}`,
       `SW controlled: ${JSON.stringify(KPCVoice.swInterceptionStatus())}`,
       `Last Local STT corr_id: ${(lastSttProbe && lastSttProbe.corr_id) || localStt.lastCorrId || "—"}`,
@@ -1150,8 +1250,9 @@
     if (diagOpen) updateDiag();
   }, 500);
 
-  // Spontaneous personality (unchanged)
+  // Spontaneous personality (legacy path; LOOI Ultra uses dismissible check-ins)
   setInterval(() => {
+    if (globalThis.KPC_ULTRA_CHECKINS) return;
     if (!settings.spontaneousEnabled || !online) return;
     if (inQuietHours()) return;
     if (speech.isSpeaking) return;
@@ -1300,8 +1401,8 @@
   document.body.dataset.subs = settings.showSubtitles ? "1" : "0";
   setTranscriptOpen(!!settings.showTranscriptDefault);
 
-  if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("/sw.js?v=1.4.1").then((reg) => {
+      if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("/sw.js?v=2.0.0").then((reg) => {
       reg.update();
     }).catch(() => {});
     if (!sessionStorage.getItem("kpc.sw.cleared.118")) {
@@ -1366,6 +1467,29 @@
     }
   });
 
+  function newConversation() {
+    conversationId = uuid();
+    try {
+      localStorage.setItem("kpc.conversationId", conversationId);
+    } catch {}
+    try {
+      localStorage.removeItem("kpc.conversation");
+    } catch {}
+    els.transcript.textContent = "";
+    setStatus("New conversation started");
+    return conversationId;
+  }
+
+  function setConversationId(id) {
+    if (!id) return conversationId;
+    conversationId = id;
+    try {
+      localStorage.setItem("kpc.conversationId", id);
+    } catch {}
+    return conversationId;
+  }
+
+  globalThis.KPC_ULTRA_CHECKINS = true;
   window.KPC = {
     settings,
     saveSettings,
@@ -1377,7 +1501,7 @@
     setContinuousListen,
     startPTT,
     sendMessage,
-    version: "1.4.1",
+    version: "2.0.0",
     pipe,
     doPrewarm,
     runMicSelfTest,
@@ -1385,6 +1509,21 @@
     setCameraEnabled,
     freeCameraForMic,
     localStt,
+    interrupt,
+    api,
+    headers,
+    setStatus,
+    appendTranscript,
+    updateDiag,
+    getConversationId: () => conversationId,
+    setConversationId,
+    newConversation,
+    get lastSource() {
+      return lastChatSource;
+    },
+    get pttTraceLog() {
+      return globalThis.KPC_PTT_TRACE_LOG || [];
+    },
   };
 
   // Background prewarm after first paint (does not touch SpeechRecognition)

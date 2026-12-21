@@ -1,0 +1,220 @@
+"""Vision / OCR client for Pocket Companion (LOOI Ultra).
+
+The heavy vision model (Qwen3-VL-8B) and tesseract OCR live on Portable.
+Station calls the Portable worker over the existing SSH key (stdin/stdout), so
+no new network port is opened. Concurrency is capped (default 1) so vision jobs
+never compete with each other or with comic renders.
+"""
+from __future__ import annotations
+
+import asyncio
+import base64
+import json
+import logging
+import time
+from typing import Any
+
+log = logging.getLogger("kpc.vision")
+
+
+class VisionUnavailable(RuntimeError):
+    """Vision/OCR worker is unreachable or failed."""
+
+
+class VisionBusy(RuntimeError):
+    """Too many vision jobs are already queued."""
+
+
+_semaphores: dict[int, asyncio.Semaphore] = {}
+_state: dict[str, Any] = {"active": 0, "queued": 0, "last": None, "status": None, "status_at": 0.0}
+
+
+def _settings(cfg: dict[str, Any]) -> dict[str, Any]:
+    v = (cfg.get("vision") or {}) if isinstance(cfg, dict) else {}
+    return {
+        "enabled": v.get("enabled", True) is not False,
+        "transport": v.get("transport") or "portable_ssh",
+        "ssh_host": v.get("ssh_host") or "kayock@10.0.0.45",
+        "worker_path": v.get("worker_path") or "~/pocket-vision-worker.py",
+        "max_concurrent": max(1, int(v.get("max_concurrent") or 1)),
+        "queue_timeout_sec": float(v.get("queue_timeout_sec") or 45),
+        "timeout_sec": float(v.get("timeout_sec") or 165),
+        "max_image_bytes": int(v.get("max_image_bytes") or 8 * 1024 * 1024),
+    }
+
+
+def _sem(max_concurrent: int) -> asyncio.Semaphore:
+    sem = _semaphores.get(max_concurrent)
+    if sem is None:
+        sem = asyncio.Semaphore(max_concurrent)
+        _semaphores[max_concurrent] = sem
+    return sem
+
+
+def _ssh_cmd(vs: dict[str, Any], remote_args: str = "") -> list[str]:
+    return [
+        "ssh",
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "ConnectTimeout=6",
+        "-o",
+        "StrictHostKeyChecking=accept-new",
+        vs["ssh_host"],
+        f"python3 {vs['worker_path']} {remote_args}".strip(),
+    ]
+
+
+async def _run_ssh(cfg: dict[str, Any], payload: dict[str, Any] | None, timeout: float) -> dict[str, Any]:
+    vs = _settings(cfg)
+    proc = await asyncio.create_subprocess_exec(
+        *_ssh_cmd(vs),
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    raw_in = json.dumps(payload or {}).encode("utf-8")
+    try:
+        out, err = await asyncio.wait_for(proc.communicate(raw_in), timeout=timeout)
+    except asyncio.TimeoutError:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+        raise VisionUnavailable(f"vision worker timed out after {int(timeout)}s")
+    text = (out or b"").decode("utf-8", "replace").strip()
+    err_text = (err or b"").decode("utf-8", "replace").strip()
+    if not text:
+        raise VisionUnavailable(f"vision worker returned no output: {err_text[:300] or 'ssh error'}")
+    # Last line is JSON (ssh warnings may precede it).
+    line = text.splitlines()[-1]
+    try:
+        return json.loads(line)
+    except Exception as e:
+        raise VisionUnavailable(f"bad vision worker response: {line[:200]} ({e})")
+
+
+async def status(cfg: dict[str, Any], *, max_age: float = 15.0) -> dict[str, Any]:
+    vs = _settings(cfg)
+    now = time.time()
+    if _state["status"] is not None and now - _state["status_at"] < max_age:
+        return {**_state["status"], "cached": True, "active_jobs": _state["active"]}
+    out: dict[str, Any] = {
+        "ok": False,
+        "enabled": vs["enabled"],
+        "transport": vs["transport"],
+        "max_concurrent": vs["max_concurrent"],
+        "active_jobs": _state["active"],
+        "queued": _state["queued"],
+    }
+    if not vs["enabled"]:
+        out["state"] = "disabled"
+        out["detail"] = "vision disabled in config"
+    else:
+        # Status uses --status (no stdin).
+        proc = None
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *_ssh_cmd(vs, "--status"),
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            so, se = await asyncio.wait_for(proc.communicate(), timeout=10.0)
+            txt = (so or b"").decode("utf-8", "replace").strip()
+            line = txt.splitlines()[-1] if txt else ""
+            data = json.loads(line) if line else {}
+            out.update(data)
+            out["state"] = "healthy" if data.get("ok") else "degraded"
+            out["ok"] = bool(data.get("ok"))
+            out["detail"] = (
+                "Portable vision (Qwen3-VL-8B) + tesseract OCR ready"
+                if out["ok"]
+                else (data.get("vision_error") or data.get("ocr_error") or "worker not ready")
+            )
+        except Exception as e:
+            out["state"] = "unavailable"
+            detail = ""
+            try:
+                if proc and proc.returncode is not None:
+                    detail = (await proc.stderr.read()).decode("utf-8", "replace")[:200]
+            except Exception:
+                pass
+            out["detail"] = (
+                f"Portable vision worker unreachable: {type(e).__name__}: {e}"
+                + (f" ({detail})" if detail else "")
+            )
+    _state["status"] = out
+    _state["status_at"] = now
+    return {**out, "cached": False}
+
+
+async def analyze(
+    cfg: dict[str, Any],
+    image_bytes: bytes,
+    *,
+    question: str = "",
+    mode: str = "object",
+    context: str = "",
+    ocr: bool | None = None,
+) -> dict[str, Any]:
+    vs = _settings(cfg)
+    if not vs["enabled"]:
+        raise VisionUnavailable("Vision is disabled in configuration")
+    if not image_bytes:
+        raise VisionUnavailable("empty image")
+    if len(image_bytes) > vs["max_image_bytes"]:
+        raise VisionUnavailable("image too large")
+    if not (image_bytes[:3] == b"\xff\xd8\xff" or image_bytes[:8] == b"\x89PNG\r\n\x1a\n" or image_bytes[:4] == b"RIFF"):
+        raise VisionUnavailable("unsupported image format (use JPEG or PNG)")
+
+    sem = _sem(vs["max_concurrent"])
+    t0 = time.time()
+    try:
+        await asyncio.wait_for(sem.acquire(), timeout=vs["queue_timeout_sec"])
+    except asyncio.TimeoutError as e:
+        raise VisionBusy("Vision queue is full (another vision job is running). Try again shortly.") from e
+    _state["active"] += 1
+    try:
+        payload = {
+            "image_b64": base64.b64encode(image_bytes).decode("ascii"),
+            "question": (question or "").strip()[:800],
+            "mode": mode if mode in ("object", "label", "screen") else "object",
+            "context": (context or "")[:900],
+            "ocr": ocr,
+        }
+        data = await _run_ssh(cfg, payload, vs["timeout_sec"])
+        if not data.get("ok"):
+            if data.get("error") == "gpu_busy":
+                raise VisionBusy(data.get("detail") or "Portable GPU is busy with another render")
+            raise VisionUnavailable(data.get("detail") or data.get("error") or "vision worker failed")
+        data["total_ms"] = round((time.time() - t0) * 1000)
+        data["source"] = "local"
+        _state["last"] = {
+            "ts": time.time(),
+            "mode": mode,
+            "ok": True,
+            "total_ms": data["total_ms"],
+            "ms_ocr": data.get("ms_ocr"),
+            "ms_vision": data.get("ms_vision"),
+            "blurry": data.get("blurry"),
+        }
+        log.info(
+            "vision ok mode=%s total_ms=%s ocr_ms=%s vision_ms=%s blurry=%s",
+            mode,
+            data["total_ms"],
+            data.get("ms_ocr"),
+            data.get("ms_vision"),
+            data.get("blurry"),
+        )
+        return data
+    except VisionUnavailable as e:
+        _state["last"] = {"ts": time.time(), "mode": mode, "ok": False, "error": str(e)[:300]}
+        log.warning("vision unavailable: %s", e)
+        raise
+    finally:
+        _state["active"] -= 1
+        sem.release()
+
+
+def last_job() -> dict[str, Any] | None:
+    return _state.get("last")

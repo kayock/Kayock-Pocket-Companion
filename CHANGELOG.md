@@ -2,6 +2,20 @@
 
 All notable changes to Kayock Pocket Companion are documented here.
 
+## [2.0.0] — 2026-12-21 — LOOI Ultra (isolated branch, pending approval)
+
+### Added
+- **Reliable live conversation:** explicit Hands-free session (streaming interim STT over 16 kHz mono WAV, sentence TTS, barge-in, visible Stop), persistent conversation ids and reload-surviving voice/face selection, separate first-text and first-audio latency, long-conversation context with rolling summary + early/relevant turn retention.
+- **Look at this:** camera Snapshot / Read label / user-started Live mode (samples only as needed), visible camera state, instant Stop, no frame retention, blur/uncertainty warnings, manual profile switch, wave / look-closer gestures, follow-up questions about the same object.
+- **Look at my screen + PC assistance:** native `getDisplayMedia` picker, visible shared surface, fresh capture per question, instant Stop and auto-stop on track end, screen content treated as data (never instructions), read-only PC diagnostics, explicit Samwise Bridge status/task path (Bridge not configured on Station).
+- **Memory & personality:** fact provenance, edit/forget, memory off switch, profile isolation, explicit conversation code for cross-device continuation, dismissible check-ins respecting quiet hours, expressive face reactions.
+- **Tools & play:** weather (Open-Meteo) and web lookup (Wikipedia) with opt-in internet + visible Web/Local labels and sources; persistent reminders with confirmed save, retry poll and ack; trivia, riddles, 20 questions, camera wave game, standby clock.
+- **Integration:** availability chips with honest degradation, text-first tablet layout, machine/feature map, roadmap/checkpoint, deploy/rollback scripts (rehearsed), acceptance probe.
+
+### Preserved
+- Live push-to-talk, PCM→16 kHz mono WAV capture, duplicate-hold guard, saved voices/faces (incl. J.A.R.V.I.S./Lens Core), active-model warmup, Kayock Voice/Craft pipeline, local Ollama, Memory Core SQLite, Samwise MCP allowlist.
+- Live v1.4.1 service untouched until release approval.
+
 ## [1.4.1] — 2026-12-17 — Speech recognition repair
 
 ### Fixed

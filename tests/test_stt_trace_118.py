@@ -33,4 +33,4 @@ def test_frontend_probe_wired():
 def test_sw_still_bypasses_api_posts():
     sw = (ROOT / "web" / "sw.js").read_text(encoding="utf-8")
     assert 'method !== "GET"' in sw
-    assert "kpc-shell-v1." in sw
+    assert "kpc-shell-v2." in sw

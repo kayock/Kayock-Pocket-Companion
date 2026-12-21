@@ -46,7 +46,7 @@ def test_trim_messages_for_latency():
 def test_client_assets_include_vocab():
     html = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
     assert "kayock-vocab.js" in html
-    assert "v=1." in html
+    assert "v=2." in html
     voice = (ROOT / "web" / "js" / "voice.js").read_text(encoding="utf-8")
     assert "applyVocab" in voice
     assert "original_text" in voice

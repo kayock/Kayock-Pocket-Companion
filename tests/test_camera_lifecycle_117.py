@@ -33,7 +33,7 @@ def test_app_frees_camera_for_mic_and_no_autoload():
     assert "mic_priority" in APP
     assert "kpc.cam.migrated.117" in APP
     assert "never auto-start camera on load" in APP
-    assert 'version: "1.' in APP  # camera lifecycle preserved through later stables
+    assert 'version: "2.' in APP  # camera lifecycle preserved through later stables
     assert "liveCapture" in APP
     assert "recordingToDisk" in APP
 

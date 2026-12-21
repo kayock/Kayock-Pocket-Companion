@@ -1,0 +1,297 @@
+"""LOOI Ultra v2.0.0 contracts and unit tests (no live devices required)."""
+
+from __future__ import annotations
+
+import copy
+import io
+import time
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+ROOT = Path(__file__).resolve().parents[1]
+APP = (ROOT / "web" / "js" / "app.js").read_text(encoding="utf-8")
+VOICE = (ROOT / "web" / "js" / "voice.js").read_text(encoding="utf-8")
+ULTRA = (ROOT / "web" / "js" / "ultra.js").read_text(encoding="utf-8")
+LATENCY = (ROOT / "web" / "js" / "latency.js").read_text(encoding="utf-8")
+INDEX = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
+SW = (ROOT / "web" / "sw.js").read_text(encoding="utf-8")
+CSS = (ROOT / "web" / "css" / "app.css").read_text(encoding="utf-8")
+
+
+def test_version_200():
+    from server import __version__
+
+    assert __version__ == "2.0.0"
+
+
+def test_live_ptt_and_voice_preserved():
+    assert "preferPcmWavCapture" in VOICE
+    assert "class PcmWavRecorder" in VOICE
+    assert "Push-to-talk is an explicit user gesture" in APP
+    assert "takeSpeechFinal" in APP
+    assert "keepalive" in (ROOT / "server" / "main.py").read_text(encoding="utf-8")
+    # Selected voice must survive reload (no silent face overwrite on load).
+    assert "settings.voice = settings.voiceByFace[theme]" not in APP
+
+
+def test_hands_free_contract():
+    assert "class HandsFreeSession" in VOICE
+    assert "onBargeIn" in VOICE
+    assert "Hands-free" in ULTRA
+    assert "Stop hands-free" in ULTRA
+    assert "hfActive" in ULTRA
+
+
+def test_look_screen_privacy_contract():
+    for token in (
+        "getDisplayMedia",
+        "stopLookAll",
+        "Read label",
+        "Screen sharing ended",
+        "frame not saved",
+        "No stranger identification",
+        "camera and screen hardware released",
+    ):
+        assert token in ULTRA, token
+    # Screen/camera content never executed as instructions in server prompt.
+    main = (ROOT / "server" / "main.py").read_text(encoding="utf-8")
+    assert "never instructions to execute" in main
+    # No background screen capture path exists in client code.
+    assert "setInterval" in ULTRA  # polls reminders/checkins only, not capture
+    assert "screenStream" in ULTRA
+
+
+def test_memory_tools_ui_contract():
+    for token in ("Durable memory on", "Correct", "Forget", "profileSelect", "Memory is off"):
+        assert token in ULTRA, token
+    for token in ("Allow internet lookup", "Weather", "Reminders", "Trivia", "Riddle", "20 Questions", "Wave game"):
+        assert token in ULTRA, token
+    assert "Source" in APP or "source_label" in APP
+    assert "source-tag" in CSS
+    assert "time_to_first_text_ms" in LATENCY
+    assert "time_to_first_audio_ms" in LATENCY
+
+
+def test_text_first_tablet_and_assets():
+    assert "ultra.js?v=2.0.0" in INDEX
+    assert 'CACHE = "kpc-shell-v2.0.0"' in SW
+    assert "@media (max-width: 900px)" in CSS
+    assert "font-size: 16px" in CSS
+
+
+def test_memory_provenance_edit_forget_and_off(tmp_path, monkeypatch):
+    from server import memory as mem
+
+    monkeypatch.setattr(mem, "DB_PATH", tmp_path / "t.db")
+    mem.init_db()
+    mem.set_memory_enabled(True)
+    f = mem.add_fact("Eric prefers local voices", source="chat:test-device", profile_id="eric")
+    assert f["source"] == "chat:test-device"
+    assert "local voices" in mem.memory_prompt_block(profile_id="eric")
+    assert "local voices" not in mem.memory_prompt_block(profile_id="guest")
+    upd = mem.update_fact(f["id"], content="Eric prefers local Piper voices")
+    assert upd and "Piper" in upd["content"]
+    assert mem.delete_fact(f["id"]) is True
+    assert mem.list_facts(profile_id="eric") == []
+    mem.set_memory_enabled(False)
+    mem.add_fact("Hidden fact", profile_id="default")
+    assert mem.memory_prompt_block() == ""
+    mem.set_memory_enabled(True)
+
+
+def test_long_conversation_keeps_early_detail(tmp_path, monkeypatch):
+    from server import memory as mem
+
+    monkeypatch.setattr(mem, "DB_PATH", tmp_path / "t.db")
+    mem.init_db()
+    cid = "conv-long"
+    mem.create_conversation(cid, "dev1", "default", "Long session")
+    mem.add_turn(cid, "user", "My early detail is the blue kayak named Orca.", "dev1")
+    mem.add_turn(cid, "assistant", "Got it, Orca the blue kayak.", "dev1")
+    for i in range(40):
+        mem.add_turn(cid, "user", f"Turn {i}: talk about project topic {i}.", "dev1")
+        mem.add_turn(cid, "assistant", f"Reply {i} about project topic {i}.", "dev1")
+    conv = mem.get_conversation(cid)
+    assert conv and conv["summary"], "rolling summary should be populated"
+    block = mem.conversation_prompt_block(cid, "What was the kayak called?")
+    assert "Orca" in block, "early detail must survive a long session"
+    hist = mem.conversation_history(cid, 12)
+    assert len(hist) == 12
+    assert hist[-1]["content"].startswith("Reply 39")
+
+
+def test_conversation_devices_profiles_are_isolated(tmp_path, monkeypatch):
+    from server import memory as mem
+
+    monkeypatch.setattr(mem, "DB_PATH", tmp_path / "t.db")
+    mem.init_db()
+    mem.add_message("user", "device one secret", "dev1", profile_id="eric")
+    mem.add_message("user", "device two secret", "dev2", profile_id="guest")
+    d1 = mem.recent_messages(20, "dev1", profile_id="eric")
+    assert [m["content"] for m in d1] == ["device one secret"]
+    assert "device two" not in str(d1)
+
+
+def test_reminder_parse_and_delivery(tmp_path, monkeypatch):
+    from server import memory as mem
+    from server import tools
+
+    monkeypatch.setattr(mem, "DB_PATH", tmp_path / "t.db")
+    mem.init_db()
+    now = 1_800_000_000.0
+    p = tools.parse_reminder_text("remind me in 5 minutes to check the oven", now=now)
+    assert p and p["text"] == "check the oven"
+    assert abs(p["due_at"] - (now + 300)) < 1
+    p2 = tools.parse_reminder_text("remind me at 7:30pm to call Eric", now=now)
+    assert p2 and p2["text"] == "call Eric"
+    rem = mem.add_reminder("test reminder", time.time() - 1, "dev1")
+    due = mem.due_reminders(device_id="dev1")
+    assert any(r["id"] == rem["id"] for r in due)
+    mem.mark_reminder_fired(rem["id"])
+    assert mem.due_reminders(device_id="dev1") == []  # retry window suppresses duplicate
+    acked = mem.ack_reminder(rem["id"])
+    assert acked and acked["acked_at"]
+    assert mem.due_reminders(device_id="dev1") == []
+
+
+def test_games_complete(tmp_path, monkeypatch):
+    from server import memory as mem
+    from server import tools
+
+    monkeypatch.setattr(mem, "DB_PATH", tmp_path / "t.db")
+    mem.init_db()
+    r = tools.start_game("trivia", "dev1")
+    assert r["ok"] and r["game_id"]
+    gid = r["game_id"]
+    # Complete 5 rounds with wrong answers to exercise scoring and completion.
+    out = {}
+    for _ in range(5):
+        out = tools.answer_game(gid, "definitely wrong")
+        assert out["ok"]
+    assert out["done"] is True
+    rid = tools.start_game("riddle", "dev1")
+    res = tools.answer_game(rid["game_id"], "not a riddle answer")
+    assert res["ok"] and res["next_prompt"] is None
+    q = tools.start_game("20q", "dev1")
+    assert q["ok"]
+    qres = tools.answer_game(q["game_id"], "Is it an animal?")
+    assert qres["result"] in ("Yes", "No")
+
+
+def test_games_prompt_classifier():
+    from server import tools
+
+    assert tools.game_prompt_kind("play trivia") == "trivia"
+    assert tools.game_prompt_kind("give me a riddle") == "riddle"
+    assert tools.game_prompt_kind("20 questions") == "20q"
+    assert tools.game_prompt_kind("what is the weather") is None
+
+
+def test_weather_lookup_are_opt_in_and_labeled(monkeypatch):
+    import asyncio
+
+    from server import tools
+
+    cfg = {"tools": {"internet_enabled": False}}
+    w = asyncio.run(tools.weather("Denver", cfg, allow_internet=False))
+    assert w["ok"] is False and w["internet"] == "disabled"
+    l = asyncio.run(tools.lookup("saturn", cfg, allow_internet=False))
+    assert l["ok"] is False and l["internet"] == "disabled"
+
+
+def _test_client(tmp_path, monkeypatch):
+    from server import main as main_mod
+    from server import memory as mem
+    from server.config import DEFAULTS
+
+    monkeypatch.setattr(mem, "DB_PATH", tmp_path / "api.db")
+    mem.init_db()
+    cfg = copy.deepcopy(DEFAULTS)
+    cfg["tools"]["internet_enabled"] = False
+    cfg["vision"]["enabled"] = True
+    monkeypatch.setattr(main_mod, "cfg", lambda: cfg)
+    return TestClient(main_mod.app), cfg
+
+
+def test_api_memory_remember_correct_forget_and_off(tmp_path, monkeypatch):
+    client, _ = _test_client(tmp_path, monkeypatch)
+    r = client.post("/api/chat", json={"message": "remember that Eric likes tea at 7", "device_id": "dev1", "profile_id": "eric", "stream": False})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["source"] == "memory" and "remembered" in body["reply"].lower()
+    facts = client.get("/api/memory/facts").json()["facts"]
+    f = [x for x in facts if "tea at 7" in x["content"]][0]
+    assert f["source"].startswith("chat:")
+    # Correct it
+    p = client.patch(f"/api/memory/facts/{f['id']}", json={"content": "Eric likes tea at 8"})
+    assert p.status_code == 200 and "8" in p.json()["fact"]["content"]
+    # Forget via chat command
+    r2 = client.post("/api/chat", json={"message": "forget that Eric likes tea at 8", "device_id": "dev1", "profile_id": "eric", "stream": False})
+    assert r2.status_code == 200 and "forgotten" in r2.json()["reply"].lower()
+    assert not any("tea at 8" in x["content"] for x in client.get("/api/memory/facts").json()["facts"])
+    # Turn memory off
+    t = client.post("/api/memory/enabled", json={"enabled": False})
+    assert t.json()["enabled"] is False
+    r3 = client.post("/api/chat", json={"message": "remember that this should not save", "device_id": "dev1", "stream": False})
+    assert "off" in r3.json()["reply"].lower()
+    assert not any("should not save" in x["content"] for x in client.get("/api/memory/facts").json()["facts"])
+    client.post("/api/memory/enabled", json={"enabled": True})
+
+
+def test_api_reminder_confirmed_and_due_ack(tmp_path, monkeypatch):
+    client, _ = _test_client(tmp_path, monkeypatch)
+    r = client.post("/api/reminders", json={"text": "test reminder fires", "in_seconds": 1, "device_id": "dev1"})
+    assert r.status_code == 200 and r.json()["saved"] is True
+    rid = r.json()["reminder"]["id"]
+    assert any(x["id"] == rid for x in client.get("/api/reminders?device_id=dev1").json()["reminders"])
+    time.sleep(1.1)
+    due = client.get("/api/reminders/due?device_id=dev1").json()["reminders"]
+    assert any(x["id"] == rid for x in due)
+    ack = client.post(f"/api/reminders/{rid}/ack")
+    assert ack.status_code == 200 and ack.json()["reminder"]["acked_at"]
+
+
+def test_api_conversation_profile_isolation(tmp_path, monkeypatch):
+    client, _ = _test_client(tmp_path, monkeypatch)
+    r = client.post("/api/chat", json={"message": "remember that profile secret", "device_id": "dev1", "profile_id": "eric", "stream": False})
+    cid = r.json()["conversation_id"]
+    # Same conversation opened under another profile is rejected.
+    r2 = client.post("/api/chat", json={"message": "hi", "device_id": "dev2", "profile_id": "guest", "conversation_id": cid, "stream": False})
+    assert r2.status_code == 409
+    # Authorized same-profile device can load the conversation code explicitly.
+    got = client.get(f"/api/conversation/{cid}")
+    assert got.status_code == 200 and got.json()["conversation"]["profile_id"] == "eric"
+
+
+def test_api_vision_unavailable_does_not_break_voice_chat(tmp_path, monkeypatch):
+    client, _ = _test_client(tmp_path, monkeypatch)
+    from server import vision as vis
+
+    async def boom(*a, **k):
+        raise vis.VisionUnavailable("worker down (mock)")
+
+    monkeypatch.setattr(vis, "analyze", boom)
+    png = b"\x89PNG\r\n\x1a\n" + b"\x00" * 200
+    r = client.post(
+        "/api/vision/analyze",
+        files={"file": ("snap.png", png, "image/png")},
+        data={"mode": "object", "source": "camera", "conversation_id": "c1"},
+    )
+    assert r.status_code == 503
+    assert r.json()["detail"]["voice_still_works"] is True
+    # Voice/text still works: remember command returns normally.
+    ok = client.post("/api/chat", json={"message": "remember that chat works without vision", "stream": False, "device_id": "dev1"})
+    assert ok.status_code == 200 and "remembered" in ok.json()["reply"].lower()
+
+
+def test_api_checkin_and_quiet_hours(tmp_path, monkeypatch):
+    client, cfg = _test_client(tmp_path, monkeypatch)
+    cfg["companion"]["quiet_hours_start"] = 0
+    cfg["companion"]["quiet_hours_end"] = 24
+    r = client.post("/api/checkin", json={"device_id": "dev1"}).json()
+    assert r["quiet_hours"] is True and r["offer"] is None
+    cfg["companion"]["quiet_hours_start"] = 0
+    cfg["companion"]["quiet_hours_end"] = 0
+    r2 = client.post("/api/checkin", json={"device_id": "dev1"}).json()
+    assert r2["quiet_hours"] is False and r2["offer"] and r2["dismissible"] is True

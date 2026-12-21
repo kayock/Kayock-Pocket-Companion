@@ -1,0 +1,1096 @@
+/**
+ * Pocket Companion LOOI Ultra client (v2.0.0)
+ * - Hands-free session with streaming transcription, barge-in and visible Stop
+ * - Look at this (camera snapshot, read label, live mode, gestures)
+ * - Look at my screen (native picker, explicit sharing state, instant stop)
+ * - Durable memory panel, manual profile switch, cross-device conversation codes
+ * - Tools & play: weather, lookup, reminders, trivia/riddles/20q, gesture game
+ * - Dismissible check-ins that respect quiet hours, standby clock, availability chips
+ */
+(function () {
+  const K = window.KPC;
+  if (!K) return;
+  const S = K.settings;
+  const deviceId = () => S.deviceId;
+  const profileId = () => S.profileId || "default";
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  function tokHeader(extra) {
+    const h = { ...(extra || {}) };
+    if (S.adminToken) h["X-KPC-Token"] = S.adminToken;
+    return h;
+  }
+  async function uapi(path, opts = {}) {
+    const isForm = opts.body instanceof FormData;
+    const headers = tokHeader(opts.headers || {});
+    if (!isForm && opts.body && !headers["Content-Type"]) headers["Content-Type"] = "application/json";
+    const res = await fetch(path, { ...opts, headers });
+    const ct = res.headers.get("content-type") || "";
+    let body = null;
+    if (ct.includes("application/json")) body = await res.json().catch(() => null);
+    else body = await res.text().catch(() => "");
+    if (!res.ok) {
+      const d = body && typeof body === "object" ? body.detail || body.error || JSON.stringify(body) : body;
+      const err = new Error(typeof d === "string" ? d : JSON.stringify(d));
+      err.status = res.status;
+      err.body = body;
+      throw err;
+    }
+    return body;
+  }
+  function el(tag, attrs, children) {
+    const n = document.createElement(tag);
+    if (attrs) {
+      for (const [k, v] of Object.entries(attrs)) {
+        if (k === "class") n.className = v;
+        else if (k === "text") n.textContent = v;
+        else if (k === "html") n.innerHTML = v;
+        else if (k.startsWith("on") && typeof v === "function") n.addEventListener(k.slice(2), v);
+        else if (v !== false && v != null) n.setAttribute(k, v === true ? "" : v);
+      }
+    }
+    for (const c of children || []) {
+      if (c == null) continue;
+      n.appendChild(typeof c === "string" ? document.createTextNode(c) : c);
+    }
+    return n;
+  }
+  function speak(text) {
+    try {
+      if (text) K.speech.enqueue(text);
+    } catch {}
+  }
+  function sourceBubble(text, label, cls) {
+    K.appendTranscript("assistant", text);
+    const bubbles = document.getElementById("transcript");
+    const last = bubbles && bubbles.lastElementChild;
+    if (last) {
+      const tag = el("div", { class: "source-tag " + (cls || "local"), text: label || "Local" });
+      last.appendChild(el("br"));
+      last.appendChild(tag);
+    }
+  }
+
+  // ---------- DOM: buttons, drawer, overlays ----------
+  const controls = document.getElementById("controls");
+  const stage = document.getElementById("stage");
+  const btnDefs = [
+    ["hfBtn", "Hands-free", "Start or stop a hands-free conversation session"],
+    ["lookBtn", "Look", "Look at this — camera snapshot, read label, live mode"],
+    ["screenBtn", "Screen", "Share a tab, window, or screen with the native picker"],
+    ["toolsBtn", "Tools", "Weather, lookup, reminders, games"],
+    ["memoryBtn", "Memory", "See, correct, forget, or turn off memory"],
+    ["standbyBtn", "Clock", "Standby clock"],
+  ];
+  const btns = {};
+  for (const [id, label, title] of btnDefs) {
+    const b = el("button", { id, type: "button", title, text: label });
+    controls.appendChild(b);
+    btns[id] = b;
+  }
+
+  const availBox = el("div", { id: "ultraAvail", class: "ultra-avail", "aria-live": "polite" });
+  stage.appendChild(availBox);
+
+  // Panel drawer
+  const drawer = el("aside", { id: "ultraDrawer", class: "ultra-drawer", hidden: true });
+  const drawerHead = el("div", { class: "ultra-drawer-head" }, [
+    el("strong", { id: "ultraDrawerTitle", text: "Look & Screen" }),
+    el("button", { type: "button", class: "ultra-close", text: "Close", onclick: () => closeDrawer() }),
+  ]);
+  const secLook = el("section", { id: "secLook", class: "ultra-section" });
+  const secTools = el("section", { id: "secTools", class: "ultra-section", hidden: true });
+  const secMemory = el("section", { id: "secMemory", class: "ultra-section", hidden: true });
+  drawer.appendChild(drawerHead);
+  drawer.appendChild(secLook);
+  drawer.appendChild(secTools);
+  drawer.appendChild(secMemory);
+  stage.appendChild(drawer);
+
+  function openDrawer(which) {
+    drawer.hidden = false;
+    document.body.dataset.ultraDrawer = "1";
+    secLook.hidden = which !== "look";
+    secTools.hidden = which !== "tools";
+    secMemory.hidden = which !== "memory";
+    document.getElementById("ultraDrawerTitle").textContent =
+      which === "look" ? "Look & Screen" : which === "tools" ? "Tools & Play" : "Memory & Profiles";
+    if (which === "look") refreshVisionStatus();
+    if (which === "tools") {
+      loadReminders();
+      syncToolsSettings();
+    }
+    if (which === "memory") loadMemory();
+  }
+  function closeDrawer() {
+    drawer.hidden = true;
+    document.body.dataset.ultraDrawer = "0";
+  }
+
+  // ---------- LOOK & SCREEN ----------
+  const lookState = el("div", { id: "lookState", class: "ultra-state", text: "Camera off. Voice and text still work." });
+  const camPreview = el("video", { id: "ultraCamPreview", class: "ultra-preview", playsinline: true, muted: true, hidden: true });
+  const screenPreview = el("video", { id: "ultraScreenPreview", class: "ultra-preview", playsinline: true, muted: true, hidden: true });
+  const lookQuestion = el("input", { id: "lookQuestion", type: "text", placeholder: "Ask about this object or screen…", autocomplete: "off" });
+  const lookResult = el("div", { id: "lookResult", class: "ultra-result", "aria-live": "polite" });
+  const liveLabel = el("span", { id: "liveLabel", text: "Live: off" });
+  const shareLabel = el("span", { id: "shareLabel", text: "Screen: not shared" });
+  let cameraOn = false;
+  let liveMode = false;
+  let livePausedByGesture = false;
+  let liveTimer = null;
+  let screenStream = null;
+  let lastVisionContextKey = "";
+  let keepPreview = false;
+
+  const snapshotBtn = el("button", { type: "button", text: "Snapshot", onclick: () => runLook("object") });
+  const labelBtn = el("button", { type: "button", text: "Read label", onclick: () => runLook("label") });
+  const liveBtn = el("button", { type: "button", text: "Start live", onclick: () => toggleLive() });
+  const shareBtn = el("button", { type: "button", text: "Share screen", onclick: () => startScreenShare() });
+  const stopLookBtn = el("button", { type: "button", class: "danger", text: "Stop camera & screen", onclick: () => stopLookAll(true) });
+  const askBtn = el("button", { type: "button", text: "Ask", onclick: () => askLook() });
+  const keepChk = el("input", { id: "keepPreview", type: "checkbox" });
+  keepChk.addEventListener("change", () => {
+    keepPreview = keepChk.checked;
+    if (!keepPreview && cameraOn && !liveMode && !screenStream) stopCamera();
+  });
+  secLook.appendChild(lookState);
+  secLook.appendChild(el("div", { class: "ultra-row" }, [snapshotBtn, labelBtn, liveBtn, shareBtn]));
+  secLook.appendChild(el("div", { class: "ultra-row" }, [liveLabel, shareLabel, stopLookBtn]));
+  secLook.appendChild(el("div", { class: "ultra-previews" }, [camPreview, screenPreview]));
+  secLook.appendChild(el("div", { class: "ultra-row" }, [el("label", { class: "ultra-check" }, [keepChk, " Keep camera preview on after snapshot"])]));
+  secLook.appendChild(el("div", { class: "ultra-row" }, [lookQuestion, askBtn]));
+  secLook.appendChild(lookResult);
+  secLook.appendChild(
+    el("p", {
+      class: "hint",
+      text: "Snapshots are sent to the local Portable vision worker and not stored. Gestures in live mode: wave to pause/resume sampling; hold your hand close for 1s to look closer. No stranger identification.",
+    })
+  );
+  secLook.appendChild(buildLookExtras());
+
+  function buildLookExtras() {
+    const wrap = el("div", { class: "ultra-sub" });
+    wrap.appendChild(el("h4", { text: "PC assistance (read-only by default)" }));
+    const out = el("div", { id: "pcDiag", class: "ultra-result" });
+    wrap.appendChild(
+      el("div", { class: "ultra-row" }, [
+        el("button", { type: "button", text: "Read-only diagnostics", onclick: async () => {
+          try {
+            const d = await uapi("/api/pc/diagnostics");
+            out.textContent = `Host ${d.host} · load ${d.loadavg["1"].toFixed(2)} · free mem ${(d.memory_kb.available / 1048576).toFixed(1)} GB\n` +
+              Object.entries(d.providers || {}).map(([k, v]) => `${k}: ${v.state || (v.ok ? "ok" : "down")} — ${v.detail || ""}`).join("\n");
+          } catch (e) { out.textContent = "Diagnostics unavailable: " + e.message; }
+        }}),
+        el("button", { type: "button", text: "Samwise Bridge status", onclick: async () => {
+          try {
+            const d = await uapi("/api/pc/status");
+            const b = d.samwise_bridge || {};
+            out.textContent = `Bridge: ${b.state} — ${b.detail || ""}\n${b.action || ""}\nTasks only run with your explicit request and the Bridge's normal approvals.`;
+          } catch (e) { out.textContent = "Bridge status failed: " + e.message; }
+        }}),
+      ])
+    );
+    wrap.appendChild(out);
+    return wrap;
+  }
+
+  function setLookState(text) {
+    lookState.textContent = text;
+  }
+
+  async function ensureCamera() {
+    if (K.presence.hasLiveVideo && K.presence.hasLiveVideo()) {
+      const v = document.getElementById("camera");
+      if (v && v.videoWidth) return true;
+    }
+    K.setCameraEnabled(true);
+    const v = document.getElementById("camera");
+    for (let i = 0; i < 40; i++) {
+      await sleep(100);
+      if (v && v.videoWidth > 0 && v.readyState >= 2) {
+        cameraOn = true;
+        camPreview.srcObject = v.srcObject;
+        camPreview.hidden = false;
+        camPreview.play().catch(() => {});
+        setLookState("Camera on — local preview. Nothing is sent until you tap Snapshot, Read label, or Ask.");
+        return true;
+      }
+    }
+    return false;
+  }
+  function stopCamera() {
+    try { K.setCameraEnabled(false); } catch {}
+    cameraOn = false;
+    camPreview.srcObject = null;
+    camPreview.hidden = true;
+    stopGestureWatcher();
+    setLookState(screenStream ? "Screen sharing (camera off)." : "Camera off. Voice and text still work.");
+  }
+  function stopLookAll(fromUser) {
+    liveMode = false;
+    livePausedByGesture = false;
+    clearInterval(liveTimer);
+    stopGestureWatcher();
+    liveLabel.textContent = "Live: off";
+    liveBtn.textContent = "Start live";
+    if (screenStream) {
+      try { screenStream.getTracks().forEach((t) => t.stop()); } catch {}
+      screenStream = null;
+      screenPreview.srcObject = null;
+      screenPreview.hidden = true;
+      shareLabel.textContent = "Screen: not shared";
+    }
+    stopCamera();
+    setLookState("Stopped — camera and screen hardware released.");
+    if (fromUser) setStatusSafe("Camera and screen stopped");
+  }
+  function setStatusSafe(t) {
+    try { K.setStatus(t); } catch {}
+  }
+
+  function captureFrame(video) {
+    if (!video || !video.videoWidth) return null;
+    const canvas = document.createElement("canvas");
+    const maxW = 1024;
+    const scale = Math.min(1, maxW / Math.max(video.videoWidth, video.videoHeight));
+    canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+    canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    return new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.86));
+  }
+
+  async function sendFrame(blob, { question, mode, source }) {
+    if (!blob) throw new Error("No frame available. Start the camera or share a screen first.");
+    const fd = new FormData();
+    fd.append("file", blob, source === "screen" ? "screen.jpg" : "snapshot.jpg");
+    fd.append("question", question || (mode === "label" ? "What object is this and what does the label say?" : "What is this?"));
+    fd.append("mode", mode || "object");
+    fd.append("source", source || "camera");
+    fd.append("conversation_id", K.getConversationId());
+    fd.append("device_id", deviceId());
+    fd.append("profile_id", profileId());
+    return await uapi("/api/vision/analyze", { method: "POST", body: fd });
+  }
+
+  function renderVisionResult(r) {
+    const bits = [];
+    if (r.blurry) bits.push("⚠ The image looks blurry or dim. Move closer and hold steady for a better read.");
+    if (r.uncertain) bits.push("⚠ The answer is uncertain — I may be missing details.");
+    bits.push(r.answer || "(no answer)");
+    if (r.ocr_text) bits.push("Visible text (OCR): " + r.ocr_text);
+    else if (r.mode === "label" || r.source === "screen") bits.push("No legible text was found — I will not invent label text.");
+    bits.push(`[${r.source_label || r.source} · vision ${r.ms_vision || "?"}ms · OCR ${r.ms_ocr || "?"}ms · frame not saved]`);
+    lookResult.textContent = bits.join("\n");
+    const label = r.blurry ? "Local vision — blurry image" : r.source_label || "Local vision";
+    sourceBubble(r.answer + (r.ocr_text ? ` (label: ${r.ocr_text})` : ""), label, r.source || "camera");
+    if (r.blurry) K.face.setEmotion("confusion");
+    else K.face.setEmotion("happiness");
+  }
+
+  async function runLook(mode) {
+    try {
+      lookResult.textContent = "Looking… (local vision on Portable; first run can take up to ~1 minute)";
+      let blob = null;
+      let source = "camera";
+      if (screenStream && screenPreview.videoWidth) {
+        blob = await captureFrame(screenPreview);
+        source = "screen";
+      } else {
+        const ok = await ensureCamera();
+        if (!ok) {
+          setLookState("Camera unavailable or permission denied. Voice and text still work.");
+          K.face.setEmotion("sadness");
+          lookResult.textContent = "Camera unavailable or permission denied. Voice and text still work.";
+          return;
+        }
+        const cam = document.getElementById("camera");
+        blob = await captureFrame(cam);
+      }
+      const r = await sendFrame(blob, {
+        question: lookQuestion.value.trim(),
+        mode: source === "screen" ? "screen" : mode,
+        source,
+      });
+      renderVisionResult(r);
+      speak(r.answer);
+      if (!liveMode && !screenStream && !keepPreview) stopCamera();
+    } catch (e) {
+      const msg = String(e.message || e);
+      lookResult.textContent =
+        "Vision unavailable: " + msg + "\nVoice chat and text still work. Check Tools → availability.";
+      K.face.setEmotion("sadness");
+      setLookState("Vision worker unavailable — voice/text still work.");
+    }
+  }
+
+  async function askLook() {
+    const q = lookQuestion.value.trim();
+    if (!q) return;
+    lookQuestion.value = "";
+    if (screenStream && screenPreview.videoWidth) {
+      try {
+        lookResult.textContent = "Looking at the shared screen…";
+        const blob = await captureFrame(screenPreview);
+        const r = await sendFrame(blob, { question: q, mode: "screen", source: "screen" });
+        renderVisionResult(r);
+        speak(r.answer);
+      } catch (e) {
+        lookResult.textContent = "Screen question failed: " + (e.message || e) + " — text chat still works.";
+      }
+      return;
+    }
+    if (liveMode && !livePausedByGesture && (K.presence.hasLiveVideo && K.presence.hasLiveVideo())) {
+      try {
+        lookResult.textContent = "Looking (live)…";
+        const blob = await captureFrame(document.getElementById("camera"));
+        const r = await sendFrame(blob, { question: q, mode: "object", source: "camera" });
+        renderVisionResult(r);
+        speak(r.answer);
+      } catch (e) {
+        lookResult.textContent = "Live question failed: " + (e.message || e) + " — voice and text still work.";
+      }
+      return;
+    }
+    // No camera frame: follow-up on the stored object context through local chat.
+    try {
+      const r = await uapi("/api/vision/ask", {
+        method: "POST",
+        body: JSON.stringify({
+          question: q,
+          conversation_id: K.getConversationId(),
+          device_id: deviceId(),
+          profile_id: profileId(),
+          allow_internet: !!S.internetLookup,
+        }),
+      });
+      const reply = r.reply || r.answer || "";
+      lookResult.textContent = reply || "(no reply)";
+      sourceBubble(reply, "Follow-up (local memory of object)", "local");
+      speak(reply);
+    } catch (e) {
+      lookResult.textContent = "Follow-up failed: " + (e.message || e) + "\nTry a snapshot first, or use text chat.";
+      // fall back to normal chat
+      K.sendMessage(q);
+    }
+  }
+
+  async function toggleLive() {
+    if (liveMode) {
+      liveMode = false;
+      clearInterval(liveTimer);
+      stopGestureWatcher();
+      liveLabel.textContent = "Live: off";
+      liveBtn.textContent = "Start live";
+      if (!keepPreview && !screenStream) stopCamera();
+      return;
+    }
+    const ok = await ensureCamera();
+    if (!ok) {
+      setLookState("Camera unavailable — live mode needs camera permission.");
+      return;
+    }
+    liveMode = true;
+    livePausedByGesture = false;
+    liveLabel.textContent = "Live: on — samples only when you ask";
+    liveBtn.textContent = "Stop live";
+    setLookState("Live mode on — camera stays on. Sampling happens only on Ask/Snapshot or a gesture. Stop releases the camera.");
+    startGestureWatcher();
+  }
+
+  // Live gesture watcher (wave = pause/resume; hold hand close = look closer snapshot)
+  let gestureTimer = null;
+  let gPrev = null;
+  let gMotionMs = 0;
+  let gCoverMs = 0;
+  let gLastTrigger = 0;
+  function stopGestureWatcher() {
+    clearInterval(gestureTimer);
+    gestureTimer = null;
+    gPrev = null;
+    gMotionMs = 0;
+    gCoverMs = 0;
+  }
+  function startGestureWatcher() {
+    stopGestureWatcher();
+    if (!S.cameraGestures) return;
+    const v = document.getElementById("camera");
+    const c = document.createElement("canvas");
+    c.width = 48; c.height = 36;
+    const ctx = c.getContext("2d", { willReadFrequently: true });
+    gestureTimer = setInterval(() => {
+      if (!liveMode || !v || !v.videoWidth || document.hidden) return;
+      ctx.drawImage(v, 0, 0, c.width, c.height);
+      const data = ctx.getImageData(0, 0, c.width, c.height).data;
+      let motion = 0, bright = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        const lum = data[i] * 0.3 + data[i + 1] * 0.59 + data[i + 2] * 0.11;
+        bright += lum;
+        if (gPrev) motion += Math.abs(lum - gPrev[i]);
+      }
+      bright /= data.length / 4;
+      const prev = gPrev;
+      gPrev = new Float32Array(data.length / 4);
+      for (let i = 0, j = 0; i < data.length; i += 4, j++) {
+        gPrev[j] = data[i] * 0.3 + data[i + 1] * 0.59 + data[i + 2] * 0.11;
+      }
+      const now = Date.now();
+      if (motion / (data.length / 4) > 14) gMotionMs += 250; else gMotionMs = Math.max(0, gMotionMs - 120);
+      if (bright > 150) gCoverMs += 250; else gCoverMs = 0;
+      if (gMotionMs >= 750 && now - gLastTrigger > 2500) {
+        gLastTrigger = now; gMotionMs = 0;
+        livePausedByGesture = !livePausedByGesture;
+        lookState.textContent = livePausedByGesture
+          ? "Wave gesture: live sampling paused. Wave again to resume. Stop still releases the camera."
+          : "Wave gesture: live sampling resumed.";
+      }
+      if (gCoverMs >= 1000 && now - gLastTrigger > 4000 && !livePausedByGesture) {
+        gLastTrigger = now; gCoverMs = 0;
+        lookState.textContent = "Gesture: look closer — taking a snapshot.";
+        runLook("label");
+      }
+    }, 250);
+  }
+
+  async function startScreenShare() {
+    if (screenStream) return;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+      setLookState("Screen sharing is not available in this browser (needs HTTPS and a desktop browser).");
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 5, max: 10 } }, audio: false });
+      if (!stream.getVideoTracks().length) throw new Error("No screen track selected");
+      screenStream = stream;
+      const track = stream.getVideoTracks()[0];
+      screenPreview.srcObject = stream;
+      screenPreview.hidden = false;
+      screenPreview.play().catch(() => {});
+      shareLabel.textContent = "Sharing: " + (track.label || "screen") + " — picker selection only";
+      setLookState("Screen shared (" + (track.label || "selected surface") + "). A frame is sent only when you tap Ask or Snapshot. No background capture.");
+      track.addEventListener("ended", () => {
+        stopScreenShareOnly();
+        setLookState("Screen sharing ended — transmission stopped.");
+        setStatusSafe("Screen share ended — stopped");
+      });
+      K.face.setEmotion("curiosity");
+    } catch (e) {
+      if (String(e && e.name) === "NotAllowedError") setLookState("Screen share cancelled (nothing is shared).");
+      else setLookState("Screen share failed: " + (e.message || e));
+    }
+  }
+  function stopScreenShareOnly() {
+    if (screenStream) {
+      try { screenStream.getTracks().forEach((t) => t.stop()); } catch {}
+    }
+    screenStream = null;
+    screenPreview.srcObject = null;
+    screenPreview.hidden = true;
+    shareLabel.textContent = "Screen: not shared";
+  }
+
+  // ---------- MEMORY ----------
+  const memToggle = el("input", { id: "memEnabled", type: "checkbox" });
+  const memProfile = el("select", { id: "profileSelect" });
+  for (const [v, t] of [["default", "Default profile"], ["eric", "Eric"], ["guest", "Guest"]]) {
+    memProfile.appendChild(el("option", { value: v, text: t }));
+  }
+  memProfile.value = profileId();
+  memProfile.addEventListener("change", () => {
+    S.profileId = memProfile.value;
+    K.saveSettings(S);
+    setStatusSafe("Profile: " + memProfile.selectedOptions[0].textContent);
+    loadMemory();
+  });
+  const memList = el("div", { id: "memList", class: "ultra-list" });
+  const convCode = el("input", { id: "convCode", type: "text", readonly: true });
+  const convJoin = el("input", { id: "convJoin", type: "text", placeholder: "Conversation code from another device" });
+  const memNote = el("div", { class: "ultra-result", id: "memNote" });
+  memToggle.addEventListener("change", async () => {
+    try {
+      const r = await uapi("/api/memory/enabled", { method: "POST", body: JSON.stringify({ enabled: memToggle.checked }) });
+      memNote.textContent = r.enabled ? "Memory is on." : "Memory is off. New memories are not saved and none are injected.";
+    } catch (e) { memNote.textContent = "Toggle failed: " + e.message; }
+  });
+  secMemory.append(
+    el("label", { class: "ultra-check" }, [memToggle, " Durable memory on"]),
+    el("p", { class: "hint", text: "Raw microphone, camera and screen input is never saved as memory. Only explicit facts and chat decisions are stored." }),
+    el("div", { class: "ultra-row" }, [el("label", { text: "Profile" }), memProfile]),
+    memNote,
+    el("h4", { text: "Remembered facts" }),
+    memList,
+    el("div", { class: "ultra-row" }, [el("button", { type: "button", text: "Refresh", onclick: loadMemory })]),
+    el("h4", { text: "Conversation (continues across reloads and devices)" }),
+    el("div", { class: "ultra-row" }, [convCode, el("button", { type: "button", text: "Copy code", onclick: () => { convCode.select(); navigator.clipboard && navigator.clipboard.writeText(convCode.value).catch(() => {}); } })]),
+    el("div", { class: "ultra-row" }, [convJoin, el("button", { type: "button", text: "Continue", onclick: continueConversation }), el("button", { type: "button", text: "New chat", onclick: () => { K.newConversation(); convCode.value = K.getConversationId(); document.getElementById("transcript").textContent = ""; convJoin.value = ""; } })])
+  );
+
+  async function loadMemory() {
+    try {
+      const [st, facts] = await Promise.all([uapi("/api/memory/status"), uapi("/api/memory/facts")]);
+      memToggle.checked = !!st.enabled;
+      memNote.textContent = st.enabled
+        ? `Memory on · ${facts.facts.length} total facts · ${st.note}`
+        : `Memory off · ${facts.facts.length} facts kept but not used · ${st.note}`;
+      memList.textContent = "";
+      const list = facts.facts.slice(0, 60);
+      if (!list.length) memList.appendChild(el("p", { class: "hint", text: "No durable memories yet. Say “remember that …” or add one." }));
+      for (const f of list) {
+        const row = el("div", { class: "ultra-item" }, [
+          el("div", { class: "ultra-item-text", text: f.content }),
+          el("div", { class: "hint", text: `source: ${f.source || "user"} · subject: ${f.subject} · profile: ${f.profile_id || "default"} · ${new Date((f.updated_at || f.created_at) * 1000).toLocaleString()}` }),
+          el("div", { class: "ultra-row" }, [
+            el("button", { type: "button", text: "Correct", onclick: async () => {
+              const next = prompt("Correct this memory:", f.content);
+              if (next == null) return;
+              try { await uapi("/api/memory/facts/" + encodeURIComponent(f.id), { method: "PATCH", body: JSON.stringify({ content: next }) }); loadMemory(); }
+              catch (e) { memNote.textContent = "Edit failed: " + e.message; }
+            } }),
+            el("button", { type: "button", class: "danger", text: "Forget", onclick: async () => {
+              try { await uapi("/api/memory/facts/" + encodeURIComponent(f.id), { method: "DELETE" }); loadMemory(); }
+              catch (e) { memNote.textContent = "Forget failed: " + e.message; }
+            } }),
+          ]),
+        ]);
+        memList.appendChild(row);
+      }
+    } catch (e) {
+      memNote.textContent = "Memory unavailable: " + e.message;
+    }
+    convCode.value = K.getConversationId();
+  }
+
+  async function continueConversation() {
+    const id = convJoin.value.trim();
+    if (!id) return;
+    try {
+      const r = await uapi("/api/conversation/" + encodeURIComponent(id));
+      if ((r.conversation.profile_id || "default") !== profileId()) {
+        memNote.textContent = "That conversation belongs to another profile and was not opened.";
+        return;
+      }
+      K.setConversationId(id);
+      const t = document.getElementById("transcript");
+      t.textContent = "";
+      for (const m of r.messages || []) {
+        K.appendTranscript(m.role === "assistant" ? "assistant" : "user", m.content);
+      }
+      convCode.value = id;
+      openDrawer("look");
+      document.body.dataset.transcript = "1";
+      setStatusSafe("Conversation continued on this device");
+    } catch (e) {
+      memNote.textContent = "Could not continue: " + e.message;
+    }
+  }
+
+  // ---------- TOOLS & PLAY ----------
+  const netChk = el("input", { id: "internetLookup", type: "checkbox" });
+  const toolsOut = el("div", { id: "toolsOut", class: "ultra-result", "aria-live": "polite" });
+  const weatherLoc = el("input", { id: "weatherLoc", type: "text", placeholder: "City (e.g. Denver)" });
+  const lookupQ = el("input", { id: "lookupQ", type: "text", placeholder: "Look up a topic" });
+  const remText = el("input", { id: "remText", type: "text", placeholder: "Reminder text" });
+  const remMins = el("input", { id: "remMins", type: "number", min: "1", value: "5", class: "ultra-num" });
+  const remList = el("div", { id: "remList", class: "ultra-list" });
+  const gameBox = el("div", { id: "gameBox", class: "ultra-result" });
+  const gameAnswer = el("input", { id: "gameAnswer", type: "text", placeholder: "Your answer", autocomplete: "off" });
+  let activeGameId = null;
+
+  netChk.addEventListener("change", () => {
+    S.internetLookup = netChk.checked;
+    K.saveSettings(S);
+    updateAvail();
+  });
+  secTools.append(
+    el("label", { class: "ultra-check" }, [netChk, " Allow internet lookup (weather, web search). Off = LAN only."]),
+    el("h4", { text: "Weather" }),
+    el("div", { class: "ultra-row" }, [weatherLoc, el("button", { type: "button", text: "Get weather", onclick: runWeather })]),
+    el("h4", { text: "Web lookup (shows sources)" }),
+    el("div", { class: "ultra-row" }, [lookupQ, el("button", { type: "button", text: "Look up", onclick: runLookup })]),
+    toolsOut,
+    el("h4", { text: "Reminders" }),
+    el("div", { class: "ultra-row" }, [remText, el("span", { text: "in" }), remMins, el("span", { text: "min" }), el("button", { type: "button", text: "Add reminder", onclick: addReminder })]),
+    el("div", { class: "ultra-row" }, [el("button", { type: "button", text: "Enable notifications", onclick: enableNotifications }), el("button", { type: "button", text: "Refresh", onclick: loadReminders })]),
+    remList,
+    el("h4", { text: "Play" }),
+    el("div", { class: "ultra-row" }, [
+      el("button", { type: "button", text: "Trivia", onclick: () => startGameUi("trivia") }),
+      el("button", { type: "button", text: "Riddle", onclick: () => startGameUi("riddle") }),
+      el("button", { type: "button", text: "20 Questions", onclick: () => startGameUi("20q") }),
+      el("button", { type: "button", text: "Wave game (camera)", onclick: startWaveGame }),
+    ]),
+    gameBox,
+    el("div", { class: "ultra-row" }, [gameAnswer, el("button", { type: "button", text: "Send answer", onclick: submitGameAnswer })]),
+    el("p", { class: "hint", text: "Core chat, reminders, and local games work with the internet disconnected as long as the LAN is up." })
+  );
+
+  function syncToolsSettings() {
+    netChk.checked = !!S.internetLookup;
+    if (!weatherLoc.value) weatherLoc.value = S.weatherLocation || "";
+  }
+  async function runWeather() {
+    const loc = weatherLoc.value.trim();
+    S.weatherLocation = loc;
+    K.saveSettings(S);
+    toolsOut.textContent = "Checking weather…";
+    try {
+      const r = await uapi("/api/tools/weather", { method: "POST", body: JSON.stringify({ location: loc, allow_internet: !!S.internetLookup }) });
+      if (!r.ok) { toolsOut.textContent = (r.internet === "disabled" ? "Internet lookup is off (local only). " : "") + (r.error || "Weather failed."); return; }
+      toolsOut.textContent = r.answer + "\nSources: " + (r.sources || []).map((s) => s.title + " " + s.url).join(" · ") + "\nLabel: Web (Open-Meteo)";
+      sourceBubble(r.answer, "Web: Open-Meteo", "web");
+      speak(r.answer);
+    } catch (e) { toolsOut.textContent = "Weather failed (local chat still works): " + e.message; }
+  }
+  async function runLookup() {
+    const q = lookupQ.value.trim();
+    if (!q) return;
+    toolsOut.textContent = "Searching the web…";
+    try {
+      const r = await uapi("/api/tools/lookup", { method: "POST", body: JSON.stringify({ query: q, allow_internet: !!S.internetLookup }) });
+      if (!r.ok) { toolsOut.textContent = (r.internet === "disabled" ? "Internet lookup is off (local only). " : "") + (r.error || "Lookup failed."); return; }
+      const links = (r.sources || []).map((s) => s.title + ": " + s.url).join("\n");
+      toolsOut.textContent = r.answer + "\n\nSources:\n" + links + "\nLabel: Web (Wikipedia)";
+      sourceBubble("From the web: " + r.answer, "Web: Wikipedia", "web");
+      speak(r.answer);
+    } catch (e) { toolsOut.textContent = "Lookup failed (local chat still works): " + e.message; }
+  }
+
+  async function loadReminders() {
+    try {
+      const r = await uapi("/api/reminders?device_id=" + encodeURIComponent(deviceId()));
+      remList.textContent = "";
+      for (const rem of r.reminders || []) {
+        const row = el("div", { class: "ultra-item" }, [
+          el("div", { text: `${new Date(rem.due_at * 1000).toLocaleString()} — ${rem.text}` }),
+          el("button", { type: "button", class: "danger", text: "Delete", onclick: async () => { await uapi("/api/reminders/" + rem.id, { method: "DELETE" }); loadReminders(); } }),
+        ]);
+        remList.appendChild(row);
+      }
+    } catch (e) { remList.textContent = "Reminders unavailable: " + e.message; }
+  }
+  async function addReminder() {
+    const text = remText.value.trim();
+    if (!text) return;
+    const mins = Math.max(0.1, Number(remMins.value) || 5);
+    try {
+      const r = await uapi("/api/reminders", { method: "POST", body: JSON.stringify({ text, in_seconds: mins * 60, device_id: deviceId(), profile_id: profileId() }) });
+      if (r.saved && r.reminder) {
+        remText.value = "";
+        toolsOut.textContent = "Reminder saved (confirmed in database): " + new Date(r.reminder.due_at * 1000).toLocaleString() + " — " + text;
+        loadReminders();
+      } else toolsOut.textContent = "Reminder was not saved.";
+    } catch (e) { toolsOut.textContent = "Reminder not saved: " + e.message; }
+  }
+  async function enableNotifications() {
+    try {
+      if (!("Notification" in window)) { toolsOut.textContent = "Notifications are not supported here; in-app reminders still show."; return; }
+      const p = await Notification.requestPermission();
+      toolsOut.textContent = "Notification permission: " + p;
+    } catch (e) { toolsOut.textContent = "Notification setup failed: " + e.message; }
+  }
+  function notify(title, text) {
+    try {
+      if ("Notification" in window && Notification.permission === "granted") new Notification(title, { body: text });
+    } catch {}
+  }
+
+  // Reminder polling: deliver, retry until Done, speak and show toast.
+  let reminderBusy = false;
+  async function pollReminders() {
+    if (reminderBusy) return;
+    reminderBusy = true;
+    try {
+      const r = await uapi("/api/reminders/due?device_id=" + encodeURIComponent(deviceId()));
+      for (const rem of r.reminders || []) {
+        const card = showToast("⏰ Reminder: " + rem.text, "Done", async () => {
+          try { await uapi("/api/reminders/" + rem.id + "/ack", { method: "POST" }); } catch {}
+          card.remove();
+          loadReminders();
+        }, "Snooze 5m", () => {
+          uapi("/api/reminders/" + rem.id + "/ack", { method: "POST" }).then(() => {
+            uapi("/api/reminders", { method: "POST", body: JSON.stringify({ text: rem.text, in_seconds: 300, device_id: deviceId(), profile_id: profileId() }) });
+          }).catch(() => {});
+          card.remove();
+        });
+        notify("Pocket reminder", rem.text);
+        if (!inQuietHoursClient()) speak("Reminder: " + rem.text);
+      }
+    } catch {}
+    reminderBusy = false;
+  }
+
+  function inQuietHoursClient() {
+    const h = new Date().getHours();
+    const a = S.quietHoursStart | 0, b = S.quietHoursEnd | 0;
+    if (a === b) return false;
+    return a < b ? h >= a && h < b : h >= a || h < b;
+  }
+
+  // ---------- Games ----------
+  async function startGameUi(game) {
+    try {
+      const r = await uapi("/api/games/start", { method: "POST", body: JSON.stringify({ game, device_id: deviceId() }) });
+      if (!r.ok) { gameBox.textContent = r.error || "Could not start game."; return; }
+      activeGameId = r.game_id;
+      gameBox.textContent = `${(r.game || game).toUpperCase()} (local)\n${r.prompt}` + (r.score != null ? `\nScore: ${r.score}` : "") + (r.questions_left != null ? `\nQuestions left: ${r.questions_left}` : "");
+      gameAnswer.value = "";
+      gameAnswer.focus();
+      speak(r.prompt);
+    } catch (e) { gameBox.textContent = "Game failed: " + e.message; }
+  }
+  async function submitGameAnswer() {
+    const ans = gameAnswer.value.trim();
+    if (!activeGameId || !ans) return;
+    gameAnswer.value = "";
+    try {
+      const r = await uapi("/api/games/answer", { method: "POST", body: JSON.stringify({ game_id: activeGameId, answer: ans }) });
+      if (!r.ok) { gameBox.textContent = r.error || "Answer failed."; return; }
+      let txt = `${r.result || ""}`;
+      if (r.score != null) txt += `\nScore: ${r.score}`;
+      if (r.questions_left != null) txt += `\nQuestions left: ${r.questions_left}`;
+      if (r.next_prompt) txt += `\n\n${r.next_prompt}`;
+      if (r.done) txt += "\n\nGame complete! Start another any time.";
+      gameBox.textContent = txt;
+      speak((r.result || "") + (r.next_prompt ? " " + r.next_prompt : ""));
+      if (r.done) activeGameId = null;
+    } catch (e) { gameBox.textContent = "Game failed: " + e.message; }
+  }
+  window.addEventListener("kpc-game", (ev) => {
+    const g = ev.detail || {};
+    if (g.game_id) {
+      activeGameId = g.game_id;
+      openDrawer("tools");
+      gameBox.textContent = `${(g.game || "game").toUpperCase()} (local)\n${g.prompt}`;
+    }
+  });
+
+  // Software-only gesture game (camera motion makes it fun)
+  let waveGameTimer = null;
+  let waveGameActive = false;
+  let waveCue = "READY";
+  let waveCueUntil = 0;
+  let waveScore = 0;
+  let wavePrev = null;
+  let waveFreezeOk = false;
+  let waveRoundEnd = 0;
+  const waveOverlay = el("div", { id: "waveGame", class: "ultra-game-overlay", hidden: true }, [
+    el("div", { class: "ultra-game-card" }, [
+      el("strong", { text: "Wave Game (camera, local only)" }),
+      el("div", { id: "waveCue", class: "wave-cue", text: "Get ready…" }),
+      el("div", { id: "waveScore", class: "wave-score", text: "Score: 0 · 30s" }),
+      el("p", { class: "hint", text: "Wave left or right on cue. On FREEZE, hold still. Camera frames are processed in memory only." }),
+      el("button", { type: "button", class: "danger", text: "Stop game", onclick: stopWaveGame }),
+    ]),
+  ]);
+  stage.appendChild(waveOverlay);
+  async function startWaveGame() {
+    const ok = await ensureCamera();
+    if (!ok) { gameBox.textContent = "Wave game needs camera permission (or use Trivia/Riddle/20 Questions)."; return; }
+    waveOverlay.hidden = false;
+    stopGestureWatcher(); // single camera consumer for gestures during the game
+    waveGameActive = true;
+    waveScore = 0;
+    wavePrev = null;
+    waveRoundEnd = Date.now() + 30000;
+    nextWaveCue();
+    runWaveLoop();
+  }
+  function nextWaveCue() {
+    const cues = ["LEFT", "RIGHT", "RIGHT", "LEFT", "FREEZE", "LEFT", "RIGHT", "FREEZE"];
+    waveCue = cues[Math.floor(Math.random() * cues.length)];
+    waveCueUntil = Date.now() + 2200;
+    waveFreezeOk = false;
+    document.getElementById("waveCue").textContent =
+      waveCue === "FREEZE" ? "FREEZE!" : "Wave " + waveCue + "!";
+  }
+  function stopWaveGame() {
+    waveGameActive = false;
+    clearInterval(waveGameTimer);
+    waveGameTimer = null;
+    waveOverlay.hidden = true;
+    if (liveMode) startGestureWatcher();
+    else if (!keepPreview && !screenStream) stopCamera();
+    K.face.setEmotion("happiness");
+  }
+  function runWaveLoop() {
+    const v = document.getElementById("camera");
+    const c = document.createElement("canvas");
+    c.width = 48; c.height = 36;
+    const ctx = c.getContext("2d", { willReadFrequently: true });
+    if (waveGameTimer) clearInterval(waveGameTimer);
+    waveGameTimer = setInterval(() => {
+      if (!waveGameActive) return;
+      const now = Date.now();
+      if (now >= waveRoundEnd) {
+        document.getElementById("waveCue").textContent = "Done! Score: " + waveScore;
+        document.getElementById("waveScore").textContent = "Game complete · Score: " + waveScore;
+        waveGameActive = false;
+        clearInterval(waveGameTimer);
+        K.face.setEmotion("excitement");
+        speak(`Wave game done. You scored ${waveScore}.`);
+        return;
+      }
+      if (!v || !v.videoWidth) return;
+      ctx.drawImage(v, 0, 0, c.width, c.height);
+      const d = ctx.getImageData(0, 0, c.width, c.height).data;
+      let mx = 0, my = 0, mw = 0;
+      if (wavePrev) {
+        for (let y = 0; y < c.height; y++) {
+          for (let x = 0; x < c.width; x++) {
+            const i = (y * c.width + x) * 4;
+            const lum = d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11;
+            const diff = Math.abs(lum - wavePrev[y * c.width + x]);
+            if (diff > 18) { mx += x * diff; my += y * diff; mw += diff; }
+          }
+        }
+      }
+      wavePrev = new Float32Array(c.width * c.height);
+      for (let y = 0; y < c.height; y++) {
+        for (let x = 0; x < c.width; x++) {
+          const i = (y * c.width + x) * 4;
+          wavePrev[y * c.width + x] = d[i] * 0.3 + d[i + 1] * 0.59 + d[i + 2] * 0.11;
+        }
+      }
+      const strength = mw / (c.width * c.height);
+      const nx = mw ? mx / mw / c.width : 0.5;
+      document.getElementById("waveScore").textContent = `Score: ${waveScore} · ${Math.ceil((waveRoundEnd - now) / 1000)}s`;
+      if (waveCue === "FREEZE") {
+        if (strength < 4) waveFreezeOk = true;
+        if (now > waveCueUntil) {
+          if (waveFreezeOk) { waveScore++; K.face.setEmotion("happiness"); }
+          nextWaveCue();
+        }
+      } else if (now > waveCueUntil) {
+        nextWaveCue();
+      } else if (strength > 6) {
+        const dir = nx < 0.45 ? "LEFT" : nx > 0.55 ? "RIGHT" : "";
+        if (dir === waveCue) {
+          waveScore++;
+          K.face.setEmotion("excitement");
+          nextWaveCue();
+        }
+      }
+    }, 160);
+  }
+
+  // ---------- HANDS-FREE ----------
+  const hfBar = el("div", { id: "hfBar", class: "ultra-hf-bar", hidden: true }, [
+    el("span", { id: "hfState", text: "Hands-free listening…" }),
+    el("span", { id: "hfPartial", class: "hf-partial", text: "" }),
+    el("button", { id: "hfStop", type: "button", class: "danger", text: "Stop hands-free", onclick: () => stopHandsFree(true) }),
+  ]);
+  stage.appendChild(hfBar);
+  let hf = null;
+  let hfActive = false;
+  let hfLastSpoken = "";
+
+  async function startHandsFree() {
+    if (!window.KPCVoice || !KPCVoice.HandsFreeSession) {
+      setStatusSafe("Hands-free not available in this browser");
+      return;
+    }
+    try { K.localStt.stopSession(); } catch {}
+    try { K.classic.stopSession(); } catch {}
+    K.freeCameraForMic();
+    hf = new KPCVoice.HandsFreeSession({
+      headers: K.headers,
+      sttUrl: "/api/stt",
+      onPartial: (t) => {
+        document.getElementById("hfPartial").textContent = "“" + t + "”";
+        const sub = document.getElementById("subtitle");
+        if (sub && !K.speech.isSpeaking) { sub.textContent = t; sub.classList.add("visible"); }
+      },
+      onFinal: (t) => {
+        document.getElementById("hfPartial").textContent = "";
+        if (hfLastSpoken === t && K.speech.isSpeaking) return;
+        hfLastSpoken = t;
+        K.sendMessage(t);
+      },
+      onState: (st, detail) => {
+        const s = document.getElementById("hfState");
+        if (!s) return;
+        if (st === "listening") s.textContent = "Hands-free listening…";
+        else if (st === "transcribing") s.textContent = "Transcribing…";
+        else if (st === "error") { s.textContent = "Hands-free error: " + (detail || "STT unavailable"); }
+        else if (st === "stopped") s.textContent = "Hands-free stopped";
+        if (st === "error") K.face.setEmotion("sadness");
+      },
+      onLevel: (lv) => {
+        if (!K.speech.isSpeaking) K.face.setAudioLevel(lv);
+      },
+      isSpeaking: () => K.speech.isSpeaking,
+      onBargeIn: () => {
+        document.getElementById("hfState").textContent = "Interrupted — listening to you";
+        try { K.interrupt(); } catch {}
+      },
+    });
+    const ok = await hf.start();
+    if (!ok) {
+      setStatusSafe("Hands-free could not start microphone");
+      hf = null;
+      return;
+    }
+    hfActive = true;
+    hfBar.hidden = false;
+    btns.hfBtn.dataset.on = "1";
+    btns.hfBtn.textContent = "Hands-free ON";
+    K.face.setState("listening");
+    setStatusSafe("Hands-free on — speak naturally. Audio is processed locally; tap Stop any time.");
+  }
+  async function stopHandsFree(user) {
+    hfActive = false;
+    hfBar.hidden = true;
+    btns.hfBtn.dataset.on = "0";
+    btns.hfBtn.textContent = "Hands-free";
+    if (hf) {
+      const cur = hf;
+      hf = null;
+      try { await cur.stop(); } catch {}
+    }
+    try { K.speech.clear(); } catch {}
+    if (user) setStatusSafe("Hands-free stopped");
+    if (!K.speech.isSpeaking) K.face.setState("idle");
+  }
+  btns.hfBtn.addEventListener("click", () => {
+    if (hfActive) stopHandsFree(true);
+    else startHandsFree();
+  });
+  // PTT takes priority over hands-free without leaving two mic streams open.
+  const pttBtn = document.getElementById("ptt");
+  pttBtn.addEventListener("pointerdown", () => { if (hfActive) stopHandsFree(false); }, true);
+  pttBtn.addEventListener("touchstart", () => { if (hfActive) stopHandsFree(false); }, true);
+
+  // ---------- Toasts / check-ins / reminders ----------
+  const toastBox = el("div", { id: "ultraToasts", class: "ultra-toasts" });
+  stage.appendChild(toastBox);
+  function showToast(text, btnLabel, onBtn, btn2Label, onBtn2) {
+    const card = el("div", { class: "ultra-toast", role: "status" });
+    card.appendChild(el("div", { text }));
+    const row = el("div", { class: "ultra-row" });
+    if (btnLabel) row.appendChild(el("button", { type: "button", text: btnLabel, onclick: onBtn }));
+    if (btn2Label) row.appendChild(el("button", { type: "button", text: btn2Label, onclick: onBtn2 }));
+    row.appendChild(el("button", { type: "button", text: "Dismiss", onclick: () => card.remove() }));
+    card.appendChild(row);
+    toastBox.appendChild(card);
+    return card;
+  }
+  let lastCheckinAt = Number(localStorage.getItem("kpc.checkin.last") || 0);
+  let lastCheckinDismiss = Number(localStorage.getItem("kpc.checkin.dismiss") || 0);
+  async function pollCheckin() {
+    if (!S.spontaneousEnabled || document.hidden || K.speech.isSpeaking) return;
+    if (inQuietHoursClient()) return;
+    if (Date.now() - lastCheckinDismiss < 60 * 60 * 1000) return;
+    if (Date.now() - lastCheckinAt < Math.max(2, S.spontaneousMinutes || 8) * 60 * 1000) return;
+    try {
+      const r = await uapi("/api/checkin", { method: "POST", body: JSON.stringify({ device_id: deviceId() }) });
+      if (!r.offer) return;
+      lastCheckinAt = Date.now();
+      localStorage.setItem("kpc.checkin.last", String(lastCheckinAt));
+      const card = showToast("💬 " + r.offer, "Not now (1h)", () => {
+        lastCheckinDismiss = Date.now();
+        localStorage.setItem("kpc.checkin.dismiss", String(lastCheckinDismiss));
+        card.remove();
+      });
+      K.face.setEmotion("curiosity");
+      if (!inQuietHoursClient() && !hfActive) speak(r.offer);
+    } catch {}
+  }
+
+  // ---------- Standby clock ----------
+  const standby = el("div", { id: "standbyClock", class: "ultra-standby", hidden: true, onclick: () => { standby.hidden = true; document.body.dataset.standby = "0"; } }, [
+    el("div", { id: "standbyTime", class: "standby-time", text: "--:--" }),
+    el("div", { id: "standbyDate", class: "standby-date", text: "" }),
+    el("div", { class: "hint", text: "Tap anywhere to exit standby clock" }),
+  ]);
+  stage.appendChild(standby);
+  function updateStandby() {
+    const now = new Date();
+    document.getElementById("standbyTime").textContent = now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    document.getElementById("standbyDate").textContent = now.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });
+  }
+  setInterval(() => { if (!standby.hidden) updateStandby(); }, 1000);
+  btns.standbyBtn.addEventListener("click", () => {
+    standby.hidden = !standby.hidden;
+    document.body.dataset.standby = standby.hidden ? "0" : "1";
+    if (!standby.hidden) updateStandby();
+  });
+
+  // ---------- Availability / provider honesty ----------
+  function setChip(name, ok, text, cls) {
+    let chip = availBox.querySelector(`[data-chip="${name}"]`);
+    if (!chip) {
+      chip = el("span", { class: "ultra-chip", "data-chip": name });
+      availBox.appendChild(chip);
+    }
+    chip.textContent = text;
+    chip.className = "ultra-chip " + (cls || (ok ? "ok" : "warn"));
+  }
+  async function updateAvail() {
+    setChip("internet", !!S.internetLookup, S.internetLookup ? "Internet: opt-in on" : "Internet: off (LAN)", S.internetLookup ? "ok" : "neutral");
+    try {
+      const v = await uapi("/api/vision/status");
+      if (v.ok) setChip("vision", true, "Vision: ready (Portable)", "ok");
+      else setChip("vision", false, "Vision: unavailable — voice/text still work", "warn");
+    } catch {
+      setChip("vision", false, "Vision: unavailable — voice/text still work", "warn");
+    }
+    try {
+      const p = await uapi("/api/providers/status");
+      const o = p.ollama || {}, voice = p.kayock_voice || {}, stt = p.stt || {};
+      if (!o.ok) setChip("llm", false, "LLM: unavailable (local only)", "warn");
+      if (!voice.ok) setChip("voice", false, "Voice: unavailable", "warn");
+      if (!stt.ok) setChip("stt", false, "STT: unavailable", "warn");
+      if (o.ok && voice.ok && stt.ok) setChip("core", true, "Core: local LLM + voice + STT ready", "ok");
+    } catch {}
+  }
+  async function refreshVisionStatus() {
+    try {
+      const v = await uapi("/api/vision/status");
+      setLookState(
+        cameraOn
+          ? "Camera on — local preview. Nothing is sent until you tap Snapshot, Read label, or Ask."
+          : screenStream
+            ? "Screen shared — a frame is sent only when you ask."
+            : v.ok
+              ? "Camera off. Vision worker ready on Portable. Voice and text still work."
+              : "Camera off. Vision worker unavailable — voice and text still work."
+      );
+    } catch {}
+  }
+
+  // Button wiring
+  btns.lookBtn.addEventListener("click", () => { openDrawer("look"); refreshVisionStatus(); });
+  btns.screenBtn.addEventListener("click", async () => { openDrawer("look"); await startScreenShare(); });
+  btns.toolsBtn.addEventListener("click", () => openDrawer("tools"));
+  btns.memoryBtn.addEventListener("click", () => openDrawer("memory"));
+  document.getElementById("ultraCamPreview").addEventListener("click", () => { if (liveMode) toggleLive(); });
+
+  // Polls
+  setInterval(pollReminders, 10000);
+  setTimeout(pollReminders, 3000);
+  setInterval(pollCheckin, 60000);
+  setInterval(updateAvail, 60000);
+  setTimeout(updateAvail, 4000);
+  setTimeout(() => { convCode.value = K.getConversationId(); }, 1000);
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      // Never capture or transmit in background; release previews.
+      if (screenStream) stopScreenShareOnly();
+      if (cameraOn && !liveMode) stopCamera();
+    }
+  });
+
+  window.KPCUltra = {
+    openDrawer,
+    runLook,
+    startScreenShare,
+    stopLookAll,
+    startHandsFree,
+    stopHandsFree,
+    startGameUi,
+    startWaveGame,
+    version: "2.0.0",
+  };
+})();
