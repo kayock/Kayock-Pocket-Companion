@@ -13,10 +13,13 @@ Command:
 cd ~/Kayock-Pocket-Companion-ultra
 KPC_DATA_DIR=/tmp/kpc-pytest-data /home/kayock/Kayock-Pocket-Companion/.venv/bin/python -m pytest -q
 ```
-Result: **85 passed** (2026-12-21). Includes new `tests/test_looi_ultra_200.py` (22 tests) and all preserved v1.x suites (version/cache assertions updated to 2.0.0).
+Result: **89 passed** (2026-12-21, after the network-only LAN routing fix). Includes `tests/test_looi_ultra_200.py` (26 tests) and all preserved v1.x suites (version/cache assertions updated to 2.0.0).
 The two v1.4.1 live-STT tests in `tests/test_speech_repair_141.py` hit the live :7474 service and passed as part of the suite.
 
 New tests cover:
+- network-only routing guards (localhost/Station chat, TTS, STT URLs rejected before network I/O)
+- bounded prompt budget, relevant saved-fact block, and queue-limit `LAN chat busy`
+- remote chat outage returning clear `LAN model unavailable` with no Station fallback
 - presence of preserved PTT/PCM-WAV/warmup paths and selected-voice persistence
 - hands-free session, stop control, barge-in hooks
 - camera/screen privacy contracts (picker, stop, track-ended stop, no instruction execution)
@@ -119,3 +122,131 @@ Deploy/rollback rehearsal (isolated `/tmp` copy) passed: 1.4.1 → 2.0.0 → 1.4
 6. Open **Tools** → add a 1-minute reminder (wait for toast, tap Done), play one trivia question, leave internet lookup off and confirm weather says local-only, then turn it on and get weather with source.
 7. iPhone Safari/PWA: hold mic once, confirm one transcript/reply; reload to confirm voice/face persist.
 8. Optional: try **Clock** standby and a check-in toast (Dismiss / Not now).
+
+## LOOI Ultra v2.0.0 — network-only LAN routing fix and verification (2026-12-21)
+
+This section supersedes the earlier routing/preview/memory notes above for the current `feature/looi-ultra` code.
+
+### Routing selected (verified on the LAN)
+
+| Feature | Endpoint / model | Host | Verification in this run |
+|---------|------------------|------|--------------------------|
+| Chat primary | `http://10.0.0.45:11434` / `qwen3.5:4b` (`think:false`, `num_gpu:0`, `num_thread:6`) | Portable | Live preview chat and 27-turn 45-min test; all replies came from `LAN model (Portable)` |
+| Chat fallback | `llama3.2:3b` on the same Portable Ollama | Portable | Live `quick` profile turn: reply in 7.58 s first text, `model: llama3.2:3b`, `host: Portable`. No independent second host was usable: Windows model ports 8080/12434 timed out from Station LAN/Tailscale, Future Netbook `10.0.0.157` has no model server, and Station inference is forbidden. Host outage therefore takes both models offline and shows the LAN outage message. |
+| Vision / OCR | `portable_ssh` worker `portable-vision`, `qwen3-vl-8b` + tesseract | Portable | `/api/vision/analyze` label test: HTTP 200, 7.04 s, answer `USB-C CABLE / 2m 100W / TEST LABEL`, `source_label: Camera (LAN vision · Portable)`, frame not retained |
+| STT | `http://10.0.0.45:8780/v1/audio/transcriptions` (token from existing Portable worker token via `KPC_STT_WORKER_TOKEN`) | Portable | `/api/stt` with WAV: HTTP 200 in 0.94 s, text `Riding.`, model `base.en`, worker `portable-worker` |
+| TTS | `https://10.0.0.45:8766/speak` (`/v2/health`); voices from `http://10.0.0.45:8768/v1/voices` | Portable | `/api/speak` `Ready.` voice `am_onyx`: HTTP 200, 32,652-byte WAV in 0.43 s; all 26 TTS turns in the 45-min test succeeded |
+| Station | Web UI, sessions, SQLite memory, reminders only | Station | All inference URLs are remote; `assert_remote_inference_url` / localhost guards reject Station chat, TTS, and STT; preview log has 0 calls to `127.0.0.1:11434`, `:8766`, or `:8776` |
+
+No new listeners, credentials, model pulls, or cloud calls were added. Portable's shared Ollama/voice/vision services were reused; the live v1.4.1 Pocket service on `:7475` and Station Ollama settings were untouched. Existing Station processes for v1.4.1 (Ollama `llama3.1:8b-instruct-q2_K`, Bryce `llama-server`, live Kokoro) were left running; Ultra loaded no model or process on Station.
+
+### Bounds and cancellation
+
+- Chat concurrency `max_concurrent=1`, `max_queue=2`, queue wait `20 s`; excess requests get a clear `LAN chat busy` event/done, not a Station fallback.
+- Timeouts: connect `5 s`, first-token/read `45 s`, stream inactivity `45 s`, total `120 s`; `num_ctx` capped at 3072 (profile 1536–3072), `num_predict` 160–420, `num_gpu=0`, `num_thread=6`, `keep_alive=5m`.
+- Prompt bound: last 6 history messages, `max_context_chars=6000` (system capped 5000), rolling summary capped 1400 chars, opening/relevant-turn blocks bounded, plus a query-relevant saved-facts block (pinned + matching facts, ≤800 chars). `_bound_messages` keeps system + newest turns within budget.
+- Cancellation: `/api/interrupt` sets a per-conversation event; the guarded stream polls interrupt and client disconnect every 150 ms, cancels the pending remote generator, and closes the httpx stream. Preview logs showed `chat stream canceled (client disconnect)` and immediate interrupt completion.
+- Prewarm `/api/prewarm` and the 240 s keepalive loop are **GET probes only** (`/api/tags`, `/api/ps`, voice `/v2/health`); no `/api/chat` warm generation, no model load/pull. The 45-min run logged 13 keepalive probes, all `probe_only: true`.
+
+### Preview checks (normal Firefox open)
+
+- URL: **https://10.0.0.202:7476/**; trusted preview certificate (`/tmp/kpc-preview-certs/preview-fullchain.crt`, verified with `/tmp/ff-ca.crt`); data dir `/tmp/kpc-ultra-preview` (fresh DB; prior test DB moved to `companion.db.bak-*`); test profile `preview-test` seeded with two facts and a reminder. Preview process PID `2467742`.
+- Normal Firefox 162 (snap, default profile) opened the preview URL with 17–18 Firefox processes present. Preview log shows page load, prewarm probe and provider status requests succeeded.
+- Station memory over 542 samples (11:30:36–12:16:42, including the 45-min test): **MemAvailable min 3942 MB**, median 4125 MB, max 4398 MB, last 4053 MB; **MemUsed max 19,438 MB of 23,379 MB**; swap remained full (8170–8192 MB used), matching the baseline after idle models were unloaded. Preview health was `ok` in every sample; chat runtime peak `active=1, queued=0`.
+- Station `/api/ps` stayed `llama3.1:8b-instruct-q2_K` only throughout; Portable `/api/ps` showed `qwen3.5:4b` during the 45-min run and both `qwen3.5:4b` + `llama3.2:3b` after the fallback check. After verification both test models were unloaded from Portable (`keep_alive:0`) to leave room for comic renders (Portable `/api/ps` empty, ~24 GiB available); preview probes only and will not reload them until a user chats. Live Pocket `https://127.0.0.1:7475/api/health` reports version `1.4.1`, PIDs `3888006`/`3888007` unchanged.
+
+### Remote outage and busy tests
+
+- Outage (no shared service stopped): temporarily set preview `providers.ollama.base_url` to `http://10.0.0.45:1` via `/api/admin/config`, then restored to `http://10.0.0.45:11434`. Streaming chat returned `start → error → done` in **0.05 s** with `LAN model backend is busy or offline. I did not fall back to Station.` and `source_label: LAN model unavailable`. Non-stream chat returned HTTP 503 `LAN model backend unavailable (no Station fallback)`. Provider status reported remote Portable unreachable; Portable Ollama and live Pocket stayed up. Never tested by stopping Portable.
+- Busy: temporarily set `max_concurrent=1, max_queue=0`; while one chat was active (`chat_runtime.active=1`), a second concurrent chat returned `start → error → done` in **0.02 s** with `LAN chat is busy (1 active, 0 queued). Try again or press Stop.` and `source_label: LAN chat busy`. Restored `max_queue=2`; runtime returned to `active=0, queued=0`.
+
+### 45-minute synthetic test (network-only, normal Firefox open)
+
+- Script `/tmp/kpc_45min_lan.py` (bounded remote config); conversation `preview-45min-lan-20261221-113037`, profile `guest`, device `preview-synthetic-45`; elapsed **2717.3 s**; **27 turns** (early detail, 23 fillers, interrupt, abort/reconnect, final recall).
+- **Timeouts: 0; exceptions: 0; stream errors: 0.** All completed turns used model `qwen3.5:4b` on host `Portable` (`LAN model (Portable)`).
+- **Early detail recall: passed** — final reply `Your test launch code is **blue-heron-42**.` (first text 12.11 s, first audio 15.91 s).
+- **Interrupt: passed** — `interrupted: true`, partial reply kept (`1` character). **Reconnect: passed** — aborted mid-stream after first delta, 5 messages persisted, next turn continued same conversation. Preview log recorded `chat stream canceled (client disconnect)`.
+- **First-text latency (all 27 turns):** min **7.48 s**, median **10.78 s**, max **17.45 s**.
+- **First-audio latency (26 TTS turns; interrupt turn skips TTS):** min **11.85 s**, median **15.35 s**, max **28.83 s**.
+- **Peak Station RAM:** MemUsed max **19,438 MB** (lowest MemAvailable **3942 MB**) with normal Firefox open; swap full but stable; no Station model loads. This supersedes the earlier Station-Smart run (9 timeouts, median first text 61.1 s).
+- This was a synthetic API/text conversation with remote TTS readiness, not a physical microphone/device pass. Station/iPhone PTT, camera, screen-share, and hands-free checks remain manual.
+
+### Short device checklist for the running preview
+
+Open **https://10.0.0.202:7476/** on Station Firefox and iPhone Safari/PWA (same LAN; preview certificate trusted).
+
+1. Confirm the top chips show `LLM: ready (Portable)`, `Voice: ready (Portable)`, `STT: ready (Portable)`, `Vision: ready (Portable)`; tap **Check LAN AI / voice** — it should report probe times and load no model on Station.
+2. Hold mic / push-to-talk once: one user transcript, one reply sourced `LAN model (Portable)`; speak a short reply; confirm first audio arrives and no Station model appears in `http://127.0.0.1:11434/api/ps`.
+3. Tap **Hands-free**, interrupt once while Pocket speaks, tap **Stop hands-free**.
+4. **Look** → Snapshot a held object, Read label, ask a follow-up; then **Screen** → share one window, ask a question, stop sharing from browser bar and confirm transmission stopped.
+5. Open **Memory** with profile `preview-test`: test facts `blue-heron-42` / `almonds` and the test reminder are present; correct/forget one fact, toggle memory off/on.
+6. Optional offline check: temporarily turn Wi-Fi/remote host path off (not needed for the short check) — the UI should show `LAN model unavailable` / `LAN chat busy`, never a local Station model.
+
+Preview was left running because checks and memory headroom passed; no production deploy or restart occurred.
+
+### Post-preview fix — Stop hands-free (2026-12-21)
+
+- Reported during the short device check: hands-free did not stop Pocket when stopped; picture/vision worked (identified a dragon).
+- Cause: `stopHandsFree` stopped the mic and cleared the audio queue, but did not abort the active chat fetch/SSE or call the server interrupt. New reply deltas could enqueue fresh speech after the clear, and the interrupt path waited for `/api/interrupt` before clearing TTS. The active `AudioBufferSourceNode` was only stopped indirectly by closing the audio context.
+- Fix: `stopHandsFree` now calls `K.interrupt()` immediately; `app.js` uses an `AbortController` to cancel the active chat fetch/SSE and ignores late deltas; `interrupt()` clears TTS and aborts before awaiting the server; `SpeechQueue.clear()` explicitly stops/disconnects the active source, aborts a pending `/api/speak` fetch, cancels browser fallback TTS, and resets playback state. Hands-free also accepts voice stop commands (`stop`, `stop talking`, `be quiet`, etc.; `stop hands-free`/`stop listening` ends the session), and session flags/last-spoken state reset on stop/start.
+- Checks: pytest **89 passed**; `node --check` OK for all four JS assets; Node harness confirmed `SpeechQueue.clear()` stops the active source, disconnects/closes audio, and aborts a pending TTS fetch. Asset query bumped to `?v=2.0.0-stop` so reloads fetch the fixed JS. Live microphone/audio check after reload remains for Eric.
+
+### Follow-up — voice stop commands while Pocket speaks (2026-12-21)
+
+- Eric reported that saying "stop", "stop talking", "be quiet", "stop hands-free" and "stop listening" did not stop Pocket.
+- Cause: while TTS played, barge-in required a loud sustained voice (`rms >= 0.11` for 480 ms). Normal speech at the mic often stays below that level, so stop words were ignored and never transcribed. A triggered barge also cleared captured audio, dropped 350 ms of input, and started from only the last frame, so a short word could fail the minimum 0.35 s utterance length.
+- Fix: keep a rolling pre-roll buffer during TTS; lower barge threshold to 0.045 with 140 ms trigger; seed the new utterance with 420 ms of pre-roll; remove the post-barge cooldown/tail gap. Stop-command matching now strips punctuation and accepts natural variants (leading "please"/"Pocket", trailing "please"/"Pocket", "stop it/talking/speaking", "hand free"/"hands-free"). Asset query bumped to `?v=2.0.0-stop2`.
+- Checks: pytest and Node barge/command harness; live microphone check remains for Eric after reload.
+
+### Instant voice controls (2026-12-21)
+
+- Added whole-utterance controls handled in the browser before any chat request: `repeat that`, `louder`, `quieter`, `faster`, `slower`. Optional leading/trailing `Pocket`/`please` is allowed; questions such as “why are you speaking slower?” still go to chat.
+- `repeat that` replays cached `/api/speak` WAV bytes from the last spoken assistant reply. It never calls `/api/chat` or `/api/speak` again, replaces active playback instead of queueing a duplicate, and shows `Nothing to repeat yet` in the status line when no cache exists. `SpeechQueue.clear()`/stop preserves the cache.
+- `louder`/`quieter` adjust the WebAudio playback gain (0.25–1.30, 0.15 steps) and persist `voiceVolume`; `faster`/`slower` reuse existing `voiceSpeed` (0.70–1.40, 0.10 steps) and `speech.setSpeed`. Voice and pitch settings stay unchanged. Both push-to-talk and hands-free call the same handler before `sendMessage`.
+- Spoken stop barge-in defaults stay unchanged (`0.045`, 140 ms, 420 ms pre-roll); Node regression test covers a spoken `Stop.` during TTS. No calibration flow was added.
+- Preview verification on `https://10.0.0.202:7476/` with headless Chromium (fresh profile, real HTTPS assets): empty repeat status, non-command pass-through, cached reply seed via LAN TTS, repeat/duplicate repeat, louder/quieter, faster/slower, fake browser-recognition push-to-talk, and hands-free via fake microphone audio (`Pocket, slower, please.` → LAN STT). Every control action logged zero `/api/chat` requests; repeat logged zero `/api/speak` requests. This used simulated recognition/audio input, not Eric's microphone.
+- Checks: pytest **94 passed**; JS syntax checks OK; `tests/js_voice_controls.test.js` passed. Asset query bumped to `?v=2.0.0-eyes`.
+
+### Advanced face and personality (2026-12-21)
+
+- Added **Eyes Only** face theme (`eyes_only`): LOOI-inspired pure glowing turquoise eyes on black, with no mouth, body or antenna. Supports all host emotions/states, gaze, speaking pulse, blink, happy arcs, hearts/sparkles, touch ripples, palette accent and reduced-motion/quality settings.
+- Added **Advanced Companion** personality profile (`advanced`): adaptive, emotionally intelligent, candid, lightly witty and concise, with the existing style-safety disclaimer. Added to `/api/voices` metadata and the Settings personality list.
+- Settings gallery now lists 7 faces and the Advanced Companion option; new face suggests voice `af_sky`. A rendered contact sheet from the preview confirmed the eyes-only look across 8 emotion/state pairs.
+- Preview restarted to load backend personality metadata; live Pocket `:7475` and Station Ollama were untouched.
+
+### Pocket Arcade (2026-12-21)
+
+- LOOI has motion mini-games (Jump, Crush/Pong, RC, and similar). We did not copy proprietary games or assets; added original local browser games in `web/js/arcade.js`:
+  - **Eye Jump** — auto-runner; tap/Space jumps over glowing blocks; best score saved locally.
+  - **Glow Pong** — move the teal paddle with pointer, touch or arrow keys against Pocket; first to 7.
+  - **Echo Lights** — watch four glowing pads, then repeat the sequence with tap or keys 1–4.
+- Added a **Pocket Arcade** section in Tools → Play next to Trivia, Riddle, 20 Questions and Wave game. All games use a canvas overlay in the existing stage, update the companion face, and make zero API/chat/camera calls.
+- Checks: pytest **96 passed**; `tests/js_arcade.test.js` passed for jump physics/collision, pong paddle/bounce/scoring and echo sequences. Preview verification opened and interacted with all three games in headless Chromium; screenshots reviewed. Asset query bumped to `?v=2.0.0-games`.
+
+### Invisible Champ (2026-12-21)
+
+- Added **Invisible Champ** to Tools → Play → Pocket Arcade as a 30-second seated slapstick game. Pocket's eyes and on-screen cue words call out **Whoa!** (lean), **Duck!** (duck), and **Comeback!** (big pose). Timing scores PERFECT +100, GOOD +70, or LATE +40; wrong poses and slow responses are misses.
+- Controls: touch pose buttons, or keyboard `J`/`←` lean, `K`/`↓` duck, `L`/`Space`/`↑` big. Best score is saved locally per device. The round ends with the title **Nobody’s Heavyweight Champion**.
+- Optional camera tracking: starts only after tapping **Use camera (optional, on-device)**. Video stays in a hidden local element and small canvas preview; only local motion math runs (`classifyMotion`), with no frames sent or saved. The camera track stops and is removed when the round ends, on Restart, or when the game closes.
+- Pocket reacts with distinct face emotions for cues, hits, misses, and new records via the existing face system. Background reminder, check-in, availability, prewarm, and Starship polls pause while an arcade game is open.
+- Preview verification (isolated HTTPS preview `https://10.0.0.202:7476/`, headless Chromium, fake camera for opt-in tests):
+  - Desktop 1280×900, keyboard: played a complete 30-second round with **39** cues and zero misses; end title **Nobody’s Heavyweight Champion**; best saved locally; Restart reset score/time and kept best; close/reopen via the Tools button kept best.
+  - No `getUserMedia` call and no API request during keyboard play; camera stayed off until opt-in. After opt-in (video-only request, `audio: false`), camera turned off on close with track state `ended` and preview removed.
+  - Phone 390×844 touch viewport: card fit on screen (358 px wide), all three pose buttons were 46 px high, played a complete 30-second round by touch with camera on; camera turned off at round end with track `ended`, Restart reset the round, and Close worked by touch. No API requests during play.
+  - Rechecked Eye Jump, Glow Pong, and Echo Lights opening/closing. Screenshots reviewed. pytest **96 passed**, Node arcade logic tests passed. Asset query bumped to `?v=2.0.0-champ`.
+
+### Pocket Arcade polish + complete lineup (2026-12-21)
+
+- **Invisible Champ is now the featured game**: first button in Tools → Play → Pocket Arcade with a highlighted style and heading “Pocket Arcade — Featured: Invisible Champ”.
+- Invisible Champ flow: **quick practice cue** (no score; wrong pose asks to try again) → **Round 1 · slower pace** (1.5 s cue window, slower cue spacing) → **Rematch · faster** (0.95 s window, faster spacing). End title remains **Nobody’s Heavyweight Champion**. The Restart button becomes **Rematch (faster)** after a round. Camera, touch, and keyboard play remain; camera still starts only on opt-in and stops on round end, Restart, tab hide, and close.
+- Finished the four previously requested games and wired all eight into Tools → Play → Pocket Arcade:
+  - **Beat the Blink** — wait for green eyes; early taps are false starts; 5 rounds; saves best average ms.
+  - **Pocket Codebreaker** — 4-symbol, 8-guess secret with color + shape symbols, duplicate-safe exact/wrong-spot scoring, saves fewest guesses.
+  - **Gravity Well** — switch 3 orbit lanes; collect light, dodge debris; first two laps calm then faster; 3 lives; saves best score.
+  - **Lights Out** — 3×3 start, solvable boards, unlocks 5×5 after a 3×3 clear, saves fewest moves per board.
+- Arcade consistency: all games use dt-based updates (no `setTimeout`/`setInterval` in `arcade.js`), pause when the tab hides, clean up pointer/keyboard/visibility listeners on close, keep background polls paused while the overlay is open, save per-device scores under `kpc.arcade.best.*` (plus the Lights Out unlock flag), and give Pocket distinct face reactions for wins, misses, and new records.
+- Preview verification on `https://10.0.0.202:7476/` (desktop 1280×900 keyboard + phone 390×844 touch, fake camera only for opt-in lifecycle):
+  - Featured order and heading verified; Invisible Champ opened from the featured Tools button. Practice wrong/correct poses worked; slower first round completed at 2340 points with camera opted in near the end and stopped at round end (`ended`, video removed); faster rematch completed at 4400 points and saved best; Restart reset the rematch and kept best; close/reopen returned to Practice with best saved. No API calls during play.
+  - Every game checked for restart, close/exit, and saved scores: Eye Jump saved 27; Glow Pong finished 0–7 and kept best margin 0; Echo Lights saved 1; Beat the Blink averaged 133 ms and saved; Pocket Codebreaker cracked in 5 guesses and saved; Gravity Well saved 40; Lights Out saved 2 moves (3×3) and 7 moves (5×5), unlocked 5×5, and persisted unlock/best. All reopened with saved best intact and no API calls during play.
+  - Phone touch: layout fit 390×844 (358 px card), pose buttons 46 px high, touch practice wrong/correct worked, touch scored a first-round cue, touch Restart stopped camera and reset to practice, and touch Close stopped camera/tracks and removed the preview. No API calls during play. Screenshots reviewed.
+  - pytest **96 passed**; Node arcade logic tests passed. Asset query bumped to `?v=2.0.0-arcade3`. Live Pocket `:7475` untouched (1.4.1).

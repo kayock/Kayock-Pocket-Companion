@@ -9,39 +9,39 @@ import httpx
 
 log = logging.getLogger("kpc.intelligence")
 
-# Verified Station Ollama chat models (excludes embedding + broken als-bryce)
+# Verified remote LAN chat models on Portable Ollama (CPU-only, num_gpu=0).
+# Station runs no inference: no localhost model is ever a candidate.
 PROFILE_DEFAULTS: dict[str, dict[str, Any]] = {
-    # Defaults from Station bench 2026-12-17 (benchmarks/intelligence_v13.json):
-    # deepseek-r1:1.5b ~4.3s, qwen2.5:3b ~5.6s, llama3.1:8b ~12s, deepseek-r1:latest ~20s+
+    # Portable bench 2026-12-21: qwen3.5:4b (think=false) warm ~1.9s, llama3.2:3b
+    # cold ~5.7s incl load; both fit Portable RAM while leaving room for voices.
     "quick": {
         "label": "Quick",
         "description": "Fast replies for greetings and simple commands.",
-        "model": "deepseek-r1:1.5b",
-        "failover_models": ["qwen2.5:3b"],
-        "num_ctx": 1024,
+        "model": "llama3.2:3b",
+        "failover_models": ["qwen3.5:4b"],
+        "num_ctx": 1536,
         "max_history_messages": 4,
         "num_predict": 160,
         "temperature": 0.55,
     },
     "smart": {
         "label": "Smart",
-        "description": "Balanced conversations on capable local models.",
-        "model": "llama3.1:8b-instruct-q2_K",
-        "failover_models": ["qwen2.5:3b", "deepseek-r1:1.5b"],
+        "description": "Balanced conversations on a LAN model server.",
+        "model": "qwen3.5:4b",
+        "failover_models": ["llama3.2:3b"],
         "num_ctx": 2048,
-        "max_history_messages": 8,
-        "num_predict": 320,
+        "max_history_messages": 6,
+        "num_predict": 260,
         "temperature": 0.6,
     },
     "deep": {
         "label": "Deep",
-        "description": "Advanced reasoning for complex technical questions.",
-        "model": "deepseek-r1:latest",
-        "failover_models": ["llama3.1:8b-instruct-q2_K", "qwen2.5:3b"],
-        "num_ctx": 4096,
-        "max_history_messages": 10,
-        # Reasoning models spend tokens on thinking before content — keep headroom.
-        "num_predict": 1024,
+        "description": "Longer answers for technical questions on the LAN model server.",
+        "model": "qwen3.5:4b",
+        "failover_models": ["llama3.2:3b"],
+        "num_ctx": 3072,
+        "max_history_messages": 6,
+        "num_predict": 420,
         "temperature": 0.5,
     },
 }

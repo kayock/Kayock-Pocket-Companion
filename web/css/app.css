@@ -813,6 +813,24 @@ a.back {
 .wave-cue { font-size: 30px; font-weight: 700; letter-spacing: 0.04em; }
 .wave-score { font-size: 14px; color: var(--muted); }
 .ultra-game-card button { background: rgba(255, 110, 130, 0.14); border: 1px solid rgba(255, 110, 130, 0.45); color: #ffd7dd; border-radius: 8px; padding: 8px 12px; }
+.arcade-card { width: min(94vw, 720px); max-width: 720px; width: min(94vw, 720px, calc((100vh - 170px) * 1.6)); max-height: 96vh; overflow: auto; padding: 14px; gap: 8px; }
+.arcade-card .hint { margin: 0; text-align: center; font-size: 12px; line-height: 1.35; }
+.arcade-head { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.arcade-head strong { font-size: 18px; color: #e8fbff; }
+.arcade-hud { font-size: 13px; color: #9fd6e6; white-space: nowrap; }
+.arcade-canvas { display: block; width: 100%; aspect-ratio: 8 / 5; background: #02050a; border: 1px solid rgba(107, 230, 221, 0.22); border-radius: 12px; touch-action: none; cursor: pointer; outline: none; }
+.arcade-canvas:focus-visible { box-shadow: 0 0 0 2px rgba(107, 230, 221, 0.6); }
+.arcade-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.arcade-actions button { background: rgba(107, 230, 221, 0.12); border: 1px solid rgba(107, 230, 221, 0.45); color: #d9fffb; border-radius: 8px; padding: 8px 14px; min-height: 38px; touch-action: manipulation; }
+.arcade-actions button.danger { background: rgba(255, 110, 130, 0.14); border-color: rgba(255, 110, 130, 0.45); color: #ffd7dd; }
+.arcade-actions button.cam { background: rgba(107, 230, 221, 0.08); border-color: rgba(107, 230, 221, 0.35); color: #bfefff; }
+.arcade-actions button:disabled { opacity: 0.5; }
+.arcade-actions button[hidden], .arcade-pose[hidden] { display: none; }
+.arcade-pose { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; width: 100%; }
+.arcade-pose button { flex: 1 1 160px; min-height: 46px; padding: 9px 10px; border-radius: 10px; background: rgba(255, 196, 107, 0.12); border: 1px solid rgba(255, 196, 107, 0.5); color: #ffe6bd; font: 600 14px "Segoe UI", system-ui, sans-serif; touch-action: manipulation; }
+.arcade-pose button:active { background: rgba(255, 196, 107, 0.26); }
+.ultra-row button.featured { background: linear-gradient(135deg, rgba(255, 196, 107, 0.22), rgba(107, 230, 221, 0.14)); border-color: rgba(255, 196, 107, 0.65); color: #ffe9c4; font-weight: 700; }
+.arcade-actions #arcadeExtra:not(:disabled) { background: rgba(255, 196, 107, 0.14); border-color: rgba(255, 196, 107, 0.55); color: #ffe6bd; }
 .ultra-standby {
   position: absolute;
   inset: 0;

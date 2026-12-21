@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 import copy
 import io
 import time
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -41,6 +43,19 @@ def test_hands_free_contract():
     assert "Hands-free" in ULTRA
     assert "Stop hands-free" in ULTRA
     assert "hfActive" in ULTRA
+    # Stop hands-free must abort the in-flight chat and stop audio immediately.
+    stop_fn = ULTRA.split("async function stopHandsFree", 1)[1].split("btns.hfBtn.addEventListener", 1)[0]
+    assert "K.interrupt()" in stop_fn and "K.speech.clear()" in stop_fn
+    assert stop_fn.index("K.interrupt()") < stop_fn.index("cur.stop()")
+    assert "(?:stop|end|quit)" in ULTRA
+    assert "hands?[- ]?free" in ULTRA
+    assert "bargeMs" in VOICE and "bargePrerollMs" in VOICE
+    assert "this.loudMs >= this.bargeMs" in VOICE
+    assert "this.onBargeIn();" in VOICE
+    assert "chatAbortController" in APP and "AbortController()" in APP
+    assert "chatAbortController.abort()" in APP
+    assert "ac.signal.aborted" in APP
+    assert "_speakAbort" in VOICE and "_currentSource" in VOICE
 
 
 def test_look_screen_privacy_contract():
@@ -290,6 +305,140 @@ def test_api_vision_unavailable_does_not_break_voice_chat(tmp_path, monkeypatch)
     # Voice/text still works: remember command returns normally.
     ok = client.post("/api/chat", json={"message": "remember that chat works without vision", "stream": False, "device_id": "dev1"})
     assert ok.status_code == 200 and "remembered" in ok.json()["reply"].lower()
+
+
+def test_remote_only_routing_and_guards(tmp_path, monkeypatch):
+    from server import main as main_mod
+    from server import providers as prov
+    from server.config import DEFAULTS
+
+    oc = DEFAULTS["providers"]["ollama"]
+    vc = DEFAULTS["providers"]["kayock_voice"]
+    stc = DEFAULTS["providers"]["stt"]
+    assert oc["base_url"] == "http://10.0.0.45:11434"
+    assert oc["default_model"] == "qwen3.5:4b"
+    assert oc["num_gpu"] == 0 and oc["num_ctx"] <= 3072
+    assert oc["max_concurrent"] == 1 and oc["max_queue"] == 2
+    assert DEFAULTS["providers"]["llama_cpp"]["base_url"] == ""
+    assert vc["base_url"] == "https://10.0.0.45:8766" and vc["fallback_base_url"] == ""
+    assert stc["base_url"] == "http://10.0.0.45:8780"
+    # Prewarm/keepalive must be probes only (no warm chat generation).
+    main_src = (ROOT / "server" / "main.py").read_text(encoding="utf-8")
+    assert "warmup_chat_payload" not in main_src
+    assert "probe_only" in main_src
+    # Localhost/Station inference URLs are rejected before any network call.
+    local_cfg = copy.deepcopy(DEFAULTS)
+    local_cfg["lan_https"] = "https://10.0.0.202:7475"
+    local_cfg["providers"]["ollama"]["base_url"] = "http://127.0.0.1:11434"
+    st = asyncio.run(prov.probe_ollama(local_cfg))
+    assert st.ok is False and st.state == "disabled" and st.extra.get("remote") is False
+
+    async def _consume_stream():
+        async for _ in prov.chat_stream_ollama(
+            local_cfg, [{"role": "user", "content": "hi"}], "qwen3.5:4b"
+        ):
+            pass
+
+    with pytest.raises(prov.LocalInferenceBlocked):
+        asyncio.run(_consume_stream())
+    local_cfg["providers"]["kayock_voice"]["base_url"] = "http://127.0.0.1:8766"
+    local_cfg["providers"]["kayock_voice"]["portable_speak_url"] = ""
+    with pytest.raises(RuntimeError, match="Station inference disabled"):
+        asyncio.run(prov.speak_wav(local_cfg, "hello"))
+    local_cfg["providers"]["stt"]["base_url"] = "http://127.0.0.1:8776"
+    with pytest.raises(RuntimeError, match="Station inference disabled"):
+        asyncio.run(prov.transcribe_wav(local_cfg, b"RIFF", filename="x.wav"))
+    assert main_mod is not None
+
+
+def test_chat_queue_limit_returns_busy(tmp_path, monkeypatch):
+    from server import main as main_mod
+
+    c = copy.deepcopy(
+        {
+            "providers": {
+                "ollama": {"max_concurrent": 1, "max_queue": 0, "queue_timeout_sec": 1}
+            }
+        }
+    )
+
+    async def run():
+        main_mod._chat_sems.clear()
+        main_mod._chat_active = 0
+        main_mod._chat_queued = 0
+        entered = asyncio.Event()
+        release = asyncio.Event()
+
+        async def hold():
+            async with main_mod._chat_slot(c):
+                entered.set()
+                await release.wait()
+
+        task = asyncio.create_task(hold())
+        await entered.wait()
+        try:
+            with pytest.raises(main_mod.ChatBusy):
+                async with main_mod._chat_slot(c):
+                    pass
+        finally:
+            release.set()
+            await task
+        assert main_mod._chat_active == 0 and main_mod._chat_queued == 0
+
+    asyncio.run(run())
+
+
+def test_prompt_budget_and_relevant_facts(tmp_path, monkeypatch):
+    from server import memory as mem
+    from server import providers as prov
+
+    monkeypatch.setattr(mem, "DB_PATH", tmp_path / "t.db")
+    mem.init_db()
+    mem.set_memory_enabled(True)
+    mem.add_fact("My launch code is blue-heron-42", profile_id="eric", pinned=True)
+    mem.add_fact("My favorite snack is almonds", profile_id="eric")
+    block = mem.relevant_facts_prompt_block("What is my launch code?", profile_id="eric", limit=2)
+    assert "blue-heron-42" in block and len(block) <= 800
+
+    cid = "conv-budget"
+    mem.create_conversation(cid, "dev1", "eric")
+    mem.add_turn(cid, "user", "Remember the launch code blue-heron-42 for later.", "dev1", profile_id="eric")
+    mem.add_turn(cid, "assistant", "Stored blue-heron-42.", "dev1", profile_id="eric")
+    for i in range(30):
+        mem.add_turn(cid, "user", f"Filler turn {i} " + ("x" * 300), "dev1", profile_id="eric")
+        mem.add_turn(cid, "assistant", f"Filler reply {i} " + ("y" * 300), "dev1", profile_id="eric")
+    conv_block = mem.conversation_prompt_block(cid, "What was the launch code?")
+    assert len(conv_block) <= 2800
+    assert "blue-heron-42" in conv_block
+    msgs = [{"role": "system", "content": "s" * 5000}]
+    for i in range(20):
+        msgs.append({"role": "user" if i % 2 == 0 else "assistant", "content": "z" * 900})
+    msgs.append({"role": "user", "content": "current question"})
+    out = prov._bound_messages(msgs, max_total_chars=1500)
+    assert sum(len(m["content"]) for m in out) <= 1500
+    assert out[-1]["content"] == "current question"
+
+
+def test_remote_outage_is_clear_and_never_falls_back(tmp_path, monkeypatch):
+    from server import providers as prov
+
+    client, _ = _test_client(tmp_path, monkeypatch)
+
+    async def offline(*a, **k):
+        raise RuntimeError("connection refused (mock outage)")
+        yield ""  # pragma: no cover
+
+    monkeypatch.setattr(prov, "chat_stream_ollama", offline)
+    r = client.post("/api/chat", json={"message": "hello there", "stream": False, "device_id": "dev1"})
+    assert r.status_code == 503
+    detail = r.json()["detail"]
+    assert "LAN model backend unavailable" in detail and "no Station fallback" in detail
+    s = client.post("/api/chat", json={"message": "hello there", "stream": True, "device_id": "dev1"})
+    assert s.status_code == 200
+    text = s.text
+    assert "LAN model unavailable" in text
+    assert "I did not fall back to Station" in text
+    assert "Local model unavailable" not in text
 
 
 def test_api_checkin_and_quiet_hours(tmp_path, monkeypatch):

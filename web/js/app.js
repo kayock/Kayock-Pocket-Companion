@@ -41,6 +41,7 @@
     intelligenceProfile: "smart",
     personalityProfile: "none",
     voiceSpeed: 1,
+    voiceVolume: 1,
     voicePitch: 1,
     voiceFollowsFace: true,
     voiceFavorites: [],
@@ -51,6 +52,7 @@
       federation: "federation_computer",
       holographic: "fenrir",
       pixel_bot: "data",
+      eyes_only: "af_sky",
     },
     voiceByMode: { desktop: "", bedside: "", portable: "", starship: "" },
     adminToken: "",
@@ -181,6 +183,7 @@
       if (typeof speech !== "undefined" && speech && speech.setVoice) {
         speech.setVoice(effectiveVoice());
         if (speech.setSpeed) speech.setSpeed(settings.voiceSpeed || 1);
+        if (speech.setVolume) speech.setVolume(settings.voiceVolume != null ? settings.voiceVolume : 1);
       }
     } catch {}
   }
@@ -222,6 +225,7 @@
   let lastSpontaneous = 0;
   let lastPresenceGreet = 0;
   let streamAbort = false;
+  let chatAbortController = null;
   let micLevel = 0;
   let wakeArmed = false;
   let echoMuted = false;
@@ -312,6 +316,7 @@
     headers,
     voice: effectiveVoice(),
     speed: settings.voiceSpeed || 1,
+    volume: settings.voiceVolume != null ? settings.voiceVolume : 1,
     onState: (st) => {
       if (st === "speaking") {
         face.setState("speaking");
@@ -428,6 +433,7 @@
         updateDiag({ droppedDuplicate: text });
         return;
       }
+      if (runVoiceControl(text)) return;
       if (!pipe.marks.first_audio) pipe.mark("first_audio");
       pipe.mark("final");
       face.setEmotion("thinking");
@@ -489,6 +495,7 @@
         updateDiag({ droppedDuplicate: text });
         return;
       }
+      if (runVoiceControl(text)) return;
       if (!pipe.marks.first_audio) pipe.mark("first_audio");
       pipe.mark("final");
       face.setEmotion("thinking");
@@ -682,18 +689,21 @@
 
   async function interrupt() {
     streamAbort = true;
+    try {
+      if (chatAbortController) chatAbortController.abort();
+    } catch {}
+    speech.clear();
+    classic.clearIgnore();
     freeMicForCapture();
+    face.setState(classic.continuousListen ? "listening" : "idle");
+    setStatus("Interrupted");
+    bumpUI();
     try {
       await api("/api/interrupt", {
         method: "POST",
         body: JSON.stringify({ conversation_id: conversationId }),
       });
     } catch {}
-    speech.clear();
-    classic.clearIgnore();
-    face.setState(classic.continuousListen ? "listening" : "idle");
-    setStatus("Interrupted");
-    bumpUI();
     // Resume continuous listen if it was on
     if (classic.continuousListen) classic.setContinuous(true);
   }
@@ -736,6 +746,48 @@
     return true;
   }
 
+  /** Instant voice controls: run in the browser before any chat request. */
+  function runVoiceControl(text) {
+    const cmd = window.KPCVoice && KPCVoice.matchVoiceControl ? KPCVoice.matchVoiceControl(text) : null;
+    if (!cmd) return "";
+    let message = "";
+    if (cmd === "repeat that") {
+      // Cancel any live chat stream without sending a chat request or regenerating TTS.
+      streamAbort = true;
+      try {
+        if (chatAbortController) chatAbortController.abort();
+      } catch {}
+      llmState = "idle";
+      let result = "empty";
+      try {
+        result = speech.repeatLastReply();
+      } catch {
+        result = "empty";
+      }
+      if (result === "started") message = "Repeating last reply";
+      else if (result === "already") message = "Already repeating";
+      else message = "Nothing to repeat yet";
+    } else if (cmd === "louder" || cmd === "quieter") {
+      const cur = speech.volume != null ? speech.volume : 1;
+      const next = speech.setVolume(cur + (cmd === "louder" ? 0.15 : -0.15));
+      settings.voiceVolume = next;
+      saveSettings(settings);
+      message = "Volume " + Math.round(next * 100) + "%";
+    } else if (cmd === "faster" || cmd === "slower") {
+      const cur = speech.speed != null ? speech.speed : 1;
+      const next = speech.setSpeed(cur + (cmd === "faster" ? 0.1 : -0.1));
+      settings.voiceSpeed = next;
+      saveSettings(settings);
+      message = "Voice speed " + next.toFixed(2) + "×";
+    }
+    setStatus(message);
+    if (!speech.isSpeaking) face.setState("idle");
+    face.setAudioLevel(0);
+    bumpUI();
+    updateDiag();
+    return message;
+  }
+
   async function sendMessage(text) {
     text = (text || "").trim();
     if (!text) return;
@@ -750,6 +802,11 @@
       localStorage.setItem("kpc.conversationId", conversationId);
     } catch {}
     streamAbort = false;
+    try {
+      if (speech.beginReply) speech.beginReply();
+    } catch {}
+    const ac = new AbortController();
+    chatAbortController = ac;
     let spokenCursor = 0;
     let reply = "";
     if (!pipe.marks.final) {
@@ -765,6 +822,7 @@
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: headers(),
+        signal: ac.signal,
         body: JSON.stringify({
           message: text,
           device_id: settings.deviceId,
@@ -785,22 +843,32 @@
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buf = "";
+      let lastErrorStatus = "";
       let bubble = document.createElement("div");
       bubble.className = "bubble assistant";
       els.transcript.appendChild(bubble);
 
       while (true) {
-        if (streamAbort) break;
-        const { done, value } = await reader.read();
-        if (done) break;
+        if (streamAbort || ac.signal.aborted) break;
+        let chunk;
+        try {
+          chunk = await reader.read();
+        } catch (e) {
+          if (streamAbort || ac.signal.aborted || (e && e.name === "AbortError")) break;
+          throw e;
+        }
+        const { done, value } = chunk;
+        if (done || streamAbort || ac.signal.aborted) break;
         buf += decoder.decode(value, { stream: true });
         const parts = buf.split("\n\n");
         buf = parts.pop();
         for (const block of parts) {
+          if (streamAbort || ac.signal.aborted) break;
           const line = block.trim();
           if (!line.startsWith("data:")) continue;
           const payload = JSON.parse(line.slice(5).trim());
           if (payload.type === "delta") {
+            if (streamAbort || ac.signal.aborted) break;
             if (!pipe.marks.llm_first_token) {
               pipe.mark("llm_first_token");
               llmState = "streaming";
@@ -809,8 +877,8 @@
             bubble.textContent = reply;
             els.transcript.scrollTop = els.transcript.scrollHeight;
             let flushed;
-            while ((flushed = flushSpeakable(reply, spokenCursor))) {
-              speech.enqueue(flushed.text);
+            while (!streamAbort && !ac.signal.aborted && (flushed = flushSpeakable(reply, spokenCursor))) {
+              speech.enqueue(flushed.text, { reply: true });
               spokenCursor += flushed.advance;
             }
           } else if (payload.type === "done") {
@@ -838,21 +906,41 @@
             }
           } else if (payload.type === "interrupted") {
             setStatus("Interrupted");
+          } else if (payload.type === "error") {
+            llmState = "error";
+            lastErrorStatus = (payload.source_label || "LAN model unavailable") + ": " + (payload.error || "busy or offline").slice(0, 140);
+            setStatus(lastErrorStatus);
+            face.setEmotion("sadness");
+            face.setState("idle");
           }
         }
       }
+      if (streamAbort || ac.signal.aborted) {
+        try { reader.cancel(); } catch {}
+        llmState = "idle";
+        return;
+      }
       const rest = reply.slice(spokenCursor).trim();
-      if (rest) speech.enqueue(rest);
+      if (rest) speech.enqueue(rest, { reply: true });
       llmState = reply ? "done" : "empty";
-      if (!reply) setStatus("Ready");
+      if (lastErrorStatus) {
+        llmState = "error";
+        setStatus(lastErrorStatus);
+      } else if (!reply) setStatus("Ready");
       else if (!pipe.marks.first_audible) setStatus("Speaking…");
     } catch (e) {
+      if (streamAbort || ac.signal.aborted || (e && e.name === "AbortError")) {
+        llmState = "idle";
+        return;
+      }
       console.error(e);
       llmState = "error";
       face.setEmotion("sadness");
       face.setState("idle");
       appendTranscript("assistant", "I couldn't reach the companion server.");
       setStatus(String(e.message || e));
+    } finally {
+      if (chatAbortController === ac) chatAbortController = null;
     }
   }
 
@@ -984,7 +1072,7 @@
   }
 
   async function refreshStarship() {
-    if (settings.mode !== "starship") return;
+    if (settings.mode !== "starship" || document.body.dataset.arcade === "1") return;
     try {
       const snap = await api("/api/starship/snapshot");
       setStatus(
@@ -1042,16 +1130,21 @@
   }
 
   async function doPrewarm() {
-    setStatus("Prewarming model + voice…");
+    setStatus("Checking LAN model + voice…");
     try {
       const r = await api("/api/prewarm", { method: "POST", body: "{}" });
-      const o = r.steps?.ollama?.ms;
-      const v = r.steps?.voice?.ms;
-      setStatus(`Prewarm done — LLM ${o ?? "?"}ms, TTS ${v ?? "?"}ms`);
+      const o = r.steps?.ollama;
+      const v = r.steps?.voice;
+      const host = o?.remote_host || "remote";
+      if (!r.ok) {
+        setStatus(`LAN check: ${o?.ok ? "model ok" : "model offline"} (${host}), ${v?.ok ? "voice ok" : "voice offline"}`);
+      } else {
+        setStatus(`LAN check done — model ${host} ${o?.ms ?? "?"}ms, voice ${v?.ms ?? "?"}ms`);
+      }
       updateDiag();
       return r;
     } catch (e) {
-      setStatus("Prewarm failed: " + e.message);
+      setStatus("LAN probe failed: " + e.message);
     }
   }
 
@@ -1402,7 +1495,7 @@
   setTranscriptOpen(!!settings.showTranscriptDefault);
 
       if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("/sw.js?v=2.0.0").then((reg) => {
+    navigator.serviceWorker.register("/sw.js?v=2.0.0-arcade3").then((reg) => {
       reg.update();
     }).catch(() => {});
     if (!sessionStorage.getItem("kpc.sw.cleared.118")) {
@@ -1501,6 +1594,7 @@
     setContinuousListen,
     startPTT,
     sendMessage,
+    runVoiceControl,
     version: "2.0.0",
     pipe,
     doPrewarm,
@@ -1528,6 +1622,7 @@
 
   // Background prewarm after first paint (does not touch SpeechRecognition)
   setTimeout(() => {
+    if (document.body.dataset.arcade === "1") return;
     doPrewarm().catch(() => {});
   }, 2500);
 })();

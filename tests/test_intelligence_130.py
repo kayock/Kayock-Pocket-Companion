@@ -26,13 +26,17 @@ def test_profiles_defined():
         assert isinstance(p.get("failover_models"), list)
 
 
-def test_benchmark_defaults_match_station():
+def test_benchmark_defaults_match_lan_models():
     from server.intelligence import PROFILE_DEFAULTS
 
-    assert PROFILE_DEFAULTS["quick"]["model"] == "deepseek-r1:1.5b"
-    assert PROFILE_DEFAULTS["smart"]["model"] == "llama3.1:8b-instruct-q2_K"
-    assert PROFILE_DEFAULTS["deep"]["model"] == "deepseek-r1:latest"
-    assert int(PROFILE_DEFAULTS["deep"]["num_predict"]) >= 512
+    # LOOI Ultra: remote Portable models only; Station does no inference.
+    assert PROFILE_DEFAULTS["quick"]["model"] == "llama3.2:3b"
+    assert PROFILE_DEFAULTS["smart"]["model"] == "qwen3.5:4b"
+    assert PROFILE_DEFAULTS["deep"]["model"] == "qwen3.5:4b"
+    assert PROFILE_DEFAULTS["smart"]["failover_models"] == ["llama3.2:3b"]
+    assert int(PROFILE_DEFAULTS["deep"]["num_predict"]) >= 256
+    for p in PROFILE_DEFAULTS.values():
+        assert all("deepseek" not in m and "llama3.1" not in m for m in [p["model"], *p["failover_models"]])
 
 
 def test_mcp_allowlist_excludes_shell():

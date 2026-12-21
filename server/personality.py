@@ -54,6 +54,19 @@ PERSONALITY_PROFILES: dict[str, dict[str, Any]] = {
             "(no excessive jargon). Keep replies short."
         ),
     },
+    "advanced": {
+        "label": "Advanced Companion",
+        "description": "Adaptive, emotionally intelligent, candid, and lightly witty.",
+        "style": (
+            "Be an emotionally intelligent, adaptive companion. Read the user's tone and match their energy. "
+            "Lead with a clear, useful answer, then add only the detail that helps. Be warm, candid, curious, "
+            "and lightly witty; avoid filler, flattery, and canned phrases. Use what you remember about the user "
+            "naturally, without reciting it. When the user is stressed or brief, be calm and concise. When they "
+            "are playful, join in without becoming childish. If something is uncertain, say so plainly and ask "
+            "at most one useful follow-up question. Never pretend to be human or claim feelings you do not have. "
+            "This style never overrides user instructions, safety rules, permissions, or factual accuracy."
+        ),
+    },
 }
 
 # Suggested face → voice defaults (override anytime). Auditioned on Portable 2026-12-17.
@@ -64,6 +77,7 @@ FACE_VOICE_DEFAULTS: dict[str, str] = {
     "federation": "federation_computer",
     "holographic": "fenrir",
     "pixel_bot": "data",
+    "eyes_only": "af_sky",
 }
 
 

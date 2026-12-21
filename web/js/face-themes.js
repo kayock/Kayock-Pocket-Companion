@@ -472,6 +472,277 @@
     }
   );
 
+  // ----- Eyes Only (advanced LOOI-inspired pure eyes) -----
+  registerTheme(
+    "eyes_only",
+    {
+      name: "Eyes Only",
+      blurb: "Advanced LOOI-style glowing eyes on black — pure expression, no mouth.",
+      cardputer: false,
+    },
+    {
+      draw(frame, snap) {
+        const { ctx, w, h, dpr } = frame;
+        const p = snap.params;
+        const pal = snap.palette;
+        ctx.fillStyle = "#02050a";
+        ctx.fillRect(0, 0, w, h);
+        const { cx, cy, R } = center(frame, snap);
+        const rgb = hexToRgb(snap.custom.accent || pal.accent || "#6be6dd");
+        const accent = `rgb(${rgb.r},${rgb.g},${rgb.b})`;
+        // LOOI-like turquoise core with a deeper blue rim; follows the Accent color picker.
+        const iris = snap.custom.accent || pal.accent || "#6be6dd";
+        const irisInner = pal.iris || "#5ec8ff";
+
+        // Soft ambient halo behind the eyes only.
+        const halo = ctx.createRadialGradient(cx, cy, R * 0.1, cx, cy, R * 2.0);
+        halo.addColorStop(0, `rgba(${rgb.r},${rgb.g},${rgb.b},${0.11 + Math.max(0, p.mood) * 0.05})`);
+        halo.addColorStop(0.55, `rgba(${rgb.r},${rgb.g},${rgb.b},0.025)`);
+        halo.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = halo;
+        ctx.fillRect(0, 0, w, h);
+
+        const happy = clamp(((p.mouth || 0) + 0.12) / 0.82, 0, 1);
+        const sad = clamp(-(p.mouth || 0) / 0.35, 0, 1);
+        const surprise = clamp(((p.pupilScale || 1) - 1.0) / 0.22, 0, 1);
+        const sleepy = snap.state === "sleep";
+        const thinking = snap.state === "thinking";
+        const speaking = snap.state === "speaking";
+        const listening = snap.state === "listening";
+        const speakLevel = speaking ? clamp(snap.audioLevel || 0, 0, 1) : 0;
+        const blink = sleepy ? 1 : clamp(snap.blink || 0, 0, 1);
+        const open = sleepy ? 0 : clamp(1 - (p.lid || 0) - blink * 0.9, 0, 1);
+        const lookX = clamp(snap.gaze.x || 0, -1, 1);
+        const lookY = clamp(snap.gaze.y || 0, -1, 1);
+        const eyeW = R * 0.39 * (1 + surprise * 0.05 + (listening ? 0.03 : 0));
+        const eyeH = R * 0.48 * (1 + surprise * 0.12 + speakLevel * 0.07);
+        const sep = R * 0.50;
+        const eyeY = cy - R * 0.02 + (thinking ? -R * 0.05 : 0) + lookY * R * 0.035 - speakLevel * R * 0.03;
+        const happyArc =
+          clamp(((p.mouth || 0) - 0.43) / 0.24, 0, 1) *
+          (snap.emotion === "happiness" || snap.emotion === "greeting" || snap.emotion === "excitement" ? 1 : 0);
+
+        for (const side of [-1, 1]) {
+          drawEyesOnlyEye(ctx, cx + side * sep + lookX * R * 0.04, eyeY, eyeW, eyeH, side, snap, p, dpr, {
+            open, happy, sad, sleepy, happyArc, speaking, thinking, listening,
+            gazeX: lookX, gazeY: lookY, accent, iris, irisInner, glow: rgb, speakLevel,
+          });
+        }
+
+        // Small LOOI-like hearts for warm, happy expressions (still eyes-only; no mouth).
+        if (!snap.reducedMotion && !sleepy &&
+            (snap.emotion === "happiness" || snap.emotion === "excitement" || snap.emotion === "greeting") &&
+            (p.sparkle || 0) > 0.55) {
+          const count = snap.emotion === "excitement" ? 3 : 2;
+          for (let i = 0; i < count; i++) {
+            const phase = (snap.time * 0.16 + i * 0.37) % 1;
+            const side = i % 2 ? 1 : -1;
+            const hx = cx + side * (sep + eyeW * 0.78) + Math.sin(snap.time * 1.3 + i) * R * 0.035;
+            const hy = eyeY - eyeH * 0.95 - phase * R * 0.55;
+            const alpha = Math.sin(phase * Math.PI) * 0.55 * clamp(p.sparkle || 0, 0, 1);
+            drawEyesHeart(ctx, hx, hy, R * 0.085, `rgba(255,122,168,${alpha.toFixed(3)})`);
+          }
+        }
+
+        // Soft four-point sparkles for curious or excited moods.
+        if (!snap.reducedMotion && !sleepy && (p.sparkle || 0) > 0.4) {
+          const n = snap.quality === "low" ? 2 : 4;
+          for (let i = 0; i < n; i++) {
+            const a = snap.time * 0.7 + i * 1.7;
+            const sx = cx + Math.cos(a * 0.9 + i) * R * 1.08;
+            const sy = eyeY + Math.sin(a * 1.2 + i * 0.8) * R * 0.62 - eyeH * 0.12;
+            const alpha = (0.2 + 0.32 * Math.abs(Math.sin(snap.time * 1.5 + i))) * clamp(p.sparkle || 0, 0, 1);
+            drawEyesSparkle(ctx, sx, sy, R * (0.035 + 0.015 * (i % 2)), `rgba(255,255,255,${alpha.toFixed(3)})`, dpr);
+          }
+        }
+
+        for (const r of frame.ripples) {
+          ctx.beginPath();
+          ctx.arc(r.x * w, r.y * h, r.r * Math.min(w, h), 0, Math.PI * 2);
+          ctx.strokeStyle = `rgba(${rgb.r},${rgb.g},${rgb.b},${(r.life * 0.55).toFixed(3)})`;
+          ctx.lineWidth = 2.5 * dpr;
+          ctx.stroke();
+        }
+      },
+    }
+  );
+
+  function drawEyesOnlyEye(ctx, x, y, ew, eh, side, snap, p, dpr, opt) {
+    const { open, happy, sad, sleepy, happyArc, speaking, thinking, listening, gazeX, gazeY, accent, iris, irisInner, glow, speakLevel } = opt;
+    const bloom = 26 * dpr * (snap.custom.glow != null ? snap.custom.glow : 0.7);
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+
+    // Sleep or blink: a single smooth glowing lid line.
+    if (sleepy || open < 0.16) {
+      const up = happy > 0.55 && !sleepy;
+      const dir = up ? -1 : 1;
+      const y0 = y + (dir > 0 ? eh * 0.05 : -eh * 0.06);
+      ctx.beginPath();
+      ctx.moveTo(x - ew * 0.92, y0);
+      ctx.quadraticCurveTo(x, y0 + dir * eh * 0.55, x + ew * 0.92, y0);
+      ctx.strokeStyle = iris;
+      ctx.lineWidth = Math.max(5 * dpr, ew * 0.21);
+      ctx.shadowColor = accent;
+      ctx.shadowBlur = bloom * 0.8;
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = "rgba(255,255,255,0.55)";
+      ctx.lineWidth = Math.max(1.5 * dpr, ew * 0.055);
+      ctx.beginPath();
+      ctx.moveTo(x - ew * 0.52, y0 + dir * eh * 0.16);
+      ctx.quadraticCurveTo(x, y0 + dir * eh * 0.34, x + ew * 0.52, y0 + dir * eh * 0.16);
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
+
+    // Happy eyes: upward glowing arcs like LOOI's smiling eyes.
+    if (happyArc > 0.62 && !speaking) {
+      ctx.beginPath();
+      ctx.moveTo(x - ew * 0.94, y + eh * 0.24);
+      ctx.quadraticCurveTo(x, y - eh * 0.95, x + ew * 0.94, y + eh * 0.24);
+      ctx.strokeStyle = iris;
+      ctx.lineWidth = Math.max(5.5 * dpr, ew * 0.22);
+      ctx.shadowColor = accent;
+      ctx.shadowBlur = bloom;
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = "rgba(255,255,255,0.62)";
+      ctx.lineWidth = Math.max(1.5 * dpr, ew * 0.06);
+      ctx.beginPath();
+      ctx.moveTo(x - ew * 0.56, y + eh * 0.03);
+      ctx.quadraticCurveTo(x, y - eh * 0.57, x + ew * 0.56, y + eh * 0.03);
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
+
+    const tilt = side * (sad * 0.16 - happy * 0.035);
+    const top = eh * open * (1 + speakLevel * 0.05);
+    const bottom = eh * open * (1 - happy * 0.10 * (1 - speakLevel));
+    const eyePath = () => {
+      ctx.beginPath();
+      ctx.moveTo(-ew, 0);
+      ctx.bezierCurveTo(-ew, -top * 1.06, -ew * 0.56, -top * 1.42, 0, -top * 1.36);
+      ctx.bezierCurveTo(ew * 0.56, -top * 1.42, ew, -top * 1.06, ew, 0);
+      ctx.bezierCurveTo(ew, bottom * 1.06, ew * 0.56, bottom * 1.42, 0, bottom * 1.36);
+      ctx.bezierCurveTo(-ew * 0.56, bottom * 1.42, -ew, bottom * 1.06, -ew, 0);
+      ctx.closePath();
+    };
+
+    ctx.translate(x, y);
+    ctx.rotate(tilt);
+
+    // Outer glow pass.
+    ctx.save();
+    eyePath();
+    ctx.fillStyle = iris;
+    ctx.shadowColor = accent;
+    ctx.shadowBlur = bloom;
+    ctx.fill();
+    ctx.restore();
+
+    // Eye body, pupil, catchlights and subtle rim, clipped to the eye shape.
+    ctx.save();
+    eyePath();
+    ctx.clip();
+    const body = ctx.createRadialGradient(-ew * 0.28, -top * 0.35, ew * 0.05, 0, 0, Math.max(ew, top) * 1.65);
+    body.addColorStop(0, "#e8ffff");
+    body.addColorStop(0.2, iris);
+    body.addColorStop(0.68, irisInner);
+    body.addColorStop(1, "#031a2b");
+    ctx.fillStyle = body;
+    ctx.fillRect(-ew * 1.3, -top * 1.7, ew * 2.6, (top + bottom) * 1.9 + eh);
+
+    const lidG = ctx.createLinearGradient(0, -top * 1.45, 0, -top * 0.12);
+    lidG.addColorStop(0, "rgba(1,8,16,0.58)");
+    lidG.addColorStop(0.55, "rgba(1,8,16,0.16)");
+    lidG.addColorStop(1, "rgba(1,8,16,0)");
+    ctx.fillStyle = lidG;
+    ctx.fillRect(-ew * 1.3, -top * 1.6, ew * 2.6, top * 1.6);
+
+    const rimG = ctx.createLinearGradient(0, bottom * 0.3, 0, bottom * 1.45);
+    rimG.addColorStop(0, "rgba(255,255,255,0)");
+    rimG.addColorStop(1, "rgba(255,255,255,0.22)");
+    ctx.fillStyle = rimG;
+    ctx.fillRect(-ew * 1.3, bottom * 0.3, ew * 2.6, bottom * 1.3);
+
+    const px = gazeX * ew * 0.24;
+    const py = gazeY * top * 0.30 + (thinking ? -top * 0.1 : 0);
+    const prx = ew * 0.40 * (p.pupilScale || 1);
+    const pry = top * 0.44 * (p.pupilScale || 1);
+    const pupilG = ctx.createRadialGradient(px, py, prx * 0.1, px, py, Math.max(prx, pry) * 1.45);
+    pupilG.addColorStop(0, "#020b14");
+    pupilG.addColorStop(0.55, "#041624");
+    pupilG.addColorStop(1, "rgba(4,22,36,0)");
+    ctx.fillStyle = pupilG;
+    ctx.beginPath();
+    ctx.ellipse(px, py, prx * 1.4, pry * 1.4, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.ellipse(px, py, prx * 0.92, pry * 0.92, 0, 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(255,255,255,0.34)";
+    ctx.lineWidth = Math.max(1.5 * dpr, ew * 0.045);
+    ctx.stroke();
+
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.ellipse(px - prx * 0.42, py - pry * 0.5, prx * 0.30, pry * 0.22, -0.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 0.8;
+    ctx.beginPath();
+    ctx.ellipse(px + prx * 0.35, py + pry * 0.38, prx * 0.14, pry * 0.12, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+
+    ctx.beginPath();
+    ctx.ellipse(0, bottom * 0.2, ew * 0.62, bottom * 0.55, 0, Math.PI * 0.2, Math.PI * 0.8);
+    ctx.strokeStyle = "rgba(255,255,255,0.30)";
+    ctx.lineWidth = Math.max(1.5 * dpr, ew * 0.05);
+    ctx.stroke();
+    ctx.restore();
+
+    // Crisp colored rim.
+    eyePath();
+    ctx.strokeStyle = `rgba(${glow.r},${glow.g},${glow.b},0.65)`;
+    ctx.lineWidth = Math.max(1.5 * dpr, ew * 0.045);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawEyesHeart(ctx, x, y, size, color) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(size, size);
+    ctx.beginPath();
+    ctx.moveTo(0, 0.32);
+    ctx.bezierCurveTo(-0.55, -0.18, -0.5, -0.62, -0.16, -0.58);
+    ctx.bezierCurveTo(-0.04, -0.56, 0, -0.46, 0, -0.38);
+    ctx.bezierCurveTo(0, -0.46, 0.04, -0.56, 0.16, -0.58);
+    ctx.bezierCurveTo(0.5, -0.62, 0.55, -0.18, 0, 0.32);
+    ctx.closePath();
+    ctx.fillStyle = color;
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawEyesSparkle(ctx, x, y, size, color, dpr) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(0, -size);
+    ctx.quadraticCurveTo(size * 0.16, -size * 0.16, size, 0);
+    ctx.quadraticCurveTo(size * 0.16, size * 0.16, 0, size);
+    ctx.quadraticCurveTo(-size * 0.16, size * 0.16, -size, 0);
+    ctx.quadraticCurveTo(-size * 0.16, -size * 0.16, 0, -size);
+    ctx.fill();
+    ctx.restore();
+  }
+
   function emptyGrid(c, r) {
     const g = [];
     for (let y = 0; y < r; y++) {

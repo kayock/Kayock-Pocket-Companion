@@ -260,11 +260,24 @@
     return !!(window.SpeechRecognition || window.webkitSpeechRecognition);
   }
 
+  /** Whole-utterance instant voice controls. Optional leading/trailing Pocket/please only. */
+  const VOICE_CONTROL_RE = /^(?:(?:please|pocket)\s+)*(repeat\s+that|louder|quieter|faster|slower)(?:\s+(?:please|pocket))*$/;
+  function matchVoiceControl(text) {
+    const clean = String(text || "")
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim();
+    const m = clean.match(VOICE_CONTROL_RE);
+    return m ? m[1].replace(/\s+/g, " ") : null;
+  }
+
   class SpeechQueue {
-    constructor({ headers, voice, speed, onState, onLevel, onSubtitle, onEchoMute, onTiming }) {
+    constructor({ headers, voice, speed, volume, onState, onLevel, onSubtitle, onEchoMute, onTiming }) {
       this.headers = headers;
       this.voice = voice || "onyx";
       this.speed = speed != null ? speed : 1;
+      this.volume = volume != null ? volume : 1;
       this.onState = onState || (() => {});
       this.onLevel = onLevel || (() => {});
       this.onSubtitle = onSubtitle || (() => {});
@@ -277,6 +290,16 @@
       /** Epoch ms — ignore mic results until this time (echo hangover). */
       this.echoMuteUntil = 0;
       this._firstAudibleMarked = false;
+      this._currentSource = null;
+      this._currentGain = null;
+      this._currentResolve = null;
+      this._speakAbort = null;
+      this._fallbackResolve = null;
+      this._fallbackTimer = null;
+      /** Raw TTS audio bytes for the last spoken assistant reply (never regenerated). */
+      this._pendingReply = [];
+      this._lastReplyAudio = [];
+      this._replayActive = false;
     }
 
     setVoice(v) {
@@ -285,7 +308,40 @@
 
     setSpeed(sp) {
       const n = Number(sp);
-      this.speed = Number.isFinite(n) ? Math.min(1.4, Math.max(0.7, n)) : 1;
+      this.speed = Number.isFinite(n) ? Math.round(Math.min(1.4, Math.max(0.7, n)) * 100) / 100 : 1;
+      return this.speed;
+    }
+
+    setVolume(vol) {
+      const n = Number(vol);
+      this.volume = Number.isFinite(n) ? Math.round(Math.min(1.3, Math.max(0.25, n)) * 100) / 100 : 1;
+      if (this._currentGain) {
+        try {
+          this._currentGain.gain.value = this.volume;
+        } catch {}
+      }
+      return this.volume;
+    }
+
+    /** Start a new assistant reply cache. The previous reply stays repeatable until new audio arrives. */
+    beginReply() {
+      this._pendingReply = [];
+    }
+
+    /** Replay cached audio for the last spoken reply. Never calls chat or TTS. */
+    repeatLastReply() {
+      const cached = this._lastReplyAudio;
+      if (!cached || !cached.length) return "empty";
+      if (this._replayActive) return "already";
+      // Replace active playback/queue so a repeat is not added as a duplicate behind it.
+      if (this.playing || this.queue.length) this.clear();
+      this._replayActive = true;
+      this._firstAudibleMarked = false;
+      for (const item of cached) {
+        this.queue.push({ text: item.text, reply: false, bytes: item.bytes });
+      }
+      this._pump();
+      return "started";
     }
 
     get isSpeaking() {
@@ -317,10 +373,44 @@
       this._gen++;
       this.queue = [];
       this.playing = false;
+      this._replayActive = false;
       this._firstAudibleMarked = false;
       this.clearEchoMute();
       this.onLevel(0);
       this.onSubtitle("");
+      try {
+        if (this._speakAbort) this._speakAbort.abort();
+      } catch {}
+      this._speakAbort = null;
+      const src = this._currentSource;
+      this._currentSource = null;
+      this._currentGain = null;
+      if (src) {
+        try {
+          src.stop();
+        } catch {}
+        try {
+          src.disconnect();
+        } catch {}
+      }
+      const done = this._currentResolve;
+      this._currentResolve = null;
+      if (done) {
+        try {
+          done();
+        } catch {}
+      }
+      const fallbackDone = this._fallbackResolve;
+      this._fallbackResolve = null;
+      if (this._fallbackTimer) {
+        clearTimeout(this._fallbackTimer);
+        this._fallbackTimer = null;
+      }
+      if (fallbackDone) {
+        try {
+          fallbackDone();
+        } catch {}
+      }
       try {
         if (global.speechSynthesis) speechSynthesis.cancel();
       } catch {}
@@ -339,11 +429,12 @@
       this.clear();
     }
 
-    enqueue(text) {
+    enqueue(text, opts) {
       const parts = splitSentences(text);
       if (!parts.length) return;
+      const reply = !!(opts && opts.reply);
       if (!this.queue.length && !this.playing) this._firstAudibleMarked = false;
-      for (const s of parts) this.queue.push(s);
+      for (const s of parts) this.queue.push({ text: s, reply });
       this.onTiming("tts_enqueue", { text: parts[0], queued: this.queue.length });
       if (!this.playing) this._pump();
     }
@@ -352,63 +443,110 @@
       if (this.playing) return;
       const gen = this._gen;
       while (this.queue.length && gen === this._gen) {
-        const sentence = this.queue.shift();
+        const item = this.queue.shift();
+        const sentence = typeof item === "string" ? item : item.text;
+        const cached = item && item.bytes;
         this.playing = true;
         this.onState("speaking");
         this.onSubtitle(sentence);
-        this.onTiming("tts_request", { text: sentence });
+        this.onTiming(cached ? "tts_replay" : "tts_request", { text: sentence });
         try {
-          await this._speakOne(sentence, gen);
+          if (cached) await this._playBytes(cached, gen);
+          else await this._speakOne(sentence, gen, item);
         } catch (e) {
-          console.warn("TTS", e);
-          await this._browserFallback(sentence, gen);
+          if (gen === this._gen) {
+            console.warn("TTS", e);
+            // Cached replay never regenerates audio; a failed buffer is skipped.
+            if (!cached) await this._browserFallback(sentence, gen);
+          }
         }
         // Brief mute so recognition does not ingest tail of playback
         if (gen === this._gen) this.armEchoMute(450);
       }
       if (gen === this._gen) {
         this.playing = false;
+        this._replayActive = false;
         this.onLevel(0);
         this.onSubtitle("");
         this.onState("idle");
       }
     }
 
-    async _speakOne(text, gen) {
-      const res = await fetch("/api/speak", {
-        method: "POST",
-        headers: this.headers(),
-        body: JSON.stringify({
-          text,
-          voice: this.voice,
-          speed: this.speed != null ? this.speed : 1,
-        }),
-      });
-      if (!res.ok) throw new Error("TTS " + res.status);
-      const buf = await res.arrayBuffer();
-      this.onTiming("tts_audio_ready", { bytes: buf.byteLength });
+    async _speakOne(text, gen, item) {
+      const ac = new AbortController();
+      this._speakAbort = ac;
+      try {
+        const res = await fetch("/api/speak", {
+          method: "POST",
+          headers: this.headers(),
+          signal: ac.signal,
+          body: JSON.stringify({
+            text,
+            voice: this.voice,
+            speed: this.speed != null ? this.speed : 1,
+          }),
+        });
+        if (!res.ok) throw new Error("TTS " + res.status);
+        const buf = await res.arrayBuffer();
+        this.onTiming("tts_audio_ready", { bytes: buf.byteLength });
+        if (gen !== this._gen || ac.signal.aborted) return;
+        if (item && item.reply) {
+          if (!this._pendingReply) this._pendingReply = [];
+          this._pendingReply.push({ text, bytes: buf.slice(0) });
+          this._lastReplyAudio = this._pendingReply;
+        }
+        if (!this.audioCtx) {
+          this.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        }
+        if (this.audioCtx.state === "suspended") await this.audioCtx.resume();
+        const audioBuf = await this.audioCtx.decodeAudioData(buf.slice(0));
+        if (gen !== this._gen || ac.signal.aborted) return;
+        await this._playBuffer(audioBuf, gen, false);
+      } finally {
+        if (this._speakAbort === ac) this._speakAbort = null;
+      }
+    }
+
+    async _playBytes(bytes, gen) {
       if (gen !== this._gen) return;
       if (!this.audioCtx) {
         this.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
       }
       if (this.audioCtx.state === "suspended") await this.audioCtx.resume();
-      const audioBuf = await this.audioCtx.decodeAudioData(buf.slice(0));
+      const audioBuf = await this.audioCtx.decodeAudioData(bytes.slice(0));
       if (gen !== this._gen) return;
+      await this._playBuffer(audioBuf, gen, true);
+    }
+
+    async _playBuffer(audioBuf, gen, isReplay) {
       await new Promise((resolve) => {
-        const src = this.audioCtx.createBufferSource();
-        const analyser = this.audioCtx.createAnalyser();
+        if (gen !== this._gen || !this.audioCtx) return resolve();
+        const ctx = this.audioCtx;
+        const src = ctx.createBufferSource();
+        const gain = ctx.createGain();
+        gain.gain.value = this.volume != null ? this.volume : 1;
+        const analyser = ctx.createAnalyser();
         analyser.fftSize = 256;
         src.buffer = audioBuf;
-        src.connect(analyser);
-        analyser.connect(this.audioCtx.destination);
+        src.connect(gain);
+        gain.connect(analyser);
+        analyser.connect(ctx.destination);
         const data = new Uint8Array(analyser.frequencyBinCount);
         let ended = false;
-        src.onended = () => {
+        const finish = () => {
+          if (ended) return;
           ended = true;
+          if (this._currentSource === src) this._currentSource = null;
+          if (this._currentGain === gain) this._currentGain = null;
+          if (this._currentResolve === finish) this._currentResolve = null;
           resolve();
         };
+        this._currentSource = src;
+        this._currentGain = gain;
+        this._currentResolve = finish;
+        src.onended = finish;
         src.start();
-        if (!this._firstAudibleMarked) {
+        if (!isReplay && !this._firstAudibleMarked) {
           this._firstAudibleMarked = true;
           this.onTiming("first_audible");
         }
@@ -434,13 +572,20 @@
         const finish = () => {
           if (done) return;
           done = true;
+          if (this._fallbackResolve === finish) this._fallbackResolve = null;
+          if (this._fallbackTimer) {
+            clearTimeout(this._fallbackTimer);
+            this._fallbackTimer = null;
+          }
           resolve();
         };
+        this._fallbackResolve = finish;
         const u = new SpeechSynthesisUtterance(text);
+        u.volume = Math.max(0, Math.min(1, this.volume != null ? this.volume : 1));
         u.onend = finish;
         u.onerror = finish;
         // Hard timeout — native TTS must never leave playing=true forever (iOS hang)
-        setTimeout(finish, 8000);
+        this._fallbackTimer = setTimeout(finish, 8000);
         if (gen !== this._gen) return finish();
         try {
           speechSynthesis.speak(u);
@@ -1768,6 +1913,8 @@
       onBargeIn,
       vadThreshold,
       bargeThreshold,
+      bargeMs,
+      bargePrerollMs,
     }) {
       this.headers = headers || (() => ({}));
       this.sttUrl = sttUrl || "/api/stt";
@@ -1779,7 +1926,10 @@
       this.isSpeaking = isSpeaking || (() => false);
       this.onBargeIn = onBargeIn || (() => {});
       this.vadThreshold = vadThreshold != null ? vadThreshold : 0.022;
-      this.bargeThreshold = bargeThreshold != null ? bargeThreshold : 0.11;
+      // Use a lower bar and pre-roll so short stop words work while TTS plays.
+      this.bargeThreshold = bargeThreshold != null ? bargeThreshold : 0.045;
+      this.bargeMs = bargeMs != null ? bargeMs : 140;
+      this.bargePrerollMs = bargePrerollMs != null ? bargePrerollMs : 420;
       this.stream = null;
       this.ctx = null;
       this.node = null;
@@ -1830,6 +1980,13 @@
         this.speechChunks = [];
         this.speechSamples = 0;
         this.speaking = false;
+        this.finalInFlight = false;
+        this.partialInFlight = false;
+        this.loudMs = 0;
+        this.lastPartialAt = 0;
+        this.silenceMs = 0;
+        this._ttsWas = false;
+        this._echoCooldownUntil = 0;
         this.onState("listening");
         return true;
       } catch (e) {
@@ -1846,38 +2003,43 @@
       this.onLevel(Math.min(1, rms * 5));
       const now = performance.now();
       const tts = this.isSpeaking();
+      const c = new Float32Array(input.length);
+      c.set(input);
+      // Keep a rolling pre-roll even while TTS plays, so short words like "stop" are captured whole.
+      this.chunks.push(c);
+      if (this.chunks.length > 160) this.chunks.shift();
       if (tts) {
-        // Echo handling: while Pocket speaks, require a loud sustained voice to barge in.
+        this._ttsWas = true;
+        this._ttsEndedAt = 0;
         if (rms >= this.bargeThreshold) {
           this.loudMs += frameMs;
-          if (this.loudMs >= 480) {
+          if (this.loudMs >= this.bargeMs) {
             this.loudMs = 0;
-            this.onBargeIn();
-            this._echoCooldownUntil = now + 350;
+            const preCount = Math.max(1, Math.ceil(this.bargePrerollMs / Math.max(1, frameMs)));
+            this.speechChunks = this.chunks.slice(-preCount);
+            this.speechSamples = this.speechChunks.reduce((n, a) => n + a.length, 0);
             this.speaking = true;
-            this.speechChunks = [];
-            this.speechSamples = 0;
             this.silenceMs = 0;
+            this.lastPartialAt = 0;
             this._speechWasActive = true;
-            // Keep this frame as the start of the new utterance.
-            const c = new Float32Array(input.length);
-            c.set(input);
-            this.speechChunks.push(c);
-            this.speechSamples += c.length;
+            // TTS stops in onBargeIn(); capture continues without a cooldown gap.
+            this._echoCooldownUntil = 0;
+            this._ttsWas = false;
+            this._ttsEndedAt = 0;
+            this.onBargeIn();
           }
         } else {
-          this.loudMs = Math.max(0, this.loudMs - frameMs * 0.5);
+          this.loudMs = Math.max(0, this.loudMs - frameMs);
         }
         return;
       }
+      if (this._ttsWas) {
+        if (!this._ttsEndedAt) this._ttsEndedAt = now;
+        if (now - this._ttsEndedAt < 260) return;
+        this._ttsWas = false;
+        this._ttsEndedAt = 0;
+      }
       if (now < this._echoCooldownUntil) return;
-      // Drain a short tail after TTS so playback echo is not transcribed.
-      if (this._ttsWas && now - (this._ttsEndedAt || 0) < 260) return;
-      this._ttsWas = tts;
-      const c = new Float32Array(input.length);
-      c.set(input);
-      this.chunks.push(c);
-      if (this.chunks.length > 160) this.chunks.shift();
 
       if (rms >= this.vadThreshold) {
         this.silenceMs = 0;
@@ -2002,6 +2164,12 @@
       this.stream = null;
       this.speechChunks = [];
       this.chunks = [];
+      this.speaking = false;
+      this.finalInFlight = false;
+      this.partialInFlight = false;
+      this.loudMs = 0;
+      this.silenceMs = 0;
+      this._ttsWas = false;
       this.onLevel(0);
       this.onState("stopped");
     }
@@ -2026,6 +2194,7 @@
     isAppleMobile,
     drawWaveform,
     splitSentences,
+    matchVoiceControl,
     WAKE_PATTERNS,
     hasSpeechRecognition,
     queryMicPermission,

@@ -28,40 +28,61 @@ DEFAULTS: dict[str, Any] = {
         "require_token_for_chat": False,
     },
     "providers": {
+        # LOOI Ultra: Station runs UI/sessions/memory/reminders only. All inference
+        # endpoints must be remote LAN model servers; localhost/Station is rejected.
         "ollama": {
-            "base_url": "http://127.0.0.1:11434",
-            "default_model": "qwen2.5:3b",
+            "base_url": "http://10.0.0.45:11434",
+            "default_model": "qwen3.5:4b",
             "skip_models": ["als-bryce-q4km:latest"],
-            "keep_alive": "60m",
+            "keep_alive": "5m",
             "num_ctx": 2048,
             "max_history_messages": 6,
+            "max_context_chars": 6000,
             "keepalive_interval_sec": 240,
+            "think": False,
+            "num_gpu": 0,
+            "num_thread": 6,
+            "max_concurrent": 1,
+            "max_queue": 2,
+            "queue_timeout_sec": 20,
+            "connect_timeout_sec": 5,
+            "first_token_timeout_sec": 45,
+            "stream_inactivity_timeout_sec": 45,
+            "total_timeout_sec": 120,
+            "require_remote": True,
         },
         "llama_cpp": {
-            # Station socat forward to kayock-model (inactive until llama-server is up)
-            "base_url": "http://127.0.0.1:11436",
+            # No Station fallback. Leave empty unless a remote LAN OpenAI-compatible server is verified.
+            "base_url": "",
         },
         "als": {"base_url": "", "enabled": False, "token": ""},
         "kayock_voice": {
-            # Prefer Voice SDK 3.0 (:8776); falls back to production :8766
-            "base_url": "http://127.0.0.1:8776",
-            "fallback_base_url": "http://127.0.0.1:8766",
+            # Remote Portable voice (Kokoro/RVC); no Station-local TTS.
+            "base_url": "https://10.0.0.45:8766",
+            "fallback_base_url": "",
             "speak_path": "/speak",
-            "health_path": "/api/health",
+            "health_path": "/v2/health",
             "fallback_health_path": "/health",
             "default_voice": "am_onyx",
             "default_speed": 1.0,
             "app_id": "pocket-companion",
+            "voices_url": "http://10.0.0.45:8768/v1/voices",
+            "portable_speak_url": "https://10.0.0.45:8766/speak",
+            "verify_tls": False,
         },
         "speech_adapter": {
-            # Retired on Station: :8768 is Kayock Writer, not a speech adapter
+            # Disabled: no Station speech adapter.
             "base_url": "",
             "enabled": False,
         },
         "stt": {
-            "base_url": "http://127.0.0.1:8776",
-            "transcribe_path": "/api/v1/stt",
-            "timeout_sec": 120,
+            # Remote Portable worker; token is supplied from the existing worker
+            # token env var (never stored in this repository).
+            "base_url": "http://10.0.0.45:8780",
+            "transcribe_path": "/v1/audio/transcriptions",
+            "health_path": "/health",
+            "timeout_sec": 60,
+            "token_env": "KPC_STT_WORKER_TOKEN",
         },
         "samwise_mcp": {
             "base_url": "",
@@ -171,6 +192,8 @@ def load_config() -> dict[str, Any]:
         cfg["providers"]["ollama"]["base_url"] = os.environ["KPC_OLLAMA_URL"]
     if os.environ.get("KPC_VOICE_URL"):
         cfg["providers"]["kayock_voice"]["base_url"] = os.environ["KPC_VOICE_URL"]
+    if os.environ.get("KPC_STT_URL"):
+        cfg["providers"]["stt"]["base_url"] = os.environ["KPC_STT_URL"]
     return cfg
 
 

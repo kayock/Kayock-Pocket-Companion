@@ -283,7 +283,7 @@
     else if (r.mode === "label" || r.source === "screen") bits.push("No legible text was found — I will not invent label text.");
     bits.push(`[${r.source_label || r.source} · vision ${r.ms_vision || "?"}ms · OCR ${r.ms_ocr || "?"}ms · frame not saved]`);
     lookResult.textContent = bits.join("\n");
-    const label = r.blurry ? "Local vision — blurry image" : r.source_label || "Local vision";
+    const label = r.blurry ? "LAN vision — blurry image" : r.source_label || "LAN vision";
     sourceBubble(r.answer + (r.ocr_text ? ` (label: ${r.ocr_text})` : ""), label, r.source || "camera");
     if (r.blurry) K.face.setEmotion("confusion");
     else K.face.setEmotion("happiness");
@@ -292,7 +292,7 @@
   async function runLook(mode) {
     try {
       setLookState("Waiting on Portable vision…");
-      lookResult.textContent = "Waiting on Portable vision… (local vision; first run can take up to ~1 minute)";
+      lookResult.textContent = "Waiting on Portable vision… (LAN vision; first run can take up to ~1 minute)";
       let blob = null;
       let source = "camera";
       if (screenStream && screenPreview.videoWidth) {
@@ -632,10 +632,30 @@
       el("button", { type: "button", text: "20 Questions", onclick: () => startGameUi("20q") }),
       el("button", { type: "button", text: "Wave game (camera)", onclick: startWaveGame }),
     ]),
+    el("h4", { text: "Pocket Arcade — Featured: Invisible Champ" }),
+    el("div", { class: "ultra-row" }, [
+      el("button", { type: "button", class: "featured", text: "Invisible Champ", onclick: () => openArcade("champ") }),
+      el("button", { type: "button", text: "Eye Jump", onclick: () => openArcade("jump") }),
+      el("button", { type: "button", text: "Glow Pong", onclick: () => openArcade("pong") }),
+      el("button", { type: "button", text: "Echo Lights", onclick: () => openArcade("echo") }),
+      el("button", { type: "button", text: "Beat the Blink", onclick: () => openArcade("blink") }),
+      el("button", { type: "button", text: "Pocket Codebreaker", onclick: () => openArcade("codebreaker") }),
+      el("button", { type: "button", text: "Gravity Well", onclick: () => openArcade("gravity") }),
+      el("button", { type: "button", text: "Lights Out", onclick: () => openArcade("lightsout") }),
+    ]),
     gameBox,
     el("div", { class: "ultra-row" }, [gameAnswer, el("button", { type: "button", text: "Send answer", onclick: submitGameAnswer })]),
     el("p", { class: "hint", text: "Core chat, reminders, and local games work with the internet disconnected as long as the LAN is up." })
   );
+
+  function openArcade(id) {
+    if (!window.KPCArcade) { gameBox.textContent = "Pocket Arcade is not loaded."; return; }
+    if (hfActive) stopHandsFree(false);
+    try { if (cameraOn && !liveMode) stopCamera(); } catch {}
+    try { if (screenStream) stopScreenShareOnly(); } catch {}
+    try { if (K.speech && K.speech.isSpeaking) K.speech.clear(); } catch {}
+    window.KPCArcade.open(id);
+  }
 
   function syncToolsSettings() {
     netChk.checked = !!S.internetLookup;
@@ -710,6 +730,7 @@
   // Reminder polling: deliver, retry until Done, speak and show toast.
   let reminderBusy = false;
   async function pollReminders() {
+    if (document.body.dataset.arcade === "1") return;
     if (reminderBusy) return;
     reminderBusy = true;
     try {
@@ -905,6 +926,7 @@
     try { K.localStt.stopSession(); } catch {}
     try { K.classic.stopSession(); } catch {}
     K.freeCameraForMic();
+    hfLastSpoken = "";
     hf = new KPCVoice.HandsFreeSession({
       headers: K.headers,
       sttUrl: "/api/stt",
@@ -915,6 +937,25 @@
       },
       onFinal: (t) => {
         document.getElementById("hfPartial").textContent = "";
+        const clean = String(t || "").toLowerCase().replace(/[^a-z0-9\s-]/g, " ").replace(/\s+/g, " ").trim();
+        if (hfActive && /^(?:(?:please|pocket)\s+)*(?:stop|end|quit)\s+(?:hands?[- ]?free|listening)(?:\s+(?:please|pocket))*$/.test(clean)) {
+          stopHandsFree(true);
+          return;
+        }
+        if (hfActive && /^(?:(?:please|pocket)\s+)*(?:stop(?:\s+(?:it|talking|speaking|now|please|pocket))*|be quiet|quiet|shut up|enough|cancel)(?:\s+(?:please|pocket))*$/.test(clean)) {
+          hfLastSpoken = "";
+          const s = document.getElementById("hfState");
+          if (s) s.textContent = "Stopped — listening…";
+          try { K.interrupt(); } catch {}
+          return;
+        }
+        const controlMsg = hfActive && K.runVoiceControl ? K.runVoiceControl(t) : "";
+        if (controlMsg) {
+          hfLastSpoken = "";
+          const s = document.getElementById("hfState");
+          if (s) s.textContent = controlMsg + " — listening…";
+          return;
+        }
         if (hfLastSpoken === t && K.speech.isSpeaking) return;
         hfLastSpoken = t;
         K.sendMessage(t);
@@ -952,16 +993,21 @@
   }
   async function stopHandsFree(user) {
     hfActive = false;
+    hfLastSpoken = "";
     hfBar.hidden = true;
+    const partial = document.getElementById("hfPartial");
+    if (partial) partial.textContent = "";
     btns.hfBtn.dataset.on = "0";
     btns.hfBtn.textContent = "Hands-free";
-    if (hf) {
-      const cur = hf;
-      hf = null;
+    const cur = hf;
+    hf = null;
+    // Abort any in-flight reply and stop TTS immediately, not after the mic closes.
+    try { K.interrupt(); } catch {}
+    if (user) setStatusSafe("Hands-free stopped");
+    if (cur) {
       try { await cur.stop(); } catch {}
     }
     try { K.speech.clear(); } catch {}
-    if (user) setStatusSafe("Hands-free stopped");
     if (!K.speech.isSpeaking) K.face.setState("idle");
   }
   btns.hfBtn.addEventListener("click", () => {
@@ -990,6 +1036,7 @@
   let lastCheckinAt = Number(localStorage.getItem("kpc.checkin.last") || 0);
   let lastCheckinDismiss = Number(localStorage.getItem("kpc.checkin.dismiss") || 0);
   async function pollCheckin() {
+    if (document.body.dataset.arcade === "1") return;
     if (!S.spontaneousEnabled || document.hidden || K.speech.isSpeaking) return;
     if (inQuietHoursClient()) return;
     if (Date.now() - lastCheckinDismiss < 60 * 60 * 1000) return;
@@ -1039,6 +1086,7 @@
     chip.className = "ultra-chip " + (cls || (ok ? "ok" : "warn"));
   }
   async function updateAvail() {
+    if (document.body.dataset.arcade === "1") return;
     setChip("internet", !!S.internetLookup, S.internetLookup ? "Internet: opt-in on" : "Internet: off (LAN)", S.internetLookup ? "ok" : "neutral");
     try {
       const v = await uapi("/api/vision/status");
@@ -1051,10 +1099,13 @@
     try {
       const p = await uapi("/api/providers/status");
       const o = p.ollama || {}, voice = p.kayock_voice || {}, stt = p.stt || {};
-      if (!o.ok) setChip("llm", false, "LLM: unavailable (local only)", "warn");
-      if (!voice.ok) setChip("voice", false, "Voice: unavailable", "warn");
-      if (!stt.ok) setChip("stt", false, "STT: unavailable", "warn");
-      if (o.ok && voice.ok && stt.ok) setChip("core", true, "Core: local LLM + voice + STT ready", "ok");
+      if (o.ok) setChip("llm", true, `LLM: ready (${o.remote_host || "LAN"})`, "ok");
+      else setChip("llm", false, "LLM: unavailable — LAN busy/offline (no Station fallback)", "warn");
+      if (voice.ok) setChip("voice", true, `Voice: ready (${voice.remote_host || "LAN"})`, "ok");
+      else setChip("voice", false, "Voice: unavailable — LAN only", "warn");
+      if (stt.ok) setChip("stt", true, `STT: ready (${stt.remote_host || "LAN"})`, "ok");
+      else setChip("stt", false, "STT: unavailable — LAN only", "warn");
+      if (o.ok && voice.ok && stt.ok) setChip("core", true, `Core: LAN LLM (${o.remote_host || "LAN"}) + voice + STT ready`, "ok");
     } catch {}
   }
   async function refreshVisionStatus() {

@@ -655,18 +655,29 @@ def _short(text: str, n: int = 140) -> str:
 
 
 def _maintain_summary(conv_id: str, keep_recent: int = 16) -> None:
-    """Fold older turns into a bounded rolling summary; recent turns stay exact."""
+    """Fold older turns into a bounded rolling summary; recent turns stay exact.
+
+    The summary is intentionally small (<=1400 chars) so a long conversation
+    never resends an ever-growing transcript to the remote LAN model.
+    """
     turns = conversation_turns(conv_id)
     if len(turns) <= keep_recent:
         return
     older = turns[:-keep_recent]
     pieces = [f"{t['role']}: {_short(t['content'], 110)}" for t in older if t["role"] in ("user", "assistant")]
-    # Keep first turn + condensed overview so an early detail survives a 45-minute session.
-    summary = "Historical turns (condensed): " + " | ".join(pieces)
-    if len(summary) > 3200:
-        head = " | ".join(pieces[:4])
-        tail = " | ".join(pieces[-14:])
-        summary = ("Historical turns (condensed): " + head + " | … | " + tail)[:3200]
+    if not pieces:
+        summary = ""
+    else:
+        head = pieces[:4]
+        tail = pieces[-8:]
+        body = " | ".join(head)
+        if len(pieces) > len(head) + len(tail):
+            body += " | … | " + " | ".join(tail)
+        elif len(tail) > len(head):
+            body += " | " + " | ".join(tail[len(head):])
+        summary = ("Historical turns (condensed): " + body)[:1400].rstrip()
+        if len(body) + 30 > 1400:
+            summary = summary[:-1].rstrip() + "…"
     with _lock:
         conn = _connect()
         try:
@@ -696,13 +707,13 @@ def conversation_prompt_block(conv_id: str, query: str = "") -> str:
     parts: list[str] = []
     summary = (conv.get("summary") or "").strip()
     if summary:
-        parts.append("Summary of earlier turns in this conversation:\n" + summary)
+        parts.append("Summary of earlier turns in this conversation:\n" + summary[:1200])
     # Always keep the opening turns available (early detail survival), even when
     # the model's recent-history window is small (e.g. Quick profile = 4 messages).
     opening = turns[:4]
     if len(turns) > 4 and opening:
         early = " | ".join(f"{t['role']}: {_short(t['content'], 200)}" for t in opening)
-        parts.append("Opening of this conversation:\n" + early[:1200])
+        parts.append("Opening of this conversation:\n" + early[:800])
     # Keyword-relevant earlier turns not in the recent window.
     qwords = {w for w in _WORD_RE.findall((query or "").lower()) if w not in _STOP and len(w) > 2}
     if qwords and len(turns) > 4:
@@ -718,15 +729,40 @@ def conversation_prompt_block(conv_id: str, query: str = "") -> str:
         scored.sort(key=lambda x: -x[0])
         if scored:
             rel = " | ".join(
-                f"{t['role']}: {_short(t['content'], 200)}" for _, t in scored[:4]
+                f"{t['role']}: {_short(t['content'], 160)}" for _, t in scored[:3]
             )
-            parts.append("Relevant earlier turns:\n" + rel[:1000])
+            parts.append("Relevant earlier turns:\n" + rel[:600])
     if conv.get("device_id") and conv["device_id"] != "__shared__":
         parts.append(
             "This thread can be continued on another authorized device only when its conversation "
             "code is explicitly used. Do not mix unrelated device profiles."
         )
-    return "\n\n".join(parts)
+    return "\n\n".join(parts)[:2800]
+
+
+def relevant_facts_prompt_block(
+    query: str, *, profile_id: str | None = None, limit: int = 6, max_chars: int = 800
+) -> str:
+    """Bounded saved-fact block: pinned + query-relevant facts only."""
+    if not memory_enabled():
+        return ""
+    facts = list_facts(limit=80, profile_id=profile_id)
+    if not facts:
+        return ""
+    qwords = {w for w in _WORD_RE.findall((query or "").lower()) if w not in _STOP and len(w) > 2}
+    scored: list[tuple[float, dict]] = []
+    for f in facts:
+        words = set(_WORD_RE.findall((f.get("content") or "").lower()))
+        score = (2.0 if f.get("pinned") else 0.0) + float(len(qwords & words))
+        if score > 0 or len(scored) < limit:
+            scored.append((score, f))
+    scored.sort(key=lambda x: (-x[0], -(x[1].get("weight") or 0), -(x[1].get("updated_at") or 0)))
+    selected = [f for _, f in scored[: max(1, limit)]]
+    lines = ["Relevant saved facts (durable memory):"]
+    for f in selected:
+        pin = " [pinned]" if f.get("pinned") else ""
+        lines.append(f"- ({f.get('subject')}){pin} {_short(f.get('content') or '', 180)}")
+    return "\n".join(lines)[:max_chars]
 
 
 def conversation_history(conv_id: str, limit: int = 12) -> list[dict]:

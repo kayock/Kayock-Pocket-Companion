@@ -3,12 +3,100 @@
 from __future__ import annotations
 
 import logging
+import os
+import socket
 import time
 from typing import Any, AsyncIterator
+from urllib.parse import urlparse
 
 import httpx
 
 log = logging.getLogger("kpc.providers")
+
+
+class LocalInferenceBlocked(RuntimeError):
+    """Raised when an inference URL points at Station/localhost."""
+
+
+def _host_of(url: str) -> str:
+    try:
+        return (urlparse(url).hostname or "").lower().strip("[]")
+    except Exception:
+        return ""
+
+
+def friendly_host(url: str) -> str:
+    host = _host_of(url)
+    return {
+        "10.0.0.45": "Portable",
+        "10.0.0.104": "Windows",
+        "10.0.0.157": "Future Netbook",
+        "10.0.0.202": "Station",
+    }.get(host, host or "remote LAN")
+
+
+def ollama_base(cfg: dict) -> str:
+    return str(((cfg.get("providers") or {}).get("ollama") or {}).get("base_url") or "").rstrip("/")
+
+
+def _local_ips(cfg: dict | None = None) -> set[str]:
+    ips = {"127.0.0.1", "::1", "0.0.0.0", "::"}
+    # Outbound-route source address identifies this Station's LAN IP.
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.connect(("10.0.0.1", 80))
+            ips.add(s.getsockname()[0])
+        finally:
+            s.close()
+    except Exception:
+        pass
+    for key in ("lan_https", "lan_http"):
+        h = _host_of(str((cfg or {}).get(key) or ""))
+        if h:
+            ips.add(h)
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None):
+            ips.add(info[4][0])
+    except Exception:
+        pass
+    return ips
+
+
+def is_local_inference_url(url: str, cfg: dict | None = None) -> bool:
+    host = _host_of(url)
+    if not host:
+        return True
+    names = {"localhost", "127.0.0.1", "::1", "0.0.0.0", "ip6-localhost"}
+    try:
+        names.add(socket.gethostname().lower())
+        names.add(socket.getfqdn().lower())
+    except Exception:
+        pass
+    if host in names or host.startswith("127."):
+        return True
+    local_ips = _local_ips(cfg)
+    if host in local_ips:
+        return True
+    try:
+        for info in socket.getaddrinfo(host, None, proto=socket.IPPROTO_TCP):
+            ip = info[4][0]
+            if ip in local_ips or ip.startswith("127.") or ip == "::1":
+                return True
+    except Exception:
+        pass
+    return False
+
+
+def assert_remote_inference_url(url: str, cfg: dict | None = None, feature: str = "inference") -> str:
+    if not url:
+        raise RuntimeError(f"No remote LAN endpoint configured for {feature}.")
+    if is_local_inference_url(url, cfg):
+        raise LocalInferenceBlocked(
+            f"Station inference is disabled for Ultra: {feature} URL {url} points at "
+            "Station/localhost. Configure a remote LAN model server instead."
+        )
+    return url
 
 
 class ProviderStatus:
@@ -40,9 +128,20 @@ class ProviderStatus:
 
 async def probe_ollama(cfg: dict) -> ProviderStatus:
     st = ProviderStatus("ollama")
-    base = (cfg.get("providers") or {}).get("ollama", {}).get("base_url", "").rstrip("/")
+    oc = (cfg.get("providers") or {}).get("ollama", {}) or {}
+    base = (oc.get("base_url") or "").rstrip("/")
     if not base:
-        st.detail = "not configured"
+        st.detail = "not configured — set providers.ollama.base_url to a LAN model server"
+        return st
+    if oc.get("require_remote", True) and is_local_inference_url(base, cfg):
+        st.ok = False
+        st.state = "disabled"
+        st.detail = (
+            "Station inference disabled for Ultra — providers.ollama.base_url points at "
+            "Station/localhost; no " + str(friendly_host(base)) + " model loads are allowed."
+        )
+        st.action = "Point providers.ollama.base_url at a remote LAN model server (e.g. http://10.0.0.45:11434)"
+        st.extra = {"base_url": base, "remote": False, "blocked_local": True}
         return st
     t0 = time.perf_counter()
     try:
@@ -50,14 +149,10 @@ async def probe_ollama(cfg: dict) -> ProviderStatus:
             r = await client.get(f"{base}/api/tags")
             st.latency_ms = (time.perf_counter() - t0) * 1000
             if r.status_code != 200:
-                st.detail = f"HTTP {r.status_code}"
+                st.detail = f"HTTP {r.status_code} from {base}"
                 return st
             models = [m.get("name") for m in (r.json().get("models") or [])]
-            skip = set(
-                (cfg.get("providers") or {})
-                .get("ollama", {})
-                .get("skip_models", [])
-            )
+            skip = set(oc.get("skip_models", []))
             usable = [m for m in models if m not in skip]
             # Embedding-only models are listed but not chat-routable
             chat = [
@@ -65,33 +160,51 @@ async def probe_ollama(cfg: dict) -> ProviderStatus:
                 for m in usable
                 if "embed" not in (m or "").lower() and "nomic-embed" not in (m or "")
             ]
+            loaded: list[str] = []
+            try:
+                pr = await client.get(f"{base}/api/ps")
+                if pr.status_code == 200:
+                    loaded = [m.get("name") for m in (pr.json().get("models") or [])]
+            except Exception:
+                pass
             st.ok = True
             st.state = "healthy" if chat else "degraded"
             st.capabilities = ["chat", "embeddings"] if any("embed" in (m or "") for m in models) else ["chat"]
             st.detail = (
-                f"{len(chat)} chat / {len(usable)} usable / {len(models)} listed"
-                + (f"; skipped {sorted(skip)}" if skip else "")
+                f"{len(chat)} chat / {len(usable)} usable / {len(models)} listed via {base}"
+                + (f"; loaded {loaded}" if loaded else "; none loaded")
             )
             st.extra = {
+                "base_url": base,
+                "remote": True,
+                "remote_host": friendly_host(base),
                 "models": models,
                 "usable_models": usable,
                 "chat_models": chat,
-                "default_model": (cfg.get("providers") or {})
-                .get("ollama", {})
-                .get("default_model"),
+                "loaded_models": loaded,
+                "default_model": oc.get("default_model"),
                 "skip_models": list(skip),
                 "skip_reasons": {
                     "als-bryce-q4km:latest": (
-                        "Verified broken on Station Ollama: missing tensor "
-                        "blk.0.ssm_beta.weight (incompatible SSM/Mamba weights)."
+                        "Known broken/incompatible weights; kept on skip list on every host."
                     )
+                },
+                "limits": {
+                    "num_ctx": oc.get("num_ctx"),
+                    "max_concurrent": oc.get("max_concurrent"),
+                    "max_queue": oc.get("max_queue"),
+                    "queue_timeout_sec": oc.get("queue_timeout_sec"),
+                    "connect_timeout_sec": oc.get("connect_timeout_sec"),
+                    "first_token_timeout_sec": oc.get("first_token_timeout_sec"),
+                    "stream_inactivity_timeout_sec": oc.get("stream_inactivity_timeout_sec"),
+                    "total_timeout_sec": oc.get("total_timeout_sec"),
                 },
             }
             if skip:
                 st.action = "Skipped models remain listed for honesty; do not select them."
     except Exception as e:
         st.state = "unavailable"
-        st.detail = f"unreachable: {type(e).__name__}: {e}"
+        st.detail = f"unreachable via {base}: {type(e).__name__}: {e}"
     return st
 
 
@@ -103,8 +216,14 @@ async def probe_llama_cpp(cfg: dict) -> ProviderStatus:
     )
     if not base:
         st.state = "optional"
-        st.detail = "not configured (optional) — set providers.llama_cpp.base_url"
-        st.action = "Station forward :11436 → kayock-model when that service is running"
+        st.detail = "not configured (optional) — no Station fallback"
+        st.action = "Leave empty unless a verified remote LAN OpenAI-compatible model server is configured"
+        return st
+    if is_local_inference_url(base, cfg):
+        st.state = "disabled"
+        st.detail = "Station inference disabled for Ultra — providers.llama_cpp.base_url points at Station/localhost"
+        st.action = "Leave empty or set a verified remote LAN OpenAI-compatible URL"
+        st.extra = {"base_url": base, "remote": False, "blocked_local": True}
         return st
     t0 = time.perf_counter()
     try:
@@ -126,17 +245,15 @@ async def probe_llama_cpp(cfg: dict) -> ProviderStatus:
                 st.extra = {"models": ids, "base_url": base}
             elif "text/html" in ctype or "<html" in text[:200].lower():
                 st.state = "unavailable"
-                st.detail = (
-                    f"{base} reachable but not llama.cpp (got HTML — kayock-model upstream likely down)"
-                )
-                st.action = "Start kayock-model / llama-server on Docker host :11435"
+                st.detail = f"{base} reachable but not llama.cpp (got HTML)"
+                st.action = "Verify the remote LAN llama.cpp server URL"
             else:
                 st.state = "degraded"
                 st.detail = f"HTTP {r.status_code}: {text[:160]}"
     except Exception as e:
         st.state = "unavailable"
         st.detail = f"unreachable: {type(e).__name__}: {e}"
-        st.action = "Check kayock-station-llama-forward.service and upstream kayock-model"
+        st.action = "Check the remote LAN llama.cpp server"
     return st
 
 
@@ -148,16 +265,28 @@ async def probe_kayock_voice(cfg: dict) -> ProviderStatus:
     if not primary and not fallback:
         st.detail = "not configured"
         return st
+    candidates: list[tuple[str, str]] = []
+    for base, path in (
+        (primary, vc.get("health_path") or "/v2/health"),
+        (fallback, vc.get("fallback_health_path") or "/health"),
+    ):
+        if not base:
+            continue
+        if is_local_inference_url(base, cfg):
+            log.warning("Ignoring Station-local voice endpoint for Ultra: %s", base)
+            continue
+        candidates.append((base, path))
+    if not candidates:
+        st.ok = False
+        st.state = "disabled"
+        st.detail = "Station inference disabled for Ultra — voice endpoints point at Station/localhost"
+        st.action = "Set providers.kayock_voice.base_url to a remote LAN TTS server"
+        st.extra = {"remote": False, "blocked_local": True}
+        return st
     t0 = time.perf_counter()
     try:
-        async with httpx.AsyncClient(timeout=4.0) as client:
-            # Prefer SDK3 health, then production Voice
-            for base, path in (
-                (primary, vc.get("health_path") or "/api/health"),
-                (fallback, vc.get("fallback_health_path") or "/health"),
-            ):
-                if not base:
-                    continue
+        async with httpx.AsyncClient(timeout=4.0, verify=False) as client:
+            for base, path in candidates:
                 r = await client.get(f"{base}{path}")
                 st.latency_ms = (time.perf_counter() - t0) * 1000
                 if r.status_code == 200:
@@ -167,18 +296,22 @@ async def probe_kayock_voice(cfg: dict) -> ProviderStatus:
                     except Exception:
                         body = {}
                     st.state = "healthy"
-                    st.capabilities = ["tts", "stt_proxy"] if ":8776" in base else ["tts"]
-                    st.detail = f"healthy via {base}"
+                    st.capabilities = ["tts"]
+                    st.detail = f"healthy via {base} ({friendly_host(base)})"
                     st.extra = {
                         "health": body,
                         "default_voice": vc.get("default_voice"),
                         "speak": f"{base}{vc.get('speak_path', '/speak')}",
-                        "fallback": fallback or None,
-                        "sdk3": ":8776" in base,
+                        "fallback": fallback if fallback and not is_local_inference_url(fallback, cfg) else None,
+                        "base_url": base,
+                        "remote": True,
+                        "remote_host": friendly_host(base),
+                        "sdk3": False,
+                        "voices_url": vc.get("voices_url"),
                     }
                     return st
             st.state = "unavailable"
-            st.detail = "no healthy voice endpoint"
+            st.detail = f"no healthy remote voice endpoint via {[b for b, _ in candidates]}"
     except Exception as e:
         st.state = "unavailable"
         st.detail = f"unreachable: {type(e).__name__}: {e}"
@@ -191,8 +324,8 @@ async def probe_speech_adapter(cfg: dict) -> ProviderStatus:
     sa = (cfg.get("providers") or {}).get("speech_adapter", {})
     if not sa.get("enabled"):
         st.state = "disabled"
-        st.detail = "disabled by config — Kayock Voice SDK / production Voice cover TTS"
-        st.action = "Leave disabled; :8768 on this Station is Kayock Writer, not a speech adapter"
+        st.detail = "disabled by config — remote Portable Voice covers TTS"
+        st.action = "Leave disabled; no Station speech process is used for Ultra"
         return st
     base = (sa.get("base_url") or "").rstrip("/")
     if not base:
@@ -253,6 +386,78 @@ async def probe_optional(name: str, url: str, path: str = "/") -> ProviderStatus
             st.detail = f"HTTP {r.status_code}"
     except Exception as e:
         st.detail = f"unreachable: {type(e).__name__}: {e}"
+    return st
+
+
+def _stt_token(cfg: dict) -> str:
+    stt = (cfg.get("providers") or {}).get("stt", {}) or {}
+    token = str(stt.get("token") or "").strip()
+    if not token:
+        env_name = str(stt.get("token_env") or "KPC_STT_WORKER_TOKEN")
+        token = os.environ.get(env_name, "").strip()
+    return token
+
+
+def _stt_headers(cfg: dict, corr_id: str | None = None) -> dict[str, str]:
+    headers: dict[str, str] = {}
+    token = _stt_token(cfg)
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+        headers["X-KVS-Token"] = token
+    if corr_id:
+        headers["X-KPC-Stt-Id"] = corr_id
+        headers["X-KVS-Stt-Id"] = corr_id
+    return headers
+
+
+async def probe_stt(cfg: dict) -> ProviderStatus:
+    st = ProviderStatus("stt")
+    st.capabilities = ["speech_to_text"]
+    stt = (cfg.get("providers") or {}).get("stt", {}) or {}
+    base = (stt.get("base_url") or "").rstrip("/")
+    if not base:
+        st.state = "optional"
+        st.detail = "not configured — Classic Web Speech remains available"
+        return st
+    if is_local_inference_url(base, cfg):
+        st.ok = False
+        st.state = "disabled"
+        st.detail = "Station inference disabled for Ultra — providers.stt.base_url points at Station/localhost"
+        st.action = "Set providers.stt.base_url to a remote LAN STT worker"
+        st.extra = {"base_url": base, "remote": False, "blocked_local": True}
+        return st
+    health_path = stt.get("health_path") or "/health"
+    token = _stt_token(cfg)
+    try:
+        async with httpx.AsyncClient(timeout=4.0) as client:
+            r = await client.get(f"{base}{health_path}", headers=_stt_headers(cfg) or None)
+            if r.status_code == 200:
+                body = r.json()
+                nested = (body.get("stt") or {}) if isinstance(body, dict) else {}
+                ok = bool(nested.get("ok") if isinstance(nested, dict) and "ok" in nested else True)
+                st.ok = ok
+                st.state = "healthy" if ok else "degraded"
+                st.detail = (nested.get("detail") if isinstance(nested, dict) else None) or (
+                    f"remote STT worker healthy via {base} ({friendly_host(base)})"
+                )
+                st.extra = {
+                    "sdk_stt": nested,
+                    "base_url": base,
+                    "remote": True,
+                    "remote_host": friendly_host(base),
+                    "token_configured": bool(token),
+                    "transcribe_url": f"{base}{stt.get('transcribe_path') or '/v1/audio/transcriptions'}",
+                }
+            elif r.status_code in (401, 403):
+                st.state = "auth_required"
+                st.detail = f"HTTP {r.status_code} — remote STT worker token required"
+                st.action = "Set KPC_STT_WORKER_TOKEN from the existing Portable worker config"
+            else:
+                st.state = "unavailable"
+                st.detail = f"HTTP {r.status_code} from {base}{health_path}"
+    except Exception as e:
+        st.state = "unavailable"
+        st.detail = f"unreachable via {base}: {type(e).__name__}: {e}"
     return st
 
 
@@ -336,30 +541,7 @@ async def gather_status(cfg: dict) -> dict[str, Any]:
     if qdrant.state == "optional":
         qdrant.action = "Enable providers.qdrant.enabled to use pocket_companion_memory (separate from nomad_knowledge_base)"
 
-    stt_url = (cfg.get("providers") or {}).get("stt", {}).get("base_url") or ""
-    health_path = "/api/health" if "8776" in stt_url or "voice" in stt_url.lower() else "/health"
-    stt = ProviderStatus("stt")
-    stt.capabilities = ["speech_to_text"]
-    if stt_url:
-        try:
-            async with httpx.AsyncClient(timeout=4.0) as client:
-                r = await client.get(f"{stt_url.rstrip('/')}{health_path}")
-                if r.status_code == 200:
-                    body = r.json()
-                    nested = (body.get("stt") or {}) if isinstance(body, dict) else {}
-                    stt.ok = bool(nested.get("ok") if "ok" in nested else True)
-                    stt.state = "healthy" if stt.ok else "degraded"
-                    stt.detail = nested.get("detail") or "SDK health ok"
-                    stt.extra["sdk_stt"] = nested
-                else:
-                    stt.state = "unavailable"
-                    stt.detail = f"HTTP {r.status_code}"
-        except Exception as e:
-            stt.state = "unavailable"
-            stt.detail = f"unreachable: {type(e).__name__}: {e}"
-    else:
-        stt.state = "optional"
-        stt.detail = "not configured — Classic Web Speech remains available"
+    stt = await probe_stt(cfg)
 
     # LocalForge companion — public /health ok; APIs need browser pairing
     lf = ProviderStatus("localforge_companion")
@@ -414,50 +596,65 @@ def format_stt_error(exc: BaseException) -> str:
     lower = msg.lower()
     if "audio convert failed" in lower or "ebml" in lower:
         return (
-            "Audio convert failed on Craft STT (ffmpeg) — the uploaded recording was not a valid "
-            "container. Pocket Companion Local STT should send 16 kHz mono WAV (hard-refresh "
+            "Audio convert failed on Portable Craft STT (ffmpeg) — the uploaded recording was not a valid "
+            "container. Pocket Companion STT should send 16 kHz mono WAV (hard-refresh "
             "to pick up voice.js). Classic browser recognition remains available. "
             f"Detail: {msg[:400]}"
         )
-    if "worker token" in lower:
-        return "STT worker authentication failed (token mismatch between Station SDK and Portable)."
+    if "worker token" in lower or "401" in lower or "auth" in lower:
+        return "STT worker authentication failed (check KPC_STT_WORKER_TOKEN for the Portable worker)."
     if "connect" in lower or "unreachable" in lower or "timed out" in lower:
         return (
-            "STT upstream unreachable (Station SDK :8776 or Portable :8780/:8769). "
+            "STT upstream unreachable (remote Portable worker :8780). "
             f"Detail: {msg[:400]}"
         )
     return f"STT failed: {msg[:600]}"
 
 
 async def stt_path_health(cfg: dict) -> dict[str, Any]:
-    """Probe Pocket → SDK health → Portable Craft nested STT."""
+    """Probe Pocket → remote Portable worker → Craft STT (no Station proxy)."""
     stt = (cfg.get("providers") or {}).get("stt") or {}
-    voice = (cfg.get("providers") or {}).get("kayock_voice") or {}
-    base = (stt.get("base_url") or voice.get("base_url") or "http://127.0.0.1:8776").rstrip("/")
+    base = (stt.get("base_url") or "").rstrip("/")
     out: dict[str, Any] = {
         "ok": False,
-        "path": "pocket → voice-sdk → portable-worker → craft-stt",
-        "sdk_base": base,
+        "path": "pocket → portable-worker → craft-stt",
+        "base": base,
+        "sdk_base": None,
         "steps": {},
     }
+    if not base:
+        out["detail"] = "No remote LAN STT endpoint configured (Station inference disabled)."
+        return out
+    if is_local_inference_url(base, cfg):
+        out["detail"] = "Station inference disabled for Ultra — STT base points at Station/localhost."
+        return out
+    health_path = stt.get("health_path") or "/health"
+    headers = _stt_headers(cfg)
+    import io
+    import struct
+    import wave
+
     try:
         async with httpx.AsyncClient(timeout=8.0) as client:
-            r = await client.get(f"{base}/api/health")
-            out["steps"]["sdk_health"] = {"status": r.status_code, "ms": None}
-            if r.status_code != 200:
-                out["detail"] = f"SDK health HTTP {r.status_code}"
+            r = await client.get(f"{base}{health_path}", headers=headers or None)
+            out["steps"]["worker_health"] = {"status": r.status_code, "ms": None}
+            if r.status_code in (401, 403):
+                out["detail"] = f"Remote STT worker HTTP {r.status_code} — token required (set KPC_STT_WORKER_TOKEN)"
                 return out
-            body = r.json()
-            nested = body.get("stt") or {}
-            out["steps"]["sdk_stt"] = nested
-            out["ok"] = bool(nested.get("ok"))
-            out["detail"] = nested.get("detail") or ("STT path healthy" if out["ok"] else "STT not ok")
-            out["model"] = ((nested.get("health") or {}).get("stt") or {}).get("body") or {}
+            body = {}
+            if r.status_code == 200:
+                try:
+                    body = r.json()
+                except Exception:
+                    body = {}
+                nested = body.get("stt") if isinstance(body, dict) else {}
+                if isinstance(nested, dict):
+                    out["steps"]["worker_stt"] = nested
+                out["model"] = nested if isinstance(nested, dict) else body
+            else:
+                out["detail"] = f"Remote STT health HTTP {r.status_code}"
+                return out
             # Lightweight round-trip: tiny silence WAV (0.2s) — proves multipart path
-            import io
-            import wave
-            import struct
-
             buf = io.BytesIO()
             with wave.open(buf, "wb") as w:
                 w.setnchannels(1)
@@ -466,10 +663,12 @@ async def stt_path_health(cfg: dict) -> dict[str, Any]:
                 w.writeframes(struct.pack("<" + "h" * 3200, *([0] * 3200)))
             wav = buf.getvalue()
             t0 = time.perf_counter()
+            path = stt.get("transcribe_path") or "/v1/audio/transcriptions"
             tr = await client.post(
-                f"{base}/api/v1/stt",
+                f"{base}{path}",
                 params={"language": "en"},
                 files={"file": ("health.wav", wav, "audio/wav")},
+                headers=headers or None,
             )
             ms = round((time.perf_counter() - t0) * 1000)
             out["steps"]["roundtrip"] = {
@@ -482,7 +681,7 @@ async def stt_path_health(cfg: dict) -> dict[str, Any]:
                 out["detail"] = f"STT round-trip HTTP {tr.status_code}: {(tr.text or '')[:300]}"
             else:
                 out["ok"] = True
-                out["detail"] = f"STT path healthy (round-trip {ms}ms)"
+                out["detail"] = f"Remote STT path healthy via {friendly_host(base)} (round-trip {ms}ms)"
     except Exception as e:
         out["ok"] = False
         out["detail"] = format_stt_error(e)
@@ -498,7 +697,7 @@ async def transcribe_wav(
     content_type: str = "application/octet-stream",
     corr_id: str | None = None,
 ) -> dict:
-    """POST audio to Voice SDK 3 /api/v1/stt (or configured STT base)."""
+    """POST audio to the remote LAN STT worker (Portable :8780); never Station."""
     from . import vocab as vocab_mod
 
     stt = (cfg.get("providers") or {}).get("stt") or {}
@@ -507,18 +706,22 @@ async def transcribe_wav(
     for candidate in (
         (stt.get("base_url") or "").rstrip("/"),
         (voice.get("base_url") or "").rstrip("/"),
-        "http://127.0.0.1:8776",
     ):
-        if candidate and candidate not in bases:
-            bases.append(candidate)
-    path = stt.get("transcribe_path") or "/api/v1/stt"
+        if not candidate or candidate in bases:
+            continue
+        if is_local_inference_url(candidate, cfg):
+            log.warning("Ignoring Station-local STT endpoint for Ultra: %s", candidate)
+            continue
+        bases.append(candidate)
+    if not bases:
+        raise RuntimeError(
+            "No remote LAN STT endpoint configured (Station inference disabled)."
+        )
+    path = stt.get("transcribe_path") or "/v1/audio/transcriptions"
     errors: list[str] = []
     hops: list[dict[str, Any]] = []
     prompt = vocab_mod.initial_prompt()
-    headers = {}
-    if corr_id:
-        headers["X-KPC-Stt-Id"] = corr_id
-        headers["X-KVS-Stt-Id"] = corr_id
+    headers = _stt_headers(cfg, corr_id)
     async with httpx.AsyncClient(timeout=float(stt.get("timeout_sec") or 120)) as client:
         for base in bases:
             url = base if base.endswith(path) else f"{base}{path}"
@@ -535,7 +738,7 @@ async def transcribe_wav(
                 ms = round((time.perf_counter() - t0) * 1000, 1)
                 body_preview = (r.text or "")[:500]
                 hop = {
-                    "hop": "pocket→sdk",
+                    "hop": "pocket→portable-worker",
                     "url": url,
                     "status": r.status_code,
                     "ms": ms,
@@ -561,7 +764,7 @@ async def transcribe_wav(
                 ms = round((time.perf_counter() - t0) * 1000, 1)
                 hops.append(
                     {
-                        "hop": "pocket→sdk",
+                        "hop": "pocket→portable-worker",
                         "url": url,
                         "status": None,
                         "ms": ms,
@@ -577,18 +780,31 @@ async def transcribe_wav(
 
 async def speak_wav(cfg: dict, text: str, voice: str | None = None, speed: float | None = None) -> bytes:
     vc = (cfg.get("providers") or {}).get("kayock_voice", {})
-    bases = [
+    path = vc.get("speak_path") or "/speak"
+    candidates: list[str] = []
+    for base in (
         (vc.get("base_url") or "").rstrip("/"),
         (vc.get("fallback_base_url") or "").rstrip("/"),
-    ]
-    # Portable Kayock Voice HTTPS — required for Piper/RVC when SDK path is down
-    portable = (vc.get("portable_speak_url") or "https://10.0.0.45:8766/speak").rstrip("/")
-    if portable.endswith("/speak"):
-        portable_base = portable[: -len("/speak")]
-    else:
-        portable_base = portable
-        portable = portable + "/speak"
-    path = vc.get("speak_path") or "/speak"
+    ):
+        if not base or base in candidates:
+            continue
+        if is_local_inference_url(base, cfg):
+            log.warning("Ignoring Station-local TTS endpoint for Ultra: %s", base)
+            continue
+        candidates.append(f"{base}{path}")
+    portable = (vc.get("portable_speak_url") or "").strip()
+    if portable:
+        pbase = _host_of(portable)
+        if pbase and not is_local_inference_url(portable, cfg):
+            full = portable if portable.rstrip("/").endswith("/speak") else portable.rstrip("/") + "/speak"
+            if full not in candidates:
+                candidates.append(full)
+        else:
+            log.warning("Ignoring Station-local portable_speak_url for Ultra: %s", portable)
+    if not candidates:
+        raise RuntimeError(
+            "No remote LAN TTS endpoint configured (Station inference disabled)."
+        )
     payload = {
         "text": text,
         "voice": voice or vc.get("default_voice") or "am_onyx",
@@ -598,43 +814,45 @@ async def speak_wav(cfg: dict, text: str, voice: str | None = None, speed: float
     }
     errors: list[str] = []
     async with httpx.AsyncClient(timeout=90.0, verify=False) as client:
-        for base in bases:
-            if not base:
-                continue
+        for url in candidates:
             try:
-                r = await client.post(f"{base}{path}", json=payload)
+                r = await client.post(url, json=payload)
                 r.raise_for_status()
                 return r.content
             except Exception as e:
-                errors.append(f"{base}: {e}")
-        try:
-            r = await client.post(portable, json=payload)
-            r.raise_for_status()
-            return r.content
-        except Exception as e:
-            errors.append(f"{portable_base}: {e}")
-    raise RuntimeError("TTS failed all endpoints: " + "; ".join(errors))
+                errors.append(f"{url}: {e}")
+    raise RuntimeError("Remote TTS failed: " + "; ".join(errors))
 
 
 async def discover_voices(cfg: dict) -> dict:
-    """Prefer Voice SDK /api/v1/voices; fall back to Portable OpenAI adapter."""
+    """Use remote Portable voice list (Portable adapter :8768); never Station SDK."""
     vc = (cfg.get("providers") or {}).get("kayock_voice", {})
-    sdk = (vc.get("base_url") or "http://127.0.0.1:8776").rstrip("/")
-    adapter = (vc.get("voices_url") or "http://10.0.0.45:8768/v1/voices").rstrip("/")
+    primary = (vc.get("base_url") or "").rstrip("/")
+    adapter = (vc.get("voices_url") or "").rstrip("/")
     from . import personality as persona
 
     async with httpx.AsyncClient(timeout=8.0, verify=False) as client:
+        if primary and not is_local_inference_url(primary, cfg):
+            try:
+                r = await client.get(f"{primary}/api/v1/voices")
+                if r.status_code == 200:
+                    data = r.json()
+                    data["face_voice_defaults"] = persona.FACE_VOICE_DEFAULTS
+                    data["personalities"] = persona.list_personalities()
+                    return data
+            except Exception as e:
+                log.info("Remote primary voices unavailable: %s", e)
+        if not adapter or is_local_inference_url(adapter, cfg):
+            return {
+                "ok": False,
+                "count": 0,
+                "voices": [],
+                "detail": "No remote LAN voices endpoint configured (Station inference disabled).",
+                "face_voice_defaults": persona.FACE_VOICE_DEFAULTS,
+                "personalities": persona.list_personalities(),
+            }
         try:
-            r = await client.get(f"{sdk}/api/v1/voices")
-            if r.status_code == 200:
-                data = r.json()
-                data["face_voice_defaults"] = persona.FACE_VOICE_DEFAULTS
-                data["personalities"] = persona.list_personalities()
-                return data
-        except Exception as e:
-            log.info("SDK voices unavailable: %s", e)
-        try:
-            r = await client.get(adapter if adapter.endswith("/voices") else adapter)
+            r = await client.get(adapter)
             r.raise_for_status()
             raw = r.json()
             rows = raw.get("data") or []
@@ -675,13 +893,16 @@ async def discover_voices(cfg: dict) -> dict:
 
 def _ollama_options(cfg: dict) -> dict:
     oc = (cfg.get("providers") or {}).get("ollama", {}) or {}
+    raw_ctx = int(oc.get("num_ctx") or 2048)
     opts = {
-        # Cap context — Station CPU prefill of long histories caused ~15–30s to first token
-        "num_ctx": int(oc.get("num_ctx") or 2048),
+        # Always bound context and keep inference on CPU on the LAN model host.
+        "num_ctx": max(512, min(raw_ctx, 3072)),
         "temperature": float(oc.get("temperature") or 0.6),
+        "num_gpu": int(oc.get("num_gpu") if oc.get("num_gpu") is not None else 0),
+        "num_thread": int(oc.get("num_thread") or 6),
     }
     if oc.get("num_predict") is not None:
-        opts["num_predict"] = int(oc["num_predict"])
+        opts["num_predict"] = max(32, min(1024, int(oc["num_predict"])))
     return opts
 
 
@@ -707,6 +928,39 @@ def trim_messages_for_latency(
     return out
 
 
+def _bound_messages(
+    messages: list[dict[str, str]], *, max_total_chars: int = 6000, max_turn_chars: int = 480
+) -> list[dict[str, str]]:
+    """Bound total prompt size: keep system + newest turns that fit the budget."""
+    if not messages:
+        return messages
+    system = [m for m in messages if m.get("role") == "system"][:1]
+    rest = [m for m in messages if m.get("role") != "system"]
+    sys_total = sum(len(m.get("content") or "") for m in system)
+    if sys_total > max(400, max_total_chars - 600):
+        keep = max(400, max_total_chars - 600)
+        content = (system[0].get("content") or "")[: keep - 1].rstrip() + "…"
+        system = [{"role": "system", "content": content}]
+        sys_total = len(content)
+    budget = max(240, max_total_chars - sys_total)
+    kept: list[dict[str, str]] = []
+    used = 0
+    for m in reversed(rest):
+        content = m.get("content") or ""
+        if len(content) > max_turn_chars:
+            content = content[: max_turn_chars - 1].rstrip() + "…"
+        add = len(content) + 16
+        if used + add > budget:
+            if kept:
+                break
+            content = content[: max(40, budget - 16)]
+            add = len(content) + 16
+        kept.append({"role": m.get("role") or "user", "content": content})
+        used += add
+    kept.reverse()
+    return list(system) + kept
+
+
 async def chat_stream_ollama(
     cfg: dict,
     messages: list[dict[str, str]],
@@ -714,46 +968,64 @@ async def chat_stream_ollama(
     *,
     profile: dict | None = None,
 ) -> AsyncIterator[str]:
-    oc = (cfg.get("providers") or {}).get("ollama", {})
+    oc = (cfg.get("providers") or {}).get("ollama", {}) or {}
     base = (oc.get("base_url") or "").rstrip("/")
-    model = model or (profile or {}).get("model") or oc.get("default_model") or "qwen2.5:3b"
+    assert_remote_inference_url(base, cfg, "chat")
+    model = model or (profile or {}).get("model") or oc.get("default_model") or "qwen3.5:4b"
     skip = set(oc.get("skip_models") or [])
     if model in skip:
         raise RuntimeError(
-            f"Model {model} is on the skip list (known broken on this Station)."
+            f"Model {model} is on the skip list (known incompatible weights)."
         )
     max_hist = int(
         (profile or {}).get("max_history_messages")
         or oc.get("max_history_messages")
-        or 8
+        or 6
     )
-    messages = trim_messages_for_latency(messages, max_history=max_hist)
-    keep_alive = oc.get("keep_alive") or "60m"
+    messages = trim_messages_for_latency(messages, max_history=min(max_hist, 8))
+    messages = _bound_messages(
+        messages, max_total_chars=int(oc.get("max_context_chars") or 6000)
+    )
+    keep_alive = oc.get("keep_alive") or "5m"
     opts = _ollama_options(cfg)
     if profile:
         if profile.get("num_ctx") is not None:
-            opts["num_ctx"] = int(profile["num_ctx"])
+            opts["num_ctx"] = max(512, min(int(profile["num_ctx"]), 3072))
         if profile.get("temperature") is not None:
             opts["temperature"] = float(profile["temperature"])
         if profile.get("num_predict") is not None:
-            opts["num_predict"] = int(profile["num_predict"])
-    payload = {
+            opts["num_predict"] = max(32, min(1024, int(profile["num_predict"])))
+    payload: dict[str, Any] = {
         "model": model,
         "messages": messages,
         "stream": True,
         "keep_alive": keep_alive,
         "options": opts,
     }
-    async with httpx.AsyncClient(timeout=120.0) as client:
+    # Disable qwen3.x thinking so tokens go to user-visible content.
+    payload["think"] = bool(oc.get("think", False))
+    connect = float(oc.get("connect_timeout_sec") or 5)
+    first_token = float(oc.get("first_token_timeout_sec") or 45)
+    read_timeout = max(first_token, float(oc.get("stream_inactivity_timeout_sec") or 45))
+    total_timeout = float(oc.get("total_timeout_sec") or 120)
+    deadline = time.perf_counter() + total_timeout
+    timeout = httpx.Timeout(connect=connect, read=read_timeout, write=10.0, pool=connect)
+    async with httpx.AsyncClient(timeout=timeout) as client:
         async with client.stream(
             "POST", f"{base}/api/chat", json=payload
         ) as resp:
             if resp.status_code >= 400:
                 body = await resp.aread()
-                raise RuntimeError(f"Ollama HTTP {resp.status_code}: {body[:300]!r}")
+                raise RuntimeError(
+                    f"LAN model {friendly_host(base)} HTTP {resp.status_code}: {body[:300]!r}"
+                )
             yielded = False
             thinking_tail = ""
             async for line in resp.aiter_lines():
+                if time.perf_counter() > deadline:
+                    raise TimeoutError(
+                        f"LAN model {model} exceeded {int(total_timeout)}s total timeout"
+                    )
                 if not line:
                     continue
                 import json
@@ -769,14 +1041,12 @@ async def chat_stream_ollama(
                 if piece:
                     yielded = True
                     yield piece
-                # deepseek-r1 may fill thinking before content; keep a short tail for fallback
+                # Keep a short thinking tail for honest empty-content errors.
                 think = msg.get("thinking") or ""
                 if think:
                     thinking_tail = (thinking_tail + think)[-800:]
                 if data.get("done"):
                     if not yielded:
-                        # deepseek-r1 often spends the whole num_predict budget on
-                        # `thinking` with empty `content` — fail so profile failover runs.
                         hint = (
                             " (had thinking tokens)" if thinking_tail.strip() else ""
                         )
@@ -790,6 +1060,10 @@ async def chat_complete_openai_compat(
     base_url: str, messages: list[dict[str, str]], model: str
 ) -> str:
     base = base_url.rstrip("/")
+    if is_local_inference_url(base):
+        raise LocalInferenceBlocked(
+            "Station inference is disabled for Ultra: OpenAI-compatible chat URL points at Station/localhost."
+        )
     if not base.endswith("/v1"):
         base = base + "/v1"
     async with httpx.AsyncClient(timeout=90.0) as client:
