@@ -2,18 +2,35 @@
 
 All notable changes to Kayock Pocket Companion are documented here.
 
-## 2.2.0-rc1 — Easy Install Edition (2026-12-22, development candidate)
+## [2.2.0] — 2026-12-22 — Easy Install Edition (released)
 
-- First-run `/setup` wizard and status dashboard: Single computer vs Distributed LAN, CPU/RAM/GPU detection with practical model recommendations, Ollama/llama.cpp discovery with real model catalogs, model selection, connection test, config backup on save.
-- Generic portable defaults (`config.portable.example.yaml`, `config.example.yaml`) with no lab IPs, Bryce, voices, Bridge secrets or paths. `config.lab.example.yaml` preserves Station remote-only lab policy; existing configs keep their values and policy on upgrade.
-- `deployment.mode` / `allow_local_inference` policy; missing keys default remote-only. Text-only chat works without TTS/STT/vision/internet; capability labels ready / not_configured / unavailable / intentionally_disabled via `/api/capabilities`; `/api/speak` returns clear 503 when TTS is not configured; chat readiness follows the selected provider.
-- Optional provider guidance for local TTS/Kokoro-compatible, STT worker, tesseract OCR, vision worker (SSH/HTTP), optional Bridge, optional internet/weather (offline intentional). Kayock Voice public repo not verified; generic guidance only.
-- Portable installer `deploy/install.sh` rewrite (dependency checks, venv, non-destructive generic config, SAN cert + key verification, path-aware systemd units, standalone mode, diagnostics), `deploy/install_windows.ps1`, Dockerfile/Compose, `scripts/diagnose.py`, new env overrides.
-- Android: generic `https://pocket.local:7475` placeholder, first-run Settings prompt, clearer TLS/host/timeout/connection errors, version 2.2.0-rc1 (APK not rebuilt).
+Released as tag `v2.2.0` and promoted to production after checks passed. Rollback
+to v2.1.0 is preserved with a manifest backup (see `docs/ROLLBACK_2.2.md`).
+
+### Added
+- First-run `/setup` wizard and status dashboard: Single computer vs Distributed LAN, CPU/RAM/GPU detection with practical model recommendations, Ollama/llama.cpp discovery with real model catalogs, model selection, connection test, and config backup on save.
+- Generic portable defaults (`config.portable.example.yaml`, `config.example.yaml`) with no lab IPs, personal names, voices, Bridge secrets or lab paths. `config.lab.example.yaml` preserves Station remote-only lab policy; existing configs keep their values and policy on upgrade.
+- `deployment.mode` / `allow_local_inference` policy; missing keys default remote-only. Text-only chat works without TTS/STT/vision/internet; capability labels ready / not_configured / unavailable / intentionally_disabled via `/api/capabilities`; `/api/speak` returns a clear 503 when TTS is not configured; chat readiness follows the selected provider.
+- Optional local TTS adapter `deploy/local_tts_speak_adapter.py` (OpenAI-compatible `/v1/audio/speech` -> Pocket `/speak`, tested with synthetic upstream) and optional HTTP vision worker `deploy/portable_vision_http_worker.py`. `server/vision.py` now supports HTTP `/analyze` in addition to SSH and enforces the LAN localhost block. Optional STT guidance, tesseract OCR detection, optional Bridge, internet/weather off by default (offline intentional). Kayock Voice public repo could not be verified; docs give generic compatible instructions and the adapter.
+- Portable installer `deploy/install.sh` rewrite (dependency checks, venv, non-destructive generic config, SAN cert + key verification, path-aware systemd units, standalone mode, diagnostics), `deploy/install_windows.ps1` with LAN IP SAN detection, `deploy/uninstall.sh` that removes only user units and keeps data, `scripts/diagnose.py`, new env overrides.
+- Docker support: `deploy/Dockerfile`, `deploy/docker-entrypoint.sh`, `deploy/docker-compose.yml`, `.dockerignore` excluding runtime data/config/certs/secrets; optional TLS proxy runs when certs are mounted; configurable host ports; `host.docker.internal` mapping. Verified with Docker 29.10.2 including real host Ollama chat and restart persistence.
+- Android 2.2.0 APK (`releases/android/pocket-companion-2.2.0-dev-signed.apk`, debug APK too): rebuilt and v2-signed, generic `https://pocket.local:7475` placeholder, first-run Settings prompt, clearer TLS/host/timeout/connection errors, generic signing key for future updates. Emulator-verified first run, host-not-found, HTTP rejection, TLS-untrusted message, and debug APK update over 2.1 debug.
 - Main shell Setup button + guided banner; Settings capability grid; setup assets in service-worker shell.
-- Docs: Getting Started (illustrated SVG), Setup, Compatibility Matrix, Troubleshooting, Linux/Windows/Docker guides, Tim's ready-to-copy AI prompt, Verification, Release Notes, Rollback.
-- Tests: new portable setup suite (synthetic localhost fixtures), disposable fresh-install rehearsal (11/11 scenarios), Android static checks updated to 31/31.
+- Docs: Getting Started with phone/tablet/desktop screenshots and SVG flow, Setup, Compatibility Matrix, Troubleshooting, Linux/Windows/Docker guides, Tim's ready-to-copy AI prompt, Verification, Release Notes, Android build evidence, Rollback.
+- Release script `scripts/make_release.sh` builds a clean source archive excluding data/config/certs/secrets/backups/caches.
+- Tests/rehearsals: portable setup suite including HTTP vision test (synthetic localhost fixtures), revised fresh-install rehearsal (11/11), new lifecycle rehearsal install/restart/uninstall/upgrade/rollback (7/7), Android static 31/31, firmware host mocks 246 passed, 7/7 Node suites, full Python suite passing.
 
+### Changed
+- Version 2.2.0 across server, web shell/cache, Android and docs.
+- Verified wizard layout at 390×844, 820×1180 and 1440×1000 with no horizontal overflow.
+- Real inference checks: standalone local Ollama `qwen2.5:3b`, Distributed-LAN llama.cpp `als-bryce-q4km`, Docker host Ollama `qwen2.5:3b`, and text-only mode.
+- Production promoted to 2.2.0 with existing data/config/certs/env preserved; v2.1.0 rollback backup retained.
+
+### Known limits
+- Physical Android/iPhone/Cardputer/audio/vision hardware checks were not done.
+- Windows installer syntax validated only; not executed on Windows. macOS not tested.
+- Real external Kokoro/TTS and real vision model hardware were not run; adapter/worker tested with synthetic endpoints.
+- Existing production Station policy/model/voice/vision/Bridge values remain configured and untouched.
 
 ## [2.1.0] — 2026-12-22 — Phase 2.1 production release
 

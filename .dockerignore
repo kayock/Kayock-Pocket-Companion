@@ -1,0 +1,25 @@
+# Never bake runtime state, secrets, certificates or build caches into the image.
+.git
+.gitignore
+.venv
+venv
+data
+certs
+backups
+releases
+dist
+mission-private
+.pytest_cache
+.coverage
+htmlcov
+node_modules
+__pycache__
+*.pyc
+*.pyo
+*.log
+.env
+android/.gradle
+android/app/build
+android/build
+android/.gradle-dist
+firmware/cardputer-adv/artifacts

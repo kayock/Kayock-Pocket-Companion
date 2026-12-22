@@ -10,9 +10,10 @@ COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
-RUN mkdir -p /app/data /app/certs /app/backups && chmod +x /app/run.py /app/run_tls.py
+RUN mkdir -p /app/data /app/certs /app/backups \
+    && chmod +x /app/run.py /app/run_tls.py /app/deploy/docker-entrypoint.sh
 
 EXPOSE 7474 7475
-# The container runs the HTTP app. Run a second process/container with
-# `python run_tls.py` if you want the bundled TLS proxy, or use a reverse proxy.
-CMD ["python", "run.py"]
+# Serves HTTP on 7474. When /app/certs/server.crt and server.key are mounted,
+# the same container also runs the HTTPS proxy on 7475 (shared app state).
+CMD ["/app/deploy/docker-entrypoint.sh"]

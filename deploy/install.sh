@@ -4,8 +4,9 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-UNIT_DIR="${HOME}/.config/systemd/user"
+UNIT_DIR="${KPC_UNIT_DIR:-${HOME}/.config/systemd/user}"
 INSTALL_SYSTEMD="${KPC_INSTALL_SYSTEMD:-1}"
+SKIP_SYSTEMCTL="${KPC_SKIP_SYSTEMCTL:-0}"
 SKIP_PIP="${KPC_SKIP_PIP:-0}"
 HOMEPAGE_CARD="${KPC_HOMEPAGE_CARD:-0}"
 PORT="${KPC_PORT:-7474}"
@@ -30,7 +31,8 @@ Options:
 
 Environment overrides:
   KPC_PORT, KPC_TLS_PORT, KPC_HOST, KPC_PYTHON, KPC_SKIP_PIP,
-  KPC_INSTALL_SYSTEMD, KPC_ALLOW_LOCAL_INFERENCE, KPC_CERT_SAN
+  KPC_INSTALL_SYSTEMD, KPC_ALLOW_LOCAL_INFERENCE, KPC_CERT_SAN,
+  KPC_UNIT_DIR, KPC_SKIP_SYSTEMCTL
 EOF
       exit 0
       ;;
@@ -170,10 +172,14 @@ if [[ "$INSTALL_SYSTEMD" == "1" ]]; then
       -e "s|%h|$HOME|g" \
       "$SRC" > "$DEST"
   done
-  systemctl --user daemon-reload
-  systemctl --user enable --now kayock-pocket-companion.service
-  systemctl --user enable --now kayock-pocket-companion-tls.service
-  say "systemd user services enabled and started."
+  if [[ "$SKIP_SYSTEMCTL" == "1" ]]; then
+    say "systemd unit files written to $UNIT_DIR (enable/start skipped for rehearsal)."
+  else
+    systemctl --user daemon-reload
+    systemctl --user enable --now kayock-pocket-companion.service
+    systemctl --user enable --now kayock-pocket-companion-tls.service
+    say "systemd user services enabled and started."
+  fi
 else
   say "Standalone mode: start the server yourself with:"
   echo "  cd \"$ROOT\" && ./run.py"
@@ -192,7 +198,7 @@ if [[ -f "$ROOT/scripts/diagnose.py" ]]; then
 fi
 
 echo
-echo "Installed Pocket Companion 2.2 candidate."
+echo "Installed Pocket Companion 2.2.0."
 echo "HTTP:    http://${LAN_IP}:${PORT}/"
 echo "HTTPS:   https://${LAN_IP}:${TLS_PORT}/"
 echo "Setup:   https://${LAN_IP}:${TLS_PORT}/setup"

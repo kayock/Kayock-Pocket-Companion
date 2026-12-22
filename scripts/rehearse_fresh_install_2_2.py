@@ -218,7 +218,7 @@ def main() -> int:
 
         def scenario_fresh_status():
             h = client.get("/api/health").json()
-            assert h["version"] == "2.2.0-rc1"
+            assert h["version"] == "2.2.0"
             assert h["inference_mode"] == "local-allowed"
             st = client.get("/api/setup/status").json()
             assert st["setup"]["completed"] is False
@@ -365,7 +365,7 @@ def main() -> int:
                 err = exc
             # Trusted CA (the installer cert) succeeds on IP SAN.
             good = httpx.get(f"https://127.0.0.1:{tls_port}/api/health", verify=str(root / "certs" / "server.crt"), timeout=5.0)
-            assert good.status_code == 200 and good.json()["version"] == "2.2.0-rc1"
+            assert good.status_code == 200 and good.json()["version"] == "2.2.0"
             # Plain HTTP to TLS port fails, no downgrade.
             try:
                 httpx.get(f"http://127.0.0.1:{tls_port}/api/health", timeout=5.0)
@@ -471,7 +471,7 @@ print(json.dumps(out))
             c2 = httpx.Client(base_url=base_url, timeout=30.0)
             try:
                 h = c2.get("/api/health").json()
-                assert h["version"] == "2.2.0-rc1" and h["setup_completed"] is True
+                assert h["version"] == "2.2.0" and h["setup_completed"] is True
                 st = c2.get("/api/setup/status").json()
                 assert st["setup"]["completed"] is True
                 assert st["capabilities"]["chat"]["state"] == "ready"

@@ -263,6 +263,68 @@ def test_endpoint_validation_and_policy():
         )
 
 
+def test_http_vision_worker_status_analyze_and_lan_policy(monkeypatch):
+    import asyncio
+
+    from server import config as cfgmod
+    from server import vision as vision_mod
+
+    class VisionHandler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            return
+
+        def _json(self, code, data):
+            body = json.dumps(data).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_GET(self):
+            if self.path == "/health":
+                self._json(200, {"ok": True, "model": "fake-vl", "ocr": True})
+            else:
+                self._json(404, {"ok": False})
+
+        def do_POST(self):
+            n = int(self.headers.get("Content-Length") or 0)
+            job = json.loads(self.rfile.read(n) or b"{}")
+            if self.path == "/analyze":
+                self._json(200, {"ok": True, "answer": "A red square with the word STOP.", "ocr_text": "STOP", "model": "fake-vl", "ms_total": 5, "received_mode": job.get("mode")})
+            else:
+                self._json(404, {"ok": False})
+
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), VisionHandler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{srv.server_address[1]}"
+        vision_mod._state["status"] = None
+        vision_mod._state["status_at"] = 0.0
+        vision_mod._semaphores.clear()
+        vision_mod._result_cache.clear()
+        cfg = copy.deepcopy(cfgmod.DEFAULTS)
+        cfg["deployment"] = {"mode": "standalone", "allow_local_inference": True, "profile": "standalone"}
+        cfg["vision"].update({"enabled": True, "transport": "http", "base_url": url, "cache_ttl_sec": 0})
+        st = asyncio.run(vision_mod.status(cfg))
+        assert st["state"] == "healthy" and st["ok"] is True
+        out = asyncio.run(vision_mod.analyze(cfg, b"\xff\xd8\xff" + b"x" * 64, question="what is written?", mode="label"))
+        assert out["ok"] is True and "red square" in out["answer"] and out["ocr_text"] == "STOP"
+        assert out["received_mode"] == "label"
+        # Same localhost URL is blocked in distributed LAN/remote-only mode.
+        lan = copy.deepcopy(cfg)
+        lan["deployment"] = {"mode": "lan", "allow_local_inference": False, "profile": "lan"}
+        vision_mod._state["status"] = None
+        vision_mod._state["status_at"] = 0.0
+        st2 = asyncio.run(vision_mod.status(lan))
+        assert st2["state"] == "disabled" and st2["ok"] is False
+        with pytest.raises(vision_mod.VisionUnavailable, match="LAN/remote-only"):
+            asyncio.run(vision_mod.analyze(lan, b"\xff\xd8\xff" + b"x" * 64, question="what?"))
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
 def test_fresh_setup_discovery_apply_and_capabilities(tmp_path, monkeypatch, fake_ollama, fake_llama):
     cfgmod, main_mod, _ = _isolate(tmp_path, monkeypatch)
     client = TestClient(main_mod.app)
@@ -477,7 +539,7 @@ def test_wizard_dashboard_ui_wiring_and_mobile():
     assert 'href="/setup"' in SETTINGS and "/api/capabilities" in SETTINGS
     # Service worker caches setup shell.
     assert '"/setup"' in SW and '"/js/setup.js"' in SW and '"/css/setup.css"' in SW
-    assert 'kpc-shell-v2.2.0-rc1' in SW
+    assert 'kpc-shell-v2.2.0' in SW
     # JS syntax check with Node.
     node = subprocess.run(["node", "--check", str(ROOT / "web" / "js" / "setup.js")], capture_output=True, text=True)
     assert node.returncode == 0, node.stderr
@@ -522,7 +584,7 @@ def test_installer_docs_and_scripts_present_and_syntax_ok():
         "docs/WINDOWS_2.2.md",
         "docs/DOCKER_2.2.md",
         "docs/VERIFICATION_2.2.md",
-        "docs/RELEASE_NOTES_2.2.0-rc1.md",
+        "docs/RELEASE_NOTES_2.2.0.md",
         "docs/ROLLBACK_2.2.md",
         "docs/assets/setup-flow-2.2.svg",
     ):

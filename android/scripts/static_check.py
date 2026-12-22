@@ -230,10 +230,10 @@ if "compileSdk = 34" not in build or "minSdk = 26" not in build:
     fail("expected compileSdk 34 and minSdk 26")
 else:
     ok("compileSdk 34 / minSdk 26 / targetSdk 34")
-if "versionName = \"2.2.0-rc1\"" not in build:
-    fail("versionName should be 2.2.0-rc1")
+if "versionName = \"2.2.0\"" not in build:
+    fail("versionName should be 2.2.0")
 else:
-    ok("versionName 2.2.0-rc1")
+    ok("versionName 2.2.0")
 if re.search(r"^\s*dependencies\s*\{", build, flags=re.M) and "implementation(" in build:
     fail("unexpected third-party runtime dependency in app/build.gradle.kts")
 else:

@@ -3,18 +3,25 @@
 #   mkdir -p data certs
 #   cp config.portable.example.yaml data/config.yaml
 #   docker compose -f deploy/docker-compose.yml up --build
-# Then open http://localhost:7474/setup (or put it behind your TLS proxy).
+# Then open http://localhost:7474/setup, or https://localhost:7475/setup when
+# certs/server.crt and certs/server.key are present.
 #
 # For single-computer inference inside Docker, point Setup at
-# http://host.docker.internal:<port> and set mode standalone.
+# http://host.docker.internal:<port> and set mode standalone. On Linux, make
+# the host model service listen on 0.0.0.0 or the Docker bridge as well as
+# localhost (for Ollama: OLLAMA_HOST=0.0.0.0).
+#
+# Override host ports with KPC_HTTP_PORT and KPC_TLS_PORT if 7474/7475 are in use.
 services:
   pocket:
     build:
       context: ..
       dockerfile: deploy/Dockerfile
     ports:
-      - "7474:7474"
-      - "7475:7475"
+      - "${KPC_HTTP_PORT:-7474}:7474"
+      - "${KPC_TLS_PORT:-7475}:7475"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
     volumes:
       - ../data:/app/data
       - ../certs:/app/certs

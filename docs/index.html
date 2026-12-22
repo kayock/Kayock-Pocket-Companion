@@ -6,7 +6,7 @@
     <title>Kayock Pocket Companion — Local-first animated AI companion</title>
     <meta
       name="description"
-      content="Kayock Pocket Companion Ultra v2.1.0 — local-first animated AI companion for iPhone, Android, desktop and Cardputer. Portable Bryce model, vision, gestures, memory, Life tools, arcade and co-op."
+      content="Kayock Pocket Companion v2.2.0 — local-first animated AI companion for iPhone, Android, desktop and Cardputer. Bring your own local or LAN model, optional voice and vision, memory, Life tools, arcade and co-op."
     />
     <link rel="icon" href="icon-192.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -343,7 +343,7 @@
           <img src="icon-192.png" alt="Kayock Pocket Companion icon" />
           <div>
             KAYOCK
-            <small>Pocket Companion · v2.1.0 Ultra</small>
+            <small>Pocket Companion · v2.2.0 Easy Install Edition</small>
           </div>
         </div>
         <nav class="topnav" aria-label="Product">
@@ -369,8 +369,8 @@
           <div class="cta">
             <a class="btn primary" id="launchBtn" href="https://github.com/kayock/Kayock-Pocket-Companion#quick-start-station">Launch Companion</a>
             <a class="btn" href="https://github.com/kayock/Kayock-Pocket-Companion">GitHub</a>
-            <a class="btn" href="https://github.com/kayock/Kayock-Pocket-Companion/releases/tag/v2.1.0"
-              >Download v2.1.0</a
+            <a class="btn" href="https://github.com/kayock/Kayock-Pocket-Companion/releases/tag/v2.2.0"
+              >Download v2.2.0</a
             >
             <a class="btn" id="sdkBtn" href="/">Voice SDK dashboard</a>
           </div>
@@ -429,9 +429,9 @@
       </section>
 
       <section id="features">
-        <h2>What ships in v2.1.0 Ultra</h2>
+        <h2>What ships in v2.2.0</h2>
         <p class="lead">
-          Built on the verified v2.0.1 baseline. Default chat is Bryce ALS Q4_K_M on Portable; no cloud account is required for the companion shell.
+          Portable Easy Install edition: guided setup for your own Ollama or OpenAI-compatible llama.cpp model, single-computer or distributed-LAN modes, optional voice/vision, text-only offline tools and preserved Station lab upgrades.
         </p>
         <div class="grid3">
           <article class="tile">
@@ -456,7 +456,7 @@
           <article class="tile">
             <h3>Intelligence profiles</h3>
             <p>
-              Quick / Smart / Deep profile selection; default chat uses Bryce ALS Q4_K_M on Portable with remote-only routing and explicit fallback controls.
+              Quick / Smart / Deep profile selection; existing lab installs keep their configured model and remote-only routing, while new installs choose a model in Setup.
               Provider status distinguishes healthy, optional, auth-required, and disabled — not fake
               critical failures.
             </p>
@@ -476,8 +476,20 @@
 
 
       <section id="ultra">
-        <h2>New in v2.1.0 Ultra</h2>
+        <h2>New in 2.2.0 — Easy Install Edition</h2>
         <div class="grid3">
+          <article class="tile">
+            <h3>Guided setup wizard</h3>
+            <p>Hardware detection, real Ollama/llama.cpp discovery and model catalogs, connection test, config backups and readiness dashboard.</p>
+          </article>
+          <article class="tile">
+            <h3>Portable installers</h3>
+            <p>Linux, Windows and tested Docker Compose workflows with generic config, diagnostics, uninstall that keeps data, and rollback preserved.</p>
+          </article>
+          <article class="tile">
+            <h3>Optional modules</h3>
+            <p>Text-only chat works alone; TTS adapter, HTTP vision worker, STT, OCR, Bridge and internet are optional with clear labels.</p>
+          </article>
           <article class="tile">
             <h3>Vision Lab</h3>
             <p>Compare Observations, Workbench Detective, I-Spy, visual scavenger hunt and Screen pair-reader with risk wording flags and explicit Stop/cancel.</p>
@@ -500,7 +512,7 @@
           </article>
           <article class="tile">
             <h3>Clients</h3>
-            <p>Development-signed Android 2.1.0-rc1 APK and compile-only Cardputer ADV firmware package are published as clearly labeled release assets.</p>
+            <p>Development-signed Android 2.2.0 APK (rebuilt and emulator-tested) and unchanged Cardputer ADV firmware package are published with checksums.</p>
           </article>
         </div>
       </section>
@@ -519,7 +531,7 @@
             <p>
               <strong style="color: var(--ok)">Verified:</strong> iPhone Kayock Local STT (PCM/WAV),
               Windows Local STT over HTTPS, Classic recognition, Onyx TTS, camera opt-in/release,
-              HTTP+HTTPS health 2.1.0, SW <code>kpc-shell-v2.1.0</code>.
+              HTTP+HTTPS health 2.2.0, SW <code>kpc-shell-v2.2.0</code>, Android 2.2.0 emulator first-run and TLS diagnostics.
             </p>
             <p style="margin-top: 0.75rem">
               <strong style="color: var(--warm)">Additional testing:</strong> long-session continuous
@@ -581,6 +593,8 @@
       <section id="docs">
         <h2>Documentation &amp; links</h2>
         <div class="links">
+          <a class="btn" href="../docs/GETTING_STARTED_2.2.md">Getting Started 2.2</a>
+          <a class="btn" href="../docs/RELEASE_NOTES_2.2.0.md">Release notes 2.2.0</a>
           <a class="btn" href="../docs/INSTALL.md">Installation guide</a>
           <a class="btn" href="../docs/IPHONE.md">iPhone HTTPS guide</a>
           <a class="btn" href="../docs/ARCHITECTURE.md">Architecture</a>

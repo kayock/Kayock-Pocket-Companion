@@ -1,15 +1,18 @@
-# Pocket Companion Android client (v2.2.0-rc1)
+# Pocket Companion Android client (v2.2.0)
 
 A thin, trusted-TLS Android WebView wrapper for the existing Pocket Companion
 PWA. It shares the Pocket server's single authoritative state: profiles,
 conversation codes/handoff, reminders, memory, device registration and Bridge.
 It does not keep a second conversation database or run any background capture.
 
-> **Build status:** Built, signed and installed/launched on an Android 14
-> emulator with an isolated JDK 17 / Android SDK 34 / Gradle 8.7 toolchain
-> (`/home/kayock/android-toolchain`). APKs are in `releases/android/`; see
-> `docs/ANDROID_BUILD_EVIDENCE.md`. No physical device test has been done yet.
-> Build steps are below.
+> **Build status (2.2.0):** Rebuilt, v2-signed and installed on an Android 14
+> emulator with an isolated JDK 17 / Android SDK 34 / Gradle 8.7 toolchain.
+> APKs: `releases/android/pocket-companion-2.2.0-dev-signed.apk` and
+> `releases/android/pocket-companion-2.2.0-debug.apk`; checksums in
+> `releases/SHA256SUMS-2.2.0.txt`. Emulator checks: first-run Settings, host-not-found,
+> HTTP rejection, TLS-untrusted message, and debug APK update from 2.1 debug.
+> See `docs/ANDROID_BUILD_EVIDENCE.md`. No physical phone/tablet test yet.
+> The 2.1.0-rc1 preview APK used a different test key; uninstall it before installing 2.2.0 dev-signed.
 
 ## What the wrapper does
 

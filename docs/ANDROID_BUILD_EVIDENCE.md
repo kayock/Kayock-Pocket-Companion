@@ -1,113 +1,57 @@
-# Android build evidence — Pocket Companion Ultra 2.1.0-rc1
+# Android build evidence — Pocket Companion 2.2.0
 
-Date: 2026-12-22 (Station, Linux x86_64). Branch: `feature/v2.1`.
+Date: 2026-12-22 (Station, Linux x86_64). Branch: `feature/v2.2` / tag `v2.2.0`.
 
-## Isolated toolchain used (outside the repository)
+## Builds
 
-Installed under `/home/kayock/android-toolchain` without sudo:
+| Artifact | Size | SHA-256 | Signing |
+|---|---|---|---|
+| `releases/android/pocket-companion-2.2.0-dev-signed.apk` | 29,641 B | `380586be864ae5d98315d024871cb8f4fe27cb2fa37c3c704776ad949ef99381` | v2; `CN=Pocket Companion Dev, OU=Development, O=Kayock`; cert SHA-256 `bb8a7e8e4d8af34752cf35db0ccd2ad377a30e8e36f3d688e1c2d1a6a2be552c` |
+| `releases/android/pocket-companion-2.2.0-debug.apk` | 32,689 B | `0a90dfa4c57e5b257fe78da59235fc07006a701fad7da4e1fa83ec68f01ea002` | v2; Android debug key; app id `com.kayock.pocketcompanion.debug` |
 
-- Temurin JDK 17: `jdk-17.0.21.1+2` (Eclipse Adoptium API latest 17 tarball)
-- Android SDK command line tools: `commandlinetools-linux-11076708_latest.zip`
-- Android SDK packages: `platform-tools`, `platforms;android-34`, `build-tools;34.0.0`
-- Gradle 8.7 downloaded by `android/gradlew` into `android/.gradle-dist/`
-  (ignored by Git)
-- Development signing key: `/home/kayock/android-toolchain/dev-keystore.jks`
-  (alias `pocketdev`, outside the repo, password not recorded in Git). This is a
-  development-only key. Build release APKs for real use with an owner-held key.
+Both APKs report `versionCode=20200`, release `versionName=2.2.0`, debug `2.2.0-debug`, `minSdkVersion 26`, `targetSdkVersion 34`, `compileSdk 34`.
 
-## Exact commands
+## Toolchain and exact commands
+
+Isolated toolchain outside the repo: `/home/kayock/android-toolchain` (Temurin JDK 17, Android SDK platform 34, build-tools 34.0.0, platform-tools), Gradle 8.7 downloaded by `android/gradlew`. Keystore is outside the repo and its password is not stored in Git.
 
 ```bash
+cd android
 export JAVA_HOME=/home/kayock/android-toolchain/jdk-17.0.21.1+2
 export ANDROID_HOME=/home/kayock/android-toolchain/sdk
 export ANDROID_SDK_ROOT="$ANDROID_HOME"
 export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$PATH"
-cd ~/Kayock-Pocket-Companion-ultra/android
-
-# Debug APK (auto-signed with the standard Android debug key)
-./gradlew --no-daemon assembleDebug
-
-# Release APK signed with an environment-supplied dev keystore
-export POCKET_KEYSTORE_FILE=/home/kayock/android-toolchain/dev-keystore.jks
+export POCKET_KEYSTORE_FILE=<owner-held dev keystore path>
 export POCKET_KEYSTORE_ALIAS=pocketdev
-export POCKET_KEYSTORE_PASSWORD=...   # not stored in Git
-export POCKET_KEY_PASSWORD=...
-./gradlew --no-daemon assembleRelease lintDebug
-
-python3 scripts/static_check.py
+export POCKET_KEYSTORE_PASSWORD=<not stored>
+export POCKET_KEY_PASSWORD=<not stored>
+./gradlew --no-daemon clean assembleRelease assembleDebug
 ```
 
-Without the `POCKET_KEYSTORE_*` variables, `assembleRelease` produces an
-unsigned APK. No keystore or password is stored in the repository; the
-`android/.gitignore` excludes `.gradle/`, `.gradle-dist/`, `app/build/`,
-`local.properties`, `*.jks` and `*.keystore`.
-
-## Results
-
-| Check | Result |
-| --- | --- |
-| `assembleDebug` | BUILD SUCCESSFUL |
-| `assembleRelease` (dev-signed) | BUILD SUCCESSFUL |
-| `lintDebug` | 0 errors, 24 warnings |
-| `scripts/static_check.py` | 30/30 pass (see below) |
-| `apksigner verify` debug APK | Verifies, APK Signature Scheme v2 |
-| `apksigner verify` dev-signed release APK | Verifies, APK Signature Scheme v2, 1 signer |
-| `aapt dump badging` | `com.kayock.pocketcompanion`, versionCode 20100, versionName `2.1.0-rc1`, minSdk 26, targetSdk/compileSdk 34 |
-| Manifest permissions | INTERNET, ACCESS_NETWORK_STATE, RECORD_AUDIO, CAMERA, MODIFY_AUDIO_SETTINGS, WAKE_LOCK only |
-
-Artifacts copied to `releases/android/`:
-
-- `pocket-companion-2.1.0-rc1-debug.apk` — 30,853 bytes, SHA-256
-  `815e75c9bc3b87ee6df4d54f498628e27d95f10987f7eb32d711b63d4dc832d3`
-- `pocket-companion-2.1.0-rc1-dev-signed.apk` — 27,921 bytes, SHA-256
-  `8d4c153d38aab1e2c0b41988e248e8285839ac9392d3ceaf18fd3f96afdd5c08`
-
-The debug APK uses application id `com.kayock.pocketcompanion.debug`; the
-release dev-signed APK uses `com.kayock.pocketcompanion`.
-
-## Emulator smoke test (Android 14 x86_64, headless)
-
-The SDK emulator and `system-images;android-34;google_apis;x86_64` were
-installed under the isolated SDK. An AVD `pocket_test` (Pixel 5, 1080x2340,
-Android 14) was booted headless with `-no-window -no-audio -gpu
-swiftshader_indirect -no-snapshot` (KVM available).
+Signing verification:
 
 ```bash
-adb install -r releases/android/pocket-companion-2.1.0-rc1-dev-signed.apk
-adb shell am start -n com.kayock.pocketcompanion/.MainActivity
-adb logcat -s PocketCompanion
-adb install -r releases/android/pocket-companion-2.1.0-rc1-debug.apk
+apksigner verify --verbose --print-certs releases/android/pocket-companion-2.2.0-dev-signed.apk
+apksigner verify --verbose --print-certs releases/android/pocket-companion-2.2.0-debug.apk
+# both: Verifies; Verified using v2 scheme: true
 ```
 
-Observed on the emulator:
+## Android 14 emulator checks (AVD `pocket_test`, x86_64)
 
-- Both APKs install successfully (`Success`); package list shows
-  `com.kayock.pocketcompanion` and `com.kayock.pocketcompanion.debug`.
-- `MainActivity` starts and is the top resumed activity; process alive.
-- Status strip and SETTINGS button render (screenshot:
-  `releases/android/emulator-launch-tls-reject.png`).
-- Logcat: `PocketCompanion: TLS certificate error; refusing connection:
-  https://10.0.0.202:7475/` — the self-signed preview/production leaf was not
-  trusted by the emulator and the app correctly refused it, showing
-  `Pocket · offline or TLS not trusted`. This confirms TLS is not bypassed.
-- Not tested on emulator: installing the private LAN CA and loading the live
-  PWA, mic/camera permission flows, file picker, rotation, physical keyboard.
+Verified on the emulator:
 
-## Build-only vs runtime-tested
+- Release APK clean install succeeded (`adb install ...` → Success) and launched.
+- First run opened **Pocket settings** automatically with the generic placeholder `https://pocket.local:7475` and first-run/TLS/CA guidance. Screenshot: `docs/screenshots/android-2.2-first-run.png`.
+- Pressing **Test connection** with the placeholder showed: `Connection failed: Server name not found. Check the host name in the URL and that this device is on the same Wi-Fi/LAN.` Screenshot: `docs/screenshots/android-2.2-connection-error.png`.
+- Entering `http://example.com` and testing showed: `Use an https:// URL. Cleartext HTTP and TLS bypasses are not allowed.` Screenshot: `docs/screenshots/android-2.2-invalid-url.png`.
+- Entering `https://10.0.0.202:7476` (self-signed preview certificate not trusted by the emulator) and testing showed: `Connection failed: TLS certificate is not trusted by this device... TLS errors are never bypassed.` (text verified via UI dump; no lab address screenshot committed).
+- Debug APK in-place upgrade: installed `pocket-companion-2.1.0-rc1-debug.apk`, then `adb install -r pocket-companion-2.2.0-debug.apk` → Success; package reported `versionName=2.2.0-debug`, `versionCode=20200`.
+- The 2.1.0-rc1 dev-signed APK used a different test key (`OU=RC1`), so an in-place update from that exact preview APK is rejected by Android signature checking. Users must uninstall the old preview APK first; Pocket server data is unaffected. 2.2.0 uses the generic `OU=Development` key for future in-place updates signed with the same key.
 
-APKs build, sign, install and launch on the Android 14 emulator. No APK has
-been installed on Eric's tablet, Tim's Android device, or any physical device
-yet. Live LAN PWA loading, CA trust, permissions and physical audio/video need
-physical-device testing. Lint warnings are non-blocking
-(deprecation/accessibility/target API notes).
+## Not tested on emulator/physical device
 
-## Device install quick commands
+- Installing a trusted CA and loading the live HTTPS PWA in the app on a physical phone/tablet.
+- Real microphone/camera permissions, capture, Stop release, rotation and file picker on physical hardware.
+- Physical Android tablet/phone and iPhone/iPad Safari.
 
-```bash
-adb devices
-adb install -r releases/android/pocket-companion-2.1.0-rc1-dev-signed.apk
-adb logcat -s PocketCompanion
-```
-
-See `docs/ANDROID_2.1.md` for LAN server setup, TLS trust, permissions, and
-the physical-test checklist.
+No APK has been installed on Eric's tablet or Tim's device in this release. The APK is signed with a development key and should be treated as a portable development-signed build.

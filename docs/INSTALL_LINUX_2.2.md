@@ -1,4 +1,4 @@
-# Pocket Companion 2.2 — Linux installation
+# Pocket Companion 2.2.0 — Linux installation
 
 ## Requirements
 
@@ -10,9 +10,8 @@
 ## Install
 
 ```bash
-git clone https://github.com/kayock/Kayock-Pocket-Companion.git
+git clone --branch v2.2.0 --depth 1 https://github.com/kayock/Kayock-Pocket-Companion.git
 cd Kayock-Pocket-Companion
-git checkout feature/v2.2
 ./deploy/install.sh
 ```
 
@@ -37,6 +36,7 @@ The installer:
 | `KPC_LAN_IP` | IP placed in certificate SAN |
 | `KPC_CERT_SAN` | Extra SAN entries, e.g. `IP:192.168.1.20,DNS:pocket.home` |
 | `KPC_PYTHON` | Python executable |
+| `KPC_UNIT_DIR`, `KPC_SKIP_SYSTEMCTL=1` | Write user unit files to a chosen directory without calling systemctl (used by the disposable lifecycle rehearsal) |
 
 ## Standalone run (no systemd)
 
@@ -59,6 +59,8 @@ journalctl --user -u kayock-pocket-companion-tls -n 50
 ./.venv/bin/python scripts/diagnose.py --root . --https-check --ca certs/server.crt
 ```
 
-## Upgrade and rollback
+## Upgrade, uninstall and rollback
 
-Existing config, data and certificates are preserved. Setup writes `data/config.yaml.setup-<timestamp>` backups. See [ROLLBACK_2.2.md](ROLLBACK_2.2.md).
+- Upgrade: `git fetch --tags && git checkout v2.2.0 && ./deploy/install.sh`. Existing config, data and certificates are preserved. Setup writes `data/config.yaml.setup-<timestamp>` backups.
+- Uninstall services only: `./deploy/uninstall.sh`. It stops/disables the two user units and removes their unit/drop-in files. Project files, `data/`, `certs/`, `backups/` and secrets are kept.
+- Rollback: see [ROLLBACK_2.2.md](ROLLBACK_2.2.md). The disposable lifecycle rehearsal verified v2.1.0→v2.2.0 upgrade and rollback with config, certs, env file and SQLite memory fact unchanged.

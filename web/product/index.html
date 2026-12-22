@@ -6,7 +6,7 @@
     <title>Kayock Pocket Companion — Local-first animated AI companion</title>
     <meta
       name="description"
-      content="Kayock Pocket Companion Ultra v2.2.0-rc1 — local-first animated AI companion for iPhone, Android, desktop and Cardputer. Portable Bryce model, vision, gestures, memory, Life tools, arcade and co-op."
+      content="Kayock Pocket Companion Ultra v2.2.0 — local-first animated AI companion for iPhone, Android, desktop and Cardputer. Bring your own local or LAN model, optional voice and vision, memory, Life tools, arcade and co-op."
     />
     <link rel="icon" href="icon-192.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -343,7 +343,7 @@
           <img src="icon-192.png" alt="Kayock Pocket Companion icon" />
           <div>
             KAYOCK
-            <small>Pocket Companion · v2.2.0-rc1 Ultra</small>
+            <small>Pocket Companion · v2.2.0 Ultra</small>
           </div>
         </div>
         <nav class="topnav" aria-label="Product">
@@ -362,15 +362,15 @@
           <div class="eyebrow">Local-first · Face-first · Private by design</div>
           <h1>Kayock Pocket Companion</h1>
           <p class="hero-copy">
-            A living animated companion for phones and desktops. Speech, personality, and memory
-            stay on your LAN — with Classic recognition, Kayock Local STT, and Onyx voice when you
-            want them.
+            A living animated companion for phones and desktops. Bring your own local or LAN model
+            with a guided setup wizard. Text chat works alone; voice, vision and offline tools are
+            optional and private to your network.
           </p>
           <div class="cta">
             <a class="btn primary" id="launchBtn" href="../">Launch Companion</a>
             <a class="btn" href="https://github.com/kayock/Kayock-Pocket-Companion">GitHub</a>
-            <a class="btn" href="https://github.com/kayock/Kayock-Pocket-Companion/releases/tag/v2.1.0"
-              >Download v2.1.0</a
+            <a class="btn" href="https://github.com/kayock/Kayock-Pocket-Companion/releases/tag/v2.2.0"
+              >Download v2.2.0</a
             >
             <a class="btn" id="sdkBtn" href="/">Voice SDK dashboard</a>
           </div>
@@ -415,7 +415,7 @@
 
       <section id="screens">
         <h2>In the wild</h2>
-        <p class="lead">Screens from the face-first interface carried into v2.2.0-rc1 Ultra.</p>
+        <p class="lead">Screens from the face-first interface carried into v2.2.0 Ultra.</p>
         <div class="shots">
           <figure>
             <img src="companion-face-demo.png" alt="Companion face close-up" />
@@ -429,9 +429,9 @@
       </section>
 
       <section id="features">
-        <h2>What ships in v2.2.0-rc1 Ultra</h2>
+        <h2>What ships in v2.2.0 Ultra</h2>
         <p class="lead">
-          Built on the verified v2.0.1 baseline. Default chat is Bryce ALS Q4_K_M on Portable; no cloud account is required for the companion shell.
+          Built on the verified 2.1 line with a portable Easy Install setup. Choose Single computer or Distributed LAN in Setup; no cloud account is required, and text-only offline tools work without a model.
         </p>
         <div class="grid3">
           <article class="tile">
@@ -456,7 +456,7 @@
           <article class="tile">
             <h3>Intelligence profiles</h3>
             <p>
-              Quick / Smart / Deep profile selection; default chat uses Bryce ALS Q4_K_M on Portable with remote-only routing and explicit fallback controls.
+              Quick / Smart / Deep profile selection; existing lab deployments keep their configured model, while new installs choose their own in Setup.
               Provider status distinguishes healthy, optional, auth-required, and disabled — not fake
               critical failures.
             </p>
@@ -476,8 +476,20 @@
 
 
       <section id="ultra">
-        <h2>New in v2.2.0-rc1 Ultra</h2>
+        <h2>New in 2.2.0 — Easy Install Edition</h2>
         <div class="grid3">
+          <article class="tile">
+            <h3>Guided first-run setup</h3>
+            <p>Detect hardware, scan real Ollama and llama.cpp endpoints, list live model catalogs, test and save. Choose single computer or distributed LAN with clear readiness labels.</p>
+          </article>
+          <article class="tile">
+            <h3>Portable by default</h3>
+            <p>Generic config templates, verified certificate setup, Linux/Windows/Docker installer paths, diagnostics, backups and easy rollback. Existing lab settings are preserved on upgrade.</p>
+          </article>
+          <article class="tile">
+            <h3>Text-only works</h3>
+            <p>Optional voice, vision, OCR, internet and Bridge. Capabilities show ready, not configured, unavailable or intentionally disabled; offline mode is explicit.</p>
+          </article>
           <article class="tile">
             <h3>Vision Lab</h3>
             <p>Compare Observations, Workbench Detective, I-Spy, visual scavenger hunt and Screen pair-reader with risk wording flags and explicit Stop/cancel.</p>
@@ -500,7 +512,7 @@
           </article>
           <article class="tile">
             <h3>Clients</h3>
-            <p>Development-signed Android 2.2.0-rc1 APK and compile-only Cardputer ADV firmware package are published as clearly labeled release assets.</p>
+            <p>Development-signed Android 2.2.0 APK (rebuilt, emulator-tested first-run/TLS errors) and the unchanged Cardputer ADV firmware package are published as clearly labeled release assets with checksums.</p>
           </article>
         </div>
       </section>
@@ -519,7 +531,7 @@
             <p>
               <strong style="color: var(--ok)">Verified:</strong> iPhone Kayock Local STT (PCM/WAV),
               Windows Local STT over HTTPS, Classic recognition, Onyx TTS, camera opt-in/release,
-              HTTP+HTTPS health 2.2.0-rc1, SW <code>kpc-shell-v2.2.0-rc1</code>.
+              HTTP+HTTPS health 2.2.0, SW <code>kpc-shell-v2.2.0</code>.
             </p>
             <p style="margin-top: 0.75rem">
               <strong style="color: var(--warm)">Additional testing:</strong> long-session continuous
@@ -581,6 +593,8 @@
       <section id="docs">
         <h2>Documentation &amp; links</h2>
         <div class="links">
+          <a class="btn" href="../docs/GETTING_STARTED_2.2.md">Getting Started 2.2</a>
+          <a class="btn" href="../docs/RELEASE_NOTES_2.2.0.md">Release notes 2.2.0</a>
           <a class="btn" href="../docs/INSTALL.md">Installation guide</a>
           <a class="btn" href="../docs/IPHONE.md">iPhone HTTPS guide</a>
           <a class="btn" href="../docs/ARCHITECTURE.md">Architecture</a>
@@ -601,7 +615,7 @@
       </section>
 
       <footer>
-        Kayock Pocket Companion Ultra v2.2.0-rc1 · MIT License · Kayock / FOXAI · Automated and preview verification complete; see physical checklist for device checks · Face demo is client-side only
+        Kayock Pocket Companion Ultra v2.2.0 · MIT License · Kayock / FOXAI · Automated and preview verification complete; see physical checklist for device checks · Face demo is client-side only
       </footer>
     </div>
 

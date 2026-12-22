@@ -30,10 +30,19 @@ $key = "$Root\certs\server.key"
 if (-not (Test-Path $cert) -or -not (Test-Path $key)) {
   $openssl = Get-Command openssl -ErrorAction SilentlyContinue
   if ($openssl) {
-    Write-Host "Generating self-signed HTTPS certificate for localhost and this PC..."
+    Write-Host "Generating self-signed HTTPS certificate for localhost, this PC and its LAN IP(s)..."
+    $san = "DNS:localhost,DNS:$env:COMPUTERNAME,IP:127.0.0.1"
+    try {
+      $ips = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction Stop |
+        Where-Object { $_.IPAddress -notlike '127.*' -and $_.IPAddress -notlike '169.254.*' } |
+        Select-Object -ExpandProperty IPAddress -Unique
+      foreach ($ip in $ips) { $san += ",IP:$ip" }
+    } catch { Write-Warning "Could not detect LAN IP addresses; certificate includes localhost/127.0.0.1 only." }
+    if ($env:KPC_CERT_SAN) { $san += ",$($env:KPC_CERT_SAN)" }
     & openssl req -x509 -newkey rsa:2048 -nodes -keyout $key -out $cert -days 825 `
-      -subj "/CN=Pocket-Companion" -addext "subjectAltName=DNS:localhost,IP:127.0.0.1" | Out-Null
-    Write-Host "Certificate created at certs\server.crt. Trust it in Windows certificate store for browser use."
+      -subj "/CN=Pocket-Companion" -addext "subjectAltName=$san" | Out-Null
+    Write-Host "Certificate created at certs\server.crt with SAN: $san"
+    Write-Host "Trust certs\server.crt on phones/tablets and in the Windows certificate store (never bypass TLS)."
   } else {
     Write-Warning "OpenSSL not found. Create certs\server.key and certs\server.crt, or run HTTP only."
   }
@@ -43,9 +52,10 @@ if (-not (Test-Path $cert) -or -not (Test-Path $key)) {
 Write-Host ""
 Write-Host "Start Pocket with:"
 Write-Host "  $Root\.venv\Scripts\python.exe $Root\run.py"
+Write-Host "HTTP:  http://127.0.0.1:7474/setup"
 if (Test-Path $cert) {
-  Write-Host "Then open http://127.0.0.1:7474/setup (or https://127.0.0.1:7475/setup with run_tls.py)."
+  Write-Host "HTTPS: https://127.0.0.1:7475/setup (run run_tls.py in a second terminal; use your LAN IP for phones/tablets)."
 } else {
-  Write-Host "Then open http://127.0.0.1:7474/setup"
+  Write-Host "HTTPS not set up; HTTP only for local use."
 }
 Write-Host "No system service was installed. For always-on use, create a Task Scheduler task at logon."

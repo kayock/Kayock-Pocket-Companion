@@ -109,6 +109,19 @@ async def cancel_remote(cfg: dict[str, Any], *, timeout: float = 4.0) -> bool:
     vs = _settings(cfg)
     if not vs["enabled"]:
         return False
+    if vs["transport"] == "http":
+        # Best-effort if an HTTP worker exposes /cancel; optional and non-fatal.
+        base = str(vs.get("base_url") or "").rstrip("/")
+        if not base:
+            return False
+        try:
+            import httpx
+
+            async with httpx.AsyncClient(timeout=min(4.0, timeout)) as client:
+                r = await client.post(f"{base}/cancel")
+            return r.status_code < 400
+        except Exception:
+            return False
     cmd = [
         "ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=3",
         "-o", "StrictHostKeyChecking=accept-new", vs["ssh_host"],
@@ -128,6 +141,39 @@ async def cancel_remote(cfg: dict[str, Any], *, timeout: float = 4.0) -> bool:
     except Exception:
         await _reap(proc)
         return False
+
+
+async def _run_http(cfg: dict[str, Any], payload: dict[str, Any] | None, timeout: float) -> dict[str, Any]:
+    """POST one analysis job to a LAN/local HTTP vision worker.
+
+    Contract: POST <base_url>/analyze with JSON {image_b64, question, mode,
+    context, ocr}; returns the same JSON shape as the SSH worker. GET /health
+    is used for status. Set vision.transport: http and vision.base_url in
+    Setup/config. Localhost URLs obey the same standalone/LAN policy as chat.
+    """
+    import httpx
+
+    vs = _settings(cfg)
+    base = str(vs.get("base_url") or "").rstrip("/")
+    if not base:
+        raise VisionUnavailable("Vision HTTP worker URL is not configured.")
+    url = f"{base}/analyze"
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            r = await client.post(url, json=payload or {})
+            if r.status_code >= 400:
+                raise VisionUnavailable(f"vision HTTP worker HTTP {r.status_code}: {(r.text or '')[:300]}")
+            try:
+                data = r.json()
+            except Exception as exc:
+                raise VisionUnavailable(f"bad vision HTTP worker response: {(r.text or '')[:200]} ({exc})") from exc
+            if not isinstance(data, dict):
+                raise VisionUnavailable("bad vision HTTP worker response: JSON object expected")
+            return data
+    except VisionUnavailable:
+        raise
+    except Exception as exc:
+        raise VisionUnavailable(f"vision HTTP worker unreachable: {type(exc).__name__}: {exc}") from exc
 
 
 async def _run_ssh(cfg: dict[str, Any], payload: dict[str, Any] | None, timeout: float) -> dict[str, Any]:
@@ -183,18 +229,27 @@ async def status(cfg: dict[str, Any], *, max_age: float = 15.0) -> dict[str, Any
             out["state"] = "optional"
             out["detail"] = "vision HTTP worker URL not configured"
         else:
-            try:
-                import httpx
+            from .config import local_inference_allowed
+            from .providers import is_local_inference_url
 
-                async with httpx.AsyncClient(timeout=4.0) as client:
-                    r = await client.get(f"{base}/health")
-                out["state"] = "healthy" if r.status_code == 200 else "degraded"
-                out["ok"] = r.status_code == 200
-                out["detail"] = f"vision HTTP worker HTTP {r.status_code} at {base}"
-            except Exception as e:
-                out["state"] = "unavailable"
+            if is_local_inference_url(base, cfg) and not local_inference_allowed(cfg):
+                out["state"] = "disabled"
                 out["ok"] = False
-                out["detail"] = f"vision HTTP worker unreachable: {type(e).__name__}: {e}"
+                out["detail"] = "Local vision worker is disabled in LAN/remote-only mode"
+                out["base_url"] = base
+            else:
+                try:
+                    import httpx
+
+                    async with httpx.AsyncClient(timeout=4.0) as client:
+                        r = await client.get(f"{base}/health")
+                    out["state"] = "healthy" if r.status_code == 200 else "degraded"
+                    out["ok"] = r.status_code == 200
+                    out["detail"] = f"vision HTTP worker HTTP {r.status_code} at {base}"
+                except Exception as e:
+                    out["state"] = "unavailable"
+                    out["ok"] = False
+                    out["detail"] = f"vision HTTP worker unreachable: {type(e).__name__}: {e}"
     elif not vs["ssh_host"]:
         out["state"] = "optional"
         out["detail"] = "vision worker SSH host not configured"
@@ -258,6 +313,16 @@ async def analyze(
     vs = _settings(cfg)
     if not vs["enabled"]:
         raise VisionUnavailable("Vision is disabled in configuration")
+    if vs["transport"] == "http":
+        from .config import local_inference_allowed
+        from .providers import is_local_inference_url
+
+        base = str(vs.get("base_url") or "").rstrip("/")
+        if base and is_local_inference_url(base, cfg) and not local_inference_allowed(cfg):
+            raise VisionUnavailable(
+                "Local vision worker is disabled in LAN/remote-only mode. "
+                "Choose single-computer mode or use a LAN vision worker URL."
+            )
     if not image_bytes:
         raise VisionUnavailable("empty image")
     if len(image_bytes) > vs["max_image_bytes"]:
@@ -316,7 +381,10 @@ async def analyze(
             "context": (context or "")[:900],
             "ocr": ocr,
         }
-        data = await _run_ssh(cfg, payload, vs["timeout_sec"])
+        if vs["transport"] == "http":
+            data = await _run_http(cfg, payload, vs["timeout_sec"])
+        else:
+            data = await _run_ssh(cfg, payload, vs["timeout_sec"])
         t_done = time.time()
         if not data.get("ok"):
             if data.get("error") == "gpu_busy":

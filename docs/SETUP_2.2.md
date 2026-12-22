@@ -77,9 +77,13 @@ Pocket calls `POST <base_url><speak_path>` (default `/speak`) with JSON `{text, 
 Compatible options:
 
 - a Kayock-compatible `/speak` service on your LAN
-- a local Kokoro-compatible TTS server (see https://github.com/hexgrad/kokoro and https://github.com/remsky/Kokoro-FastAPI)
+- a local OpenAI-compatible TTS server (for example a Kokoro-compatible server exposing `/v1/audio/speech`), placed behind the included adapter:
+  ```bash
+  python3 deploy/local_tts_speak_adapter.py --upstream http://127.0.0.1:8880/v1/audio/speech --port 8765 --model kokoro --format wav
+  ```
+  Then enter `http://127.0.0.1:8765` in Setup (single computer) or the adapter host LAN URL (Distributed LAN).
 
-**Kayock Voice public repository status:** a public Kayock Voice repository and a compatible release could not be verified during this candidate. The Setup page and docs therefore give only generic compatible instructions, not a specific unverified clone/version.
+**Kayock Voice public repository status:** a public Kayock Voice repository and a compatible release could not be verified for this release. If you already have a Kayock-compatible `/speak` service it works with the first option. Otherwise use any compatible service or the included `local_tts_speak_adapter.py`. Kayock Voice is optional; text chat works without it.
 
 ### Speech input (STT)
 
@@ -88,7 +92,8 @@ Pocket posts WAV audio to an OpenAI-compatible `POST <base_url>/v1/audio/transcr
 ### Vision and OCR
 
 - OCR: install `tesseract-ocr` locally (detected automatically as ready for OCR) or expose OCR through the vision worker.
-- Vision: optional worker over SSH (`transport: portable_ssh`, `ssh_host: user@host`, `worker_path`) or an HTTP worker URL (`transport: http`, `base_url`) exposing `/health`.
+- Vision: optional worker over SSH (`transport: portable_ssh`, `ssh_host: user@host`, `worker_path`) or an HTTP worker (`transport: http`, `base_url`) exposing `GET /health` and `POST /analyze`. The included `deploy/portable_vision_http_worker.py` wraps the same worker with those endpoints; the `/analyze` JSON contract is `{image_b64, question, mode, context, ocr}` and returns the worker JSON result. In Distributed LAN mode localhost vision URLs are blocked like chat/TTS/STT.
+- The HTTP vision worker needs `pillow`, `numpy`, `tesseract-ocr`, and a local OpenAI-compatible vision model endpoint (`POCKET_VISION_URL`, `POCKET_VISION_HEALTH`, `POCKET_VISION_MODEL`). See [GETTING_STARTED_2.2.md](GETTING_STARTED_2.2.md#5-optional-ocr-and-vision-setup).
 - Vision is disabled by default. Camera frames stay local unless you explicitly use Look or Snapshot.
 
 ### Samwise Bridge (optional)
@@ -101,7 +106,7 @@ Set `KPC_SAMWISE_BRIDGE_TOKEN` in the environment, then use **Enable Samwise** o
 
 ## Capability labels
 
-`GET /api/capabilities` reports each capability with one of:
+Docker Compose and the Linux installers are verified for this release. The Windows installer passed PowerShell syntax validation only. `GET /api/capabilities` reports each capability with one of:
 
 - `ready` — configured and reachable (or local-only feature available)
 - `not_configured` — optional feature not configured
