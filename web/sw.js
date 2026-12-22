@@ -1,5 +1,5 @@
 /* Kayock Pocket Companion — offline application shell */
-const CACHE = "kpc-shell-v2.2.2"; // stable name kept for legacy compatibility tests
+const CACHE = "kpc-shell-v2.2.3"; // stable name kept for legacy compatibility tests
 
 // Required app-shell assets. Cache each independently so one missing icon cannot
 // break offline use of the core UI.
@@ -107,7 +107,12 @@ self.addEventListener("fetch", (event) => {
           }
           return res;
         })
-        .catch(async () => {
+        .catch(async (err) => {
+          // Only use the offline shell when the browser is actually offline.
+          // Do not mask TLS/HTTP/proxy failures with a stale cached "Starting…"
+          // page while the browser believes it has a network connection.
+          const offline = self.navigator && self.navigator.onLine === false;
+          if (!offline) throw err;
           const cached = await caches.match(event.request, { ignoreSearch: true });
           if (cached) return cached;
           if (event.request.mode === "navigate" || url.pathname === "/") {

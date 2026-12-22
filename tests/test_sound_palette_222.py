@@ -1,4 +1,4 @@
-"""Pocket Companion 2.2.2 — expressive robot palette default contracts."""
+"""Pocket Companion 2.2.3 — expressive robot palette default contracts."""
 import shutil
 import subprocess
 from pathlib import Path
@@ -15,11 +15,11 @@ VOICE = (ROOT / "web" / "js" / "voice.js").read_text(encoding="utf-8")
 def test_version_222():
     from server import __version__
 
-    assert __version__ == "2.2.2"
-    assert 'version: "2.2.2"' in APP
-    assert 'CACHE = "kpc-shell-v2.2.2"' in SW
-    assert 'src="/js/sound-library.js?v=2.2.2"' in INDEX
-    assert 'src="/js/sound-library.js?v=2.2.2"' in SETTINGS
+    assert __version__ == "2.2.3"
+    assert 'version: "2.2.3"' in APP
+    assert 'CACHE = "kpc-shell-v2.2.3"' in SW
+    assert 'src="/js/sound-library.js?v=2.2.3"' in INDEX
+    assert 'src="/js/sound-library.js?v=2.2.3"' in SETTINGS
 
 
 def test_js_sound_library_runtime_222():

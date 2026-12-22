@@ -1,5 +1,5 @@
 /**
- * Pocket Companion v2.2.2 — Original expressive sound library.
+ * Pocket Companion v2.2.3 — Original expressive sound library.
  *
  * All bundled assets come from verified CC0 1.0 Freesound sources, trimmed,
  * normalized and re-encoded as local MP3 files under /assets/sounds/.

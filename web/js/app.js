@@ -1,5 +1,5 @@
 /**
- * Kayock Pocket Companion v2.2.2 — Portable Setup Edition
+ * Kayock Pocket Companion v2.2.3 — Portable Setup Edition
  * Preserves the v1.4.1 PCM/WAV PTT path, voices, faces and active-model warmup.
  */
 (function () {
@@ -285,7 +285,7 @@
   let lastSelfTest = null;
   let lastSttHealth = null;
   let lastSttProbe = null;
-  const BUILD = { version: "2.2.2", sw_expected: "kpc-shell-v2.2.2" };
+  const BUILD = { version: "2.2.3", sw_expected: "kpc-shell-v2.2.3" };
   // Portable setup status: show a welcoming guide when no model is connected yet.
   async function loadSetupBanner() {
     const banner = document.getElementById("setupBanner");
@@ -1224,7 +1224,7 @@
           name: settings.deviceLabel || navigator.platform || "browser",
           platform: navigator.platform || "browser",
           capabilities: ["voice", "text", "camera", "screen", "gestures"],
-          meta: { mode: settings.mode, ua: navigator.userAgent.slice(0, 120), v: "2.2.2" },
+          meta: { mode: settings.mode, ua: navigator.userAgent.slice(0, 120), v: "2.2.3" },
         }),
       });
     } catch (e) {
@@ -1960,7 +1960,7 @@
       await refreshSttHealth();
     }
     const lines = [
-      `Version: 2.2.2`,
+      `Version: 2.2.3`,
       `SW expected: ${BUILD.sw_expected}`,
       `SW controlled: ${JSON.stringify(KPCVoice.swInterceptionStatus())}`,
       `Last Local STT corr_id: ${(lastSttProbe && lastSttProbe.corr_id) || localStt.lastCorrId || "—"}`,
@@ -2237,7 +2237,7 @@
   setTranscriptOpen(!!settings.showTranscriptDefault);
 
       if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("/sw.js?v=2.2.2").then((reg) => {
+    navigator.serviceWorker.register("/sw.js?v=2.2.3").then((reg) => {
       reg.update();
     }).catch(() => {});
     if (!sessionStorage.getItem("kpc.sw.cleared.118")) {
@@ -2379,7 +2379,7 @@
     cancelSamwiseTalk,
     sendMessage,
     runVoiceControl,
-    version: "2.2.2",
+    version: "2.2.3",
     pipe,
     doPrewarm,
     runMicSelfTest,

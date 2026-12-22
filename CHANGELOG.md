@@ -2,6 +2,28 @@
 
 All notable changes to Kayock Pocket Companion are documented here.
 
+## [2.2.3] — 2026-12-22 — Reliable Service-Worker and HTTPS Migration (released)
+
+Released as tag `v2.2.3` after reproducing the Station Firefox `"Starting…"`
+failure from the old `sw.js?v=1.4.1` worker and stale certificate exception.
+
+### Fixed
+- Service worker no longer falls back to a stale cached app shell on TLS, proxy
+  or HTTP errors while the browser is online; offline cache fallback is used
+  only when `navigator.onLine === false`.
+- Main page shows a clear startup error after 8 seconds if app scripts did not
+  load, instead of staying on the silent `"Starting…"` pill forever.
+- Bumped shell cache to `kpc-shell-v2.2.3`, cache busters and service worker
+  registration to `2.2.3`.
+- Documented Firefox LAN CA trust (`certutil` into Firefox's own profile, not
+  `~/.pki/nssdb`) and verified that an existing old-worker session recovers
+  without clearing its cache once the CA is trusted.
+
+### Tests
+- Added `tests/test_service_worker_migration_223.py`; updated version contracts
+  for 2.2.3. Existing sound library, expressive palette, greeting, settings and
+  speech-overlap behavior are unchanged.
+
 ## [2.2.2] — 2026-12-22 — Expressive Robot Palette Default (released)
 
 Released as tag `v2.2.2` and promoted to production after preview verification.

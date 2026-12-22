@@ -1,5 +1,5 @@
 /**
- * Pocket Companion LOOI Ultra client (v2.2.2)
+ * Pocket Companion LOOI Ultra client (v2.2.3)
  * - Hands-free session with streaming transcription, barge-in and visible Stop
  * - Look at this (camera snapshot, read label, live mode, gestures)
  * - Look at my screen (native picker, explicit sharing state, instant stop)
@@ -2174,6 +2174,6 @@
       hasCapture: !!gestureCapture,
       retryMode: gestureRetryMode,
     }),
-    version: "2.2.2",
+    version: "2.2.3",
   };
 })();

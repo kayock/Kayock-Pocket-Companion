@@ -9,6 +9,41 @@ Run the built-in diagnostics first. It is read-only and never prints secrets:
 
 Inside Docker: `docker compose -f deploy/docker-compose.yml exec pocket python scripts/diagnose.py --root /app`.
 
+## Firefox shows bare HTML or stays on "Starting…" after an upgrade
+
+This can happen when Firefox still trusts an older certificate exception for the
+server address and an older service worker is cached. The old worker masks the
+TLS error with a stale cached page. The production certificate is valid; the
+client trust store is stale.
+
+- Import the LAN CA into **Firefox's own profile** (Firefox does not use
+  `~/.pki/nssdb`). Close Firefox first, then run with the Firefox profile path
+  from `about:profiles`:
+
+  ```bash
+  certutil -A -n "Father Fox LAN CA" -t "C,," \
+    -i certs/father-fox-lan-ca.crt \
+    -d sql:$HOME/snap/firefox/common/.mozilla/firefox/<profile>
+  ```
+
+  Restart Firefox and reload the page. No cache clearing is needed: the old
+  worker is network-first, so it fetches the new page and activates the new
+  worker once TLS succeeds.
+- If no `certutil` is installed, remove the old exception in Firefox Settings →
+  Privacy & Security → Certificates → View Certificates → Servers, then reload
+  and accept the new certificate once. Install `certs/father-fox-lan-ca.crt` (the
+  LAN CA) rather than bypassing TLS.
+- Servers should serve `certs/server.crt` from the same CA that devices trust.
+  Verify the served fingerprint with:
+
+  ```bash
+  openssl s_client -connect <server>:7475 -servername <server> </dev/null 2>/dev/null \
+    | openssl x509 -noout -fingerprint -sha256 -subject
+  ```
+- v2.2.3 service workers only serve the cached offline shell when
+  `navigator.onLine === false`; TLS/proxy errors are shown instead of a stale
+  "Starting…" page.
+
 ## No chat model / "No chat model is connected"
 
 - Open `/setup`. Press **Scan for model servers**.

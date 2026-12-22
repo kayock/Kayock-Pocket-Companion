@@ -1,29 +1,29 @@
 # Kayock Pocket Companion
 
-**v2.2.2 Expressive Robot Palette Default (verified release)** — local-first animated AI companion for iPhone, Android, tablets, Cardputer ADV, and desktop browsers.
+**v2.2.3 Expressive Robot Palette Default (verified release)** — local-first animated AI companion for iPhone, Android, tablets, Cardputer ADV, and desktop browsers.
 
-See [docs/RELEASE_NOTES_2.2.2.md](docs/RELEASE_NOTES_2.2.2.md) and [docs/SOUND_LIBRARY.md](docs/SOUND_LIBRARY.md).
+See [docs/RELEASE_NOTES_2.2.3.md](docs/RELEASE_NOTES_2.2.3.md) and [docs/SOUND_LIBRARY.md](docs/SOUND_LIBRARY.md).
 
 Inspired by LOOI, EMO, and Stack-chan — **no robotic hardware required**. Mount a phone on a magnetic charging stand and it becomes the companion.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-6be6dd.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-2.2.2-85a7ff.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-2.2.3-85a7ff.svg)](CHANGELOG.md)
 
-**Product homepage:** [GitHub Pages](https://kayock.github.io/Kayock-Pocket-Companion/) · **Releases:** [v2.2.2](https://github.com/kayock/Kayock-Pocket-Companion/releases/tag/v2.2.2) · **Getting Started:** [docs/GETTING_STARTED_2.2.md](docs/GETTING_STARTED_2.2.md)
+**Product homepage:** [GitHub Pages](https://kayock.github.io/Kayock-Pocket-Companion/) · **Releases:** [v2.2.3](https://github.com/kayock/Kayock-Pocket-Companion/releases/tag/v2.2.3) · **Getting Started:** [docs/GETTING_STARTED_2.2.md](docs/GETTING_STARTED_2.2.md)
 
 > **Release scope:** v2.2.1 adds the verified CC0 expressive sound library, human giggle greeting and Settings audition gallery to the v2.2.0 Easy Install Edition. Automated suites and preview browser checks passed; production was promoted with a v2.2.0 rollback backup. Physical audio/Android/iPhone/Cardputer hardware checks remain open. Existing installs keep their policy, model, voices, memory and Bridge settings.
 
-## Download v2.2.2
+## Download v2.2.3
 
-- Source archive: [Kayock-Pocket-Companion-v2.2.2.tar.gz](https://github.com/kayock/Kayock-Pocket-Companion/releases/download/v2.2.2/Kayock-Pocket-Companion-v2.2.2.tar.gz)
-- Checksums: [`releases/Kayock-Pocket-Companion-v2.2.2.sha256`](releases/Kayock-Pocket-Companion-v2.2.2.sha256)
-- Release notes: [docs/RELEASE_NOTES_2.2.2.md](docs/RELEASE_NOTES_2.2.2.md) · Sound library: [docs/SOUND_LIBRARY.md](docs/SOUND_LIBRARY.md) · Rollback: [docs/ROLLBACK_2.2.2.md](docs/ROLLBACK_2.2.2.md)
+- Source archive: [Kayock-Pocket-Companion-v2.2.3.tar.gz](https://github.com/kayock/Kayock-Pocket-Companion/releases/download/v2.2.3/Kayock-Pocket-Companion-v2.2.3.tar.gz)
+- Checksums: [`releases/Kayock-Pocket-Companion-v2.2.3.sha256`](releases/Kayock-Pocket-Companion-v2.2.3.sha256)
+- Release notes: [docs/RELEASE_NOTES_2.2.3.md](docs/RELEASE_NOTES_2.2.3.md) · Sound library: [docs/SOUND_LIBRARY.md](docs/SOUND_LIBRARY.md) · Rollback: [docs/ROLLBACK_2.2.3.md](docs/ROLLBACK_2.2.3.md)
 - Android APK and Cardputer firmware are unchanged from [v2.2.0](https://github.com/kayock/Kayock-Pocket-Companion/releases/tag/v2.2.0).
 
 Quick start on Linux:
 
 ```bash
-git clone --branch v2.2.2 --depth 1 https://github.com/kayock/Kayock-Pocket-Companion.git
+git clone --branch v2.2.3 --depth 1 https://github.com/kayock/Kayock-Pocket-Companion.git
 cd Kayock-Pocket-Companion
 ./deploy/install.sh
 ```
@@ -38,7 +38,7 @@ Pocket no longer assumes the Kayock lab. A fresh install gets a generic config, 
 - **Optional voice/vision:** text-only chat works without TTS, STT, vision or internet. Every capability is labeled **ready**, **not configured**, **unavailable**, or **intentionally disabled**. Offline internet mode is intentional. Includes optional local TTS `/speak` adapter and HTTP vision worker wrapper.
 - **Portable installer:** `deploy/install.sh` (Linux), `deploy/install_windows.ps1`, tested Docker/Compose files, `scripts/diagnose.py`, verified certificate setup, env overrides.
 - **Clients:** Android 2.2.0 APK built, signed and emulator-tested: first-run Settings prompt, clearer TLS/timeout/connection errors, generic placeholder URL, no TLS bypass.
-- **Existing lab installs preserved:** [config.lab.example.yaml](config.lab.example.yaml) keeps Station remote-LAN-only policy, configured default model and lab endpoints. Production runs verified 2.2.2; preview `:7476` also serves 2.2.2.
+- **Existing lab installs preserved:** [config.lab.example.yaml](config.lab.example.yaml) keeps Station remote-LAN-only policy, configured default model and lab endpoints. Production runs verified 2.2.3; preview `:7476` also serves 2.2.3.
 
 Start here: [Getting Started 2.2](docs/GETTING_STARTED_2.2.md) · [Setup reference](docs/SETUP_2.2.md) · [Compatibility matrix](docs/COMPATIBILITY_MATRIX_2.2.md) · [Troubleshooting 2.2](docs/TROUBLESHOOTING_2.2.md) · [Prompt for Tim's AI](docs/TIM_PROMPT_2.2.md) · [Verification 2.2](docs/VERIFICATION_2.2.md) · [Release notes 2.2.0](docs/RELEASE_NOTES_2.2.0.md) · [Rollback 2.2](docs/ROLLBACK_2.2.md).
 
@@ -102,7 +102,7 @@ The single-computer mode allows local inference. Distributed LAN mode denies loc
 Start with [docs/GETTING_STARTED_2.2.md](docs/GETTING_STARTED_2.2.md). Short version on Linux:
 
 ```bash
-git clone --branch v2.2.2 --depth 1 https://github.com/kayock/Kayock-Pocket-Companion.git
+git clone --branch v2.2.3 --depth 1 https://github.com/kayock/Kayock-Pocket-Companion.git
 cd Kayock-Pocket-Companion
 ./deploy/install.sh
 ```
