@@ -1,5 +1,5 @@
 /**
- * Kayock Pocket Companion v2.2.1 — Portable Setup Edition
+ * Kayock Pocket Companion v2.2.2 — Portable Setup Edition
  * Preserves the v1.4.1 PCM/WAV PTT path, voices, faces and active-model warmup.
  */
 (function () {
@@ -50,6 +50,7 @@
     soundEnabled: true,
     soundMuted: false,
     soundVolume: 0.7,
+    soundPalette: "expressive_robot",
     voicePitch: 1,
     voiceFollowsFace: true,
     voiceFavorites: [],
@@ -284,7 +285,7 @@
   let lastSelfTest = null;
   let lastSttHealth = null;
   let lastSttProbe = null;
-  const BUILD = { version: "2.2.1", sw_expected: "kpc-shell-v2.2.1" };
+  const BUILD = { version: "2.2.2", sw_expected: "kpc-shell-v2.2.2" };
   // Portable setup status: show a welcoming guide when no model is connected yet.
   async function loadSetupBanner() {
     const banner = document.getElementById("setupBanner");
@@ -456,6 +457,7 @@
 
   /** Release TTS so mic can start — independent of output provider. */
   function freeMicForCapture(opts) {
+    pendingPostSpeechSound = null;
     try {
       speech.freeMic(opts);
     } catch {
@@ -478,10 +480,32 @@
   }
 
   let soundLibrary = null;
+  let pendingPostSpeechSound = null;
   function playSoundEvent(event, extra) {
     if (!soundLibrary) return Promise.resolve({ ok: false, played: false, reason: "unavailable" });
     const o = Object.assign({ voice: effectiveVoice() }, extra || {});
     return soundLibrary.playForEvent(event, o);
+  }
+  function playSoundForEmotion(emotion, extra) {
+    if (!soundLibrary) return Promise.resolve({ ok: false, played: false, reason: "unavailable" });
+    const o = Object.assign({ voice: effectiveVoice() }, extra || {});
+    return soundLibrary.playForEmotion(emotion, o);
+  }
+  function schedulePostSpeechSound(event, extra) {
+    if (!soundLibrary) return;
+    if (!speech || (!speech.isSpeaking && !speech.isPaused)) {
+      playSoundEvent(event, extra);
+      return;
+    }
+    pendingPostSpeechSound = { event, extra: extra || {}, at: Date.now() };
+  }
+  function flushPostSpeechSound() {
+    const pending = pendingPostSpeechSound;
+    pendingPostSpeechSound = null;
+    if (!pending) return;
+    if (Date.now() - pending.at > 15000) return;
+    if (speech && (speech.isSpeaking || speech.isPaused)) return;
+    playSoundEvent(pending.event, pending.extra);
   }
 
   const speech = new KPCVoice.SpeechQueue({
@@ -491,6 +515,7 @@
     volume: settings.voiceVolume != null ? settings.voiceVolume : 1,
     onState: (st) => {
       if (st === "speaking") {
+        if (soundLibrary) soundLibrary.stopAll();
         face.setState("speaking");
         if (advancedGreetingAnimUntil > Date.now()) face.setEmotion("greeting");
         // Time-bounded only — NEVER 120s sticky ignore (v1.1.3/1.1.2 hazard with hung TTS)
@@ -515,6 +540,13 @@
         clearSpeakIgnore();
         if (speech.echoMuted) {
           classic.ignoreResultsFor(Math.max(0, speech.echoMuteUntil - Date.now()));
+        }
+        if (pendingPostSpeechSound) {
+          setTimeout(() => {
+            if (pendingPostSpeechSound && speech && !speech.isSpeaking && !speech.isPaused) {
+              flushPostSpeechSound();
+            }
+          }, 220);
         }
       }
       updateDiag();
@@ -569,8 +601,16 @@
               face.setEmotion(sound.faceEmotion);
             } catch {}
           }
+          if (sound && sound.reaction && expressions) {
+            try {
+              expressions.trigger(sound.reaction);
+            } catch {}
+          }
           if (window.KPC_LAST_SOUND && sound && sound.voiceStyle) {
             window.KPC_LAST_SOUND.voiceStyle = sound.voiceStyle;
+          }
+          if (window.KPC_LAST_SOUND && sound && sound.reaction) {
+            window.KPC_LAST_SOUND.reaction = sound.reaction;
           }
         },
       })
@@ -599,6 +639,7 @@
       // Immediate visual acknowledgment (no second mic session)
       face.setState("listening");
       face.setEmotion("curiosity");
+      playSoundEvent("curious", { event: "listening" });
       activityPulse = 0.55;
       face.setAudioLevel(activityPulse);
       updateDiag();
@@ -667,6 +708,7 @@
       pipe.mark("mic_activate");
       face.setState("listening");
       face.setEmotion("curiosity");
+      playSoundEvent("curious", { event: "listening" });
       activityPulse = 0.55;
       face.setAudioLevel(activityPulse);
       updateDiag();
@@ -781,6 +823,7 @@
         expressions.setAttention({ personVisible: !!present });
         if (present && absent > 2000) {
           expressions.setContext("returning_to_view", { holdSeconds: 1.9 });
+          playSoundForEmotion("curiosity", { event: "presence_return" });
         }
       }
       if (!settings.presenceGreetings) return;
@@ -978,7 +1021,10 @@
     const voice = effectiveVoice();
     const p = soundLibrary.playForEvent(
       "greeting",
-      Object.assign({ voice, bypassSpeechCheck: true, event: "greeting" }, opts || {})
+      Object.assign(
+        { voice, bypassSpeechCheck: true, ignorePalette: true, event: "greeting" },
+        opts || {}
+      )
     );
     Promise.resolve(p)
       .then((r) => {
@@ -1178,7 +1224,7 @@
           name: settings.deviceLabel || navigator.platform || "browser",
           platform: navigator.platform || "browser",
           capabilities: ["voice", "text", "camera", "screen", "gestures"],
-          meta: { mode: settings.mode, ua: navigator.userAgent.slice(0, 120), v: "2.2.1" },
+          meta: { mode: settings.mode, ua: navigator.userAgent.slice(0, 120), v: "2.2.2" },
         }),
       });
     } catch (e) {
@@ -1187,6 +1233,7 @@
   }
 
   async function interrupt() {
+    pendingPostSpeechSound = null;
     chatTurnSeq += 1; // invalidate any in-flight response turn
     streamAbort = true;
     try {
@@ -1310,6 +1357,7 @@
     if (emotionEngine) { try { emotionEngine.observeUserText(text); } catch {} }
     text = (text || "").trim();
     if (!text) return;
+    pendingPostSpeechSound = null;
     pttTrace({ kind: "chat_handoff", event: "send" });
     bumpUI();
     appendTranscript("user", text);
@@ -1511,7 +1559,7 @@
       } else if (!reply) setStatus("Ready");
       else {
         if (expressions) expressions.setContext("success", { holdSeconds: 2.2 });
-        playSoundEvent("happy", { event: "chat_success" });
+        schedulePostSpeechSound("happy", { event: "chat_success" });
         if (!pipe.marks.first_audible) setStatus("Speaking…");
       }
     } catch (e) {
@@ -1912,7 +1960,7 @@
       await refreshSttHealth();
     }
     const lines = [
-      `Version: 2.2.1`,
+      `Version: 2.2.2`,
       `SW expected: ${BUILD.sw_expected}`,
       `SW controlled: ${JSON.stringify(KPCVoice.swInterceptionStatus())}`,
       `Last Local STT corr_id: ${(lastSttProbe && lastSttProbe.corr_id) || localStt.lastCorrId || "—"}`,
@@ -2189,7 +2237,7 @@
   setTranscriptOpen(!!settings.showTranscriptDefault);
 
       if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("/sw.js?v=2.2.1").then((reg) => {
+    navigator.serviceWorker.register("/sw.js?v=2.2.2").then((reg) => {
       reg.update();
     }).catch(() => {});
     if (!sessionStorage.getItem("kpc.sw.cleared.118")) {
@@ -2247,10 +2295,15 @@
     updateDiag();
   })();
 
+  let hiddenAt = 0;
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") {
       requestWakeLock();
       refreshModelStatus();
+      if (hiddenAt && Date.now() - hiddenAt > 120000) {
+        playSoundEvent("wake", { event: "return_from_hidden" });
+      }
+      hiddenAt = 0;
       const hfVisible = !!(window.KPCUltra && window.KPCUltra.isHandsFree && window.KPCUltra.isHandsFree());
       if (settings.continuousListen && !hfVisible) {
         const eng = resolveRecognitionProvider();
@@ -2269,6 +2322,7 @@
         }).catch(() => {});
       }
     } else {
+      hiddenAt = Date.now();
       classic.stopSession();
       localStt.stopSession();
       els.micInd.dataset.on = "0";
@@ -2325,7 +2379,7 @@
     cancelSamwiseTalk,
     sendMessage,
     runVoiceControl,
-    version: "2.2.1",
+    version: "2.2.2",
     pipe,
     doPrewarm,
     runMicSelfTest,
@@ -2370,6 +2424,8 @@
     sound: {
       play: (id, o) => (soundLibrary ? soundLibrary.play(id, o) : Promise.resolve({ ok: false, played: false, reason: "unavailable" })),
       playForEvent: playSoundEvent,
+      playForEmotion: playSoundForEmotion,
+      palette: () => (soundLibrary ? soundLibrary.getState().palette : "expressive_robot"),
       stopAll: () => {
         if (soundLibrary) soundLibrary.stopAll();
       },

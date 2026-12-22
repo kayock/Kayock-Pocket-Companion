@@ -1486,6 +1486,6 @@
     units: UNITS,
     grades: SRS_GRADES,
     offlineNotes: getNotes,
-    version: "2.2.1",
+    version: "2.2.2",
   };
 })(typeof window !== "undefined" ? window : globalThis);

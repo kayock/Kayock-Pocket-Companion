@@ -1,4 +1,4 @@
-/* Node checks for the v2.2.1 local sound library (no browser required). */
+/* Node checks for the v2.2.2 local sound library (no browser required). */
 const assert = require("assert");
 const fs = require("fs");
 const path = require("path");
@@ -220,6 +220,96 @@ function fakeAudioContext() {
   assert.strictEqual(r.played, false);
   assert.strictEqual(r.reason, "muted");
   settings.soundMuted = false;
+
+  // v2.2.2: expressive robot is the default palette when unset.
+  delete settings.soundPalette;
+  assert.strictEqual(player.getState().palette, "expressive_robot");
+  assert.strictEqual(lib.DEFAULT_PALETTE, "expressive_robot");
+  assert.deepStrictEqual([...lib.PALETTES], ["expressive_robot", "giggles_only", "off"]);
+
+  // All nine approved sounds map from natural events (and all remain in manifest).
+  const eventExpect = [
+    ["greeting", { voice: "onyx" }, "giggle_chuckle"],
+    ["wink", { voice: "af_sky" }, "giggle_cute"],
+    ["greeting", { voice: "af_nova" }, "giggle_soft"],
+    ["startup"],
+    ["wake"],
+    ["curious"],
+    ["thinking"],
+    ["happy"],
+    ["disappointed"],
+  ];
+  const expectedIds = [
+    "giggle_chuckle",
+    "giggle_cute",
+    "giggle_soft",
+    "startup_chirp",
+    "startup_chirp_long",
+    "robot_curious",
+    "robot_think",
+    "robot_happy",
+    "disappointment",
+  ];
+  const seenIds = [];
+  for (const [ev, extra] of eventExpect) {
+    player.stopAll();
+    r = await player.playForEvent(ev, Object.assign({ cooldownMs: 0, minGapMs: 0 }, extra || {}));
+    assert.strictEqual(r.played, true, `event ${ev} should play`);
+    seenIds.push(r.id);
+  }
+  for (let i = 0; i < expectedIds.length; i++) assert.strictEqual(seenIds[i], expectedIds[i]);
+  for (const id of expectedIds) assert.ok(lib.SOUND_BY_ID[id], `missing sound ${id}`);
+  assert.strictEqual(lib.SOUNDS.length, 9);
+
+  // Emotion-based selection keeps sounds tied to face/emotion context.
+  player.stopAll();
+  r = await player.playForEmotion("curiosity", { cooldownMs: 0, minGapMs: 0 });
+  assert.strictEqual(r.id, "robot_curious");
+  player.stopAll();
+  r = await player.playForEmotion("happiness", { cooldownMs: 0, minGapMs: 0 });
+  assert.strictEqual(r.id, "robot_happy");
+  player.stopAll();
+  r = await player.playForEmotion("thinking", { cooldownMs: 0, minGapMs: 0 });
+  assert.strictEqual(r.id, "robot_think");
+  player.stopAll();
+  r = await player.playForEmotion("sadness", { cooldownMs: 0, minGapMs: 0 });
+  assert.strictEqual(r.id, "disappointment");
+  player.stopAll();
+  r = await player.playForEmotion("calm", { cooldownMs: 0, minGapMs: 0 });
+  assert.strictEqual(r.played, false);
+  assert.strictEqual(r.reason, "no_emotion_sound");
+
+  // User overrides: palette off blocks palette sounds, but the greeting giggle survives.
+  settings.soundPalette = "off";
+  player.stopAll();
+  r = await player.playForEvent("happy", { cooldownMs: 0, minGapMs: 0 });
+  assert.strictEqual(r.played, false);
+  assert.strictEqual(r.reason, "palette_off");
+  r = await player.playForEvent("greeting", { voice: "af_sky", ignorePalette: true, bypassSpeechCheck: true, cooldownMs: 0, minGapMs: 0 });
+  assert.strictEqual(r.played, true);
+  assert.strictEqual(r.id, "giggle_cute");
+  // Audition previews still work when the palette is off.
+  player.stopAll();
+  r = await player.play("robot_think", { preview: true, replace: true });
+  assert.strictEqual(r.played, true);
+  assert.strictEqual(r.id, "robot_think");
+
+  // Giggles-only override blocks robot palette sounds but allows giggles.
+  settings.soundPalette = "giggles_only";
+  player.stopAll();
+  r = await player.playForEvent("happy", { cooldownMs: 0, minGapMs: 0 });
+  assert.strictEqual(r.played, false);
+  assert.strictEqual(r.reason, "palette_filtered");
+  r = await player.playForEvent("wink", { voice: "onyx", cooldownMs: 0, minGapMs: 0 });
+  assert.strictEqual(r.played, true);
+  assert.strictEqual(r.id, "giggle_chuckle");
+  settings.soundPalette = "expressive_robot";
+
+  // Expressive robot default allows all palette sounds again.
+  player.stopAll();
+  r = await player.playForEvent("happy", { cooldownMs: 0, minGapMs: 0 });
+  assert.strictEqual(r.played, true);
+  assert.strictEqual(r.id, "robot_happy");
 
   console.log("js_sound_library: all checks passed");
 })().catch((e) => {

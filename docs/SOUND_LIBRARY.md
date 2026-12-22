@@ -1,4 +1,4 @@
-# Pocket Expressive Sound Library (v2.2.1)
+# Pocket Expressive Sound Library (v2.2.2)
 
 Pocket's Advanced Companion greeting no longer uses a synthesized bubble-beep.
 It now plays a short, recognizable human giggle from a local CC0 sound library.
@@ -64,6 +64,44 @@ TTS voice:
 The signature greeting still uses the selected TTS voice for the spoken line
 "Greetings and salutations, fellow human!" and plays the matched human giggle
 only after speech ends.
+
+## Default palette (v2.2.2)
+
+Pocket Ultra now selects the **Expressive robot** palette by default. The
+setting is stored as `soundPalette` in the local `kpc.v1` settings object:
+
+- `expressive_robot` (default): all nine approved sounds play by emotion,
+  context and facial expression.
+- `giggles_only`: only the three human giggles (greeting and wink) play.
+- `off`: automatic palette sounds stop. The signature greeting still plays the
+  real human giggle unless sounds are muted, disabled or at zero volume.
+
+Old settings that have no `soundPalette` value get `expressive_robot`. User
+choices for palette, enabled, mute and volume are saved from Settings and
+override the defaults. The audition gallery stays available in every palette:
+previews ignore the palette filter but still respect enable, mute and volume.
+
+### Natural event and face mapping (all nine sounds)
+
+| Sound | Events and context | Face / expression sync |
+|---|---|---|
+| `giggle_soft`, `giggle_cute`, `giggle_chuckle` | Signature Advanced greeting (after speech ends), wave gesture, wink gesture; chosen from selected voice style | `happiness` + `delighted_greeting` |
+| `robot_curious` | Listening starts (classic or local STT), presence returns to view, curiosity emotion mapping | `curiosity` + `listening` |
+| `robot_think` | User sends a message, thinking emotion mapping | `thinking` + `thinking` |
+| `robot_happy` | Successful reply (played after speech ends, never on top of speech), thumbs-up/celebrate gesture, happiness emotion mapping | `happiness` + `celebrate` |
+| `startup_chirp` | New classic session startup, once per session; Advanced sessions keep the signature greeting | `curiosity` |
+| `startup_chirp_long` | Return to the tab after more than two minutes hidden; OK gesture wake | `greeting` + `delighted_greeting` |
+| `disappointment` | Chat/server error, thumbs-down gesture, sadness emotion mapping | `sadness` + `disappointed` |
+
+`playForEmotion(emotion)` maps happy/joy/success to `robot_happy`,
+sad/disappointed/error to `disappointment`, curious/surprise to
+`robot_curious`, think/focus to `robot_think`, greeting to the voice-matched
+giggle and playful/mischief to the voice-matched giggle. Calm/sleep maps to no
+sound.
+
+Speech-overlap protection, per-sound cooldowns, the global gap, single-voice
+playback and the no-microphone rule are unchanged. Successful reply sounds are
+deferred until speech is idle, so they never overlap TTS.
 
 ## Runtime behavior
 

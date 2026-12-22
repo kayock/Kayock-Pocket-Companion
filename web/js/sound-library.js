@@ -1,5 +1,5 @@
 /**
- * Pocket Companion v2.2.1 — Original expressive sound library.
+ * Pocket Companion v2.2.2 — Original expressive sound library.
  *
  * All bundled assets come from verified CC0 1.0 Freesound sources, trimmed,
  * normalized and re-encoded as local MP3 files under /assets/sounds/.
@@ -10,6 +10,8 @@
   "use strict";
 
   const BASE_URL = "/assets/sounds/";
+  const PALETTES = Object.freeze(["expressive_robot", "giggles_only", "off"]);
+  const DEFAULT_PALETTE = "expressive_robot";
   const CREDITS = Object.freeze([
     {
       sourceId: "252218",
@@ -70,6 +72,7 @@
       description: "Short, real, friendly giggle for soft or neutral voices.",
       event: "greeting",
       faceEmotion: "happiness",
+      reaction: "delighted_greeting",
       voiceStyle: "soft",
       duration: 0.5,
       gain: 0.9,
@@ -84,6 +87,7 @@
       description: "Bright, playful giggle for cute and high voices.",
       event: "wink",
       faceEmotion: "happiness",
+      reaction: "delighted_greeting",
       voiceStyle: "cute",
       duration: 0.78,
       gain: 0.85,
@@ -98,6 +102,7 @@
       description: "Mild, relaxed chuckle for deep or mature voices.",
       event: "greeting",
       faceEmotion: "happiness",
+      reaction: "delighted_greeting",
       voiceStyle: "chuckle",
       duration: 1.38,
       gain: 0.85,
@@ -112,6 +117,7 @@
       description: "Small questioning robot vocalization for curiosity.",
       event: "curious",
       faceEmotion: "curiosity",
+      reaction: "listening",
       duration: 1.22,
       gain: 0.45,
       cooldownMs: 2200,
@@ -125,6 +131,7 @@
       description: "Happy robot vocalization for celebration and success.",
       event: "celebrate",
       faceEmotion: "happiness",
+      reaction: "celebrate",
       duration: 1.54,
       gain: 0.45,
       cooldownMs: 2200,
@@ -138,6 +145,7 @@
       description: "Soft robot mutter for thinking and problem solving.",
       event: "thinking",
       faceEmotion: "thinking",
+      reaction: "thinking",
       duration: 1.55,
       gain: 0.42,
       cooldownMs: 2200,
@@ -162,8 +170,9 @@
       label: "Startup wake-up",
       category: "Startup and feelings",
       description: "Longer robot wake-up sequence for the audition gallery.",
-      event: "startup",
+      event: "startup_long",
       faceEmotion: "greeting",
+      reaction: "delighted_greeting",
       duration: 2.22,
       gain: 0.45,
       cooldownMs: 5000,
@@ -177,6 +186,7 @@
       description: "Cute disappointed synth voice for errors and sad events.",
       event: "disappointed",
       faceEmotion: "sadness",
+      reaction: "disappointed",
       duration: 0.46,
       gain: 0.6,
       cooldownMs: 1800,
@@ -228,10 +238,12 @@
       try {
         s = getSettings() || {};
       } catch {}
+      const palette = PALETTES.includes(s.soundPalette) ? s.soundPalette : DEFAULT_PALETTE;
       return {
         enabled: s.soundEnabled !== false,
         muted: !!s.soundMuted,
         volume: clamp(Number(s.soundVolume != null ? s.soundVolume : 0.7), 0, 1),
+        palette,
       };
     }
 
@@ -316,10 +328,15 @@
         if (st.volume <= 0) return { ok: false, played: false, id, reason: "volume_zero" };
       }
       const vocal = /^giggle_/.test(sound.id);
-      if (!preview && !o.bypassSpeechCheck && vocal && isSpeechActive()) {
-        return { ok: false, played: false, id, reason: "speech_active" };
+      if (!preview && !o.ignorePalette) {
+        if (st.palette === "off") {
+          return { ok: false, played: false, id, reason: "palette_off" };
+        }
+        if (st.palette === "giggles_only" && !vocal) {
+          return { ok: false, played: false, id, reason: "palette_filtered" };
+        }
       }
-      if (!preview && !o.bypassSpeechCheck && !vocal && isSpeechActive()) {
+      if (!preview && !o.bypassSpeechCheck && isSpeechActive()) {
         // Never layer a sound effect on top of Pocket speech.
         return { ok: false, played: false, id, reason: "speech_active" };
       }
@@ -388,6 +405,7 @@
         preview,
         event: o.event || sound.event || "",
         voice: o.voice || "",
+        palette: st.palette,
         sourceId: sound.sourceId,
       };
       global.KPC_LAST_SOUND = detail;
@@ -405,17 +423,35 @@
       if (event === "greeting" || event === "giggle" || event === "wink") {
         id = resolveGiggleVariant(o.voice);
       } else if (event === "startup") id = "startup_chirp";
+      else if (event === "wake" || event === "startup_long") id = "startup_chirp_long";
       else if (event === "curious") id = "robot_curious";
       else if (event === "thinking") id = "robot_think";
       else if (event === "happy" || event === "success" || event === "celebrate") id = "robot_happy";
       else if (event === "sad" || event === "error" || event === "disappointed") id = "disappointment";
       if (!id) return Promise.resolve({ ok: false, played: false, reason: "unknown_event" });
-      return play(id, Object.assign({}, o, { event }));
+      return play(id, Object.assign({}, o, { event: o.event || event }));
+    }
+
+    /** Choose a natural palette sound from an emotion or facial expression name. */
+    function playForEmotion(emotion, playOpts) {
+      const e = String(emotion || "").toLowerCase();
+      let event = null;
+      if (/(happy|happiness|joy|excited|excitement|success|proud|celebrat)/.test(e)) event = "happy";
+      else if (/(sad|sadness|disappoint|sorry|apolog|error|upset)/.test(e)) event = "disappointed";
+      else if (/(curious|curiosity|wonder|surprise|interest)/.test(e)) event = "curious";
+      else if (/(think|thinking|focus|focused|concentrat|puzzle)/.test(e)) event = "thinking";
+      else if (/(greet|greeting|welcome|hello)/.test(e)) event = "greeting";
+      else if (/(wink|playful|mischiev)/.test(e)) event = "wink";
+      else if (/(sleep|sleepy|tired|calm)/.test(e)) event = null;
+      if (!event) return Promise.resolve({ ok: false, played: false, reason: "no_emotion_sound" });
+      const o = playOpts || {};
+      return playForEvent(event, Object.assign({ faceEmotion: emotion }, o));
     }
 
     return {
       play,
       playForEvent,
+      playForEmotion,
       unlock,
       stopAll,
       stop: stopActive,
@@ -428,6 +464,7 @@
           enabled: st.enabled,
           muted: st.muted,
           volume: st.volume,
+          palette: st.palette,
           playing: active ? active.id : null,
           audioState: audioState(),
         };
@@ -437,6 +474,8 @@
 
   const api = {
     BASE_URL,
+    PALETTES,
+    DEFAULT_PALETTE,
     SOUNDS,
     CREDITS,
     SOUND_BY_ID,

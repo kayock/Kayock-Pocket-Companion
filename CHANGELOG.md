@@ -2,6 +2,25 @@
 
 All notable changes to Kayock Pocket Companion are documented here.
 
+## [2.2.2] — 2026-12-22 — Expressive Robot Palette Default (released)
+
+Released as tag `v2.2.2` and promoted to production after preview verification.
+
+### Added
+- Registered sound palette setting `soundPalette` with default `expressive_robot`; other choices are `giggles_only` and `off`. Old settings without the key get the expressive robot default.
+- Natural mapping for all nine approved sounds: emotion lookup (`playForEmotion`), listening curiosity, presence return, deferred post-speech success sound, long-hidden return wake sound, startup chirp and disappointment errors.
+- Face/expression reactions tied to sound playback (`delighted_greeting`, `celebrate`, `disappointed`, `thinking`, `listening`).
+- Tests: `tests/test_sound_palette_222.py`; `tests/js_sound_library.test.js` extended for palette overrides, all nine event mappings, emotion mapping and giggle preservation.
+
+### Changed
+- Expressive robot palette is the default in Pocket Ultra. Users can override palette, enabled, mute and volume in Settings; overrides persist in `kpc.v1`.
+- Signature Advanced Companion greeting keeps the real human giggle after the selected-voice greeting, even when the palette is `off` (unless muted/disabled/zero volume).
+- Settings audition gallery remains available in every palette and shows the new palette selector.
+- Version 2.2.2 across server, web shell/cache busters, product page and docs.
+
+### Preserved
+- All nine approved CC0 sounds, credits, speech-overlap protection, cooldowns, global gap, single-voice playback, no microphone access, voice engine, personalities and greeting behavior.
+
 ## [2.2.1] — 2026-12-22 — Expressive Sound Library (released)
 
 Released as tag `v2.2.1` and promoted to production after preview verification.
