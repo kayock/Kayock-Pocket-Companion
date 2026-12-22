@@ -1,5 +1,12 @@
 # Pocket Companion Phase 2.1 — prioritized roadmap
 
+**Implementation status (2026-12-22):** a development candidate (`2.1.0-dev1`,
+`feature/v2.1`, preview `:7476`) implements the P0/P1/P2 items described here
+with the gaps/blockers recorded in `docs/PHASE_2.1_RESULTS.md` (no semantic
+embedding worker, no MediaPipe/assets, no physical Cardputer/Android testing,
+navigate/flag screen pair-reader and several room games not added).
+Production remains v2.0.1.
+
 Scope rule: v2.0.1 is a bug-fix stabilization release. The items below are **not**
 implemented in 2.0.1; they are sequenced for Phase 2.1 and later so speculative
 features do not destabilize the tested candidate.

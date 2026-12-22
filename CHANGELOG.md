@@ -2,6 +2,28 @@
 
 All notable changes to Kayock Pocket Companion are documented here.
 
+## [2.1.0-dev1] — 2026-12-22 — Phase 2.1 candidate (NOT production)
+
+Development candidate on `feature/v2.1` / preview `:7476` only. Production
+`:7475` remains v2.0.1. `server.__version__` stays `2.0.1` for legacy tests;
+`candidate_version` is `2.1.0-dev1` in `/api/health` and `/api/briefing`, and
+`/api/companion/status` reports version `2.1`.
+
+### Added
+- **Deep memory:** per-turn structured conversation digests (entities, decisions, preferences, open tasks/questions, source refs); FTS5 indexed recall with profile scoping and bounded prompt blocks; consented memory proposals; conflict detection/resolution; fact TTL/expiry; correction/deletion propagation to derived summaries and continuity.
+- **Continuity Butler:** where work stopped/next step, due resurfacing, snooze/dismiss/complete/reopen, quiet-hours/proactive controls, chat commands and Life tab.
+- **Teach Me:** versioned, tested teachable skills (process/pronunciation/household routine/game rule), version history and chat commands.
+- **Emotion/attention engine** with decay, presets, reduced motion, mischievous option and reaction previews; original Badgey-inspired eighth face theme while retaining seven prior faces.
+- **Compare Observations:** two explicit transient snapshots (camera/screen) with uncertainty, identical-image shortcut and no image retention; result cache for unchanged vision images.
+- **Everyday tools:** allowlisted declarative routines with previews, confirmation and receipts; Briefing 2.0 with honest source status; focus/cooking timers; task walkthrough templates with resume; offline notes queue with idempotent sync; flashcards with spaced repetition and import/export; Bridge receipts; Life 2.1 panel with offline clock/timers/notes/calculator/unit conversion and accessibility controls.
+- **Expanded arcade:** all eight games retained; added Memory Cards and audio-free Beat Keeper.
+- **Multi-device:** device presence, single active-speaker lease, conversation handoff codes with expiry/single-use/idempotent same-device accept/conflict handling; three-client simulation tests.
+- **Clients:** Cardputer ADV firmware deliverable (`firmware/cardputer-adv/`, 176 mock tests, compile-only binary SHA-256 recorded, not flashed); Android WebView project (`android/`, 30/30 static checks, no APK built due to missing SDK/JDK/Gradle).
+- **Docs/benchmarks:** `docs/PHASE_2.1_RESULTS.md`, `docs/BENCHMARKS_2.1.md`, `docs/RELEASE_ROLLBACK_2.1.md`, `docs/MEDIA_AND_AUDIO_EVALUATION.md`, `docs/ATTRIBUTION.md`, `docs/ANDROID_2.1.md`; benchmark/soak/migration-rehearsal scripts; 15 new behavioral pytest tests and new Node suite.
+
+### Preserved
+- Production :7475/:7474 on v2.0.1; existing face themes, voices/personality options, six gestures, snapshot modes, Look screen sharing, PTT/Hands-free/wake/Stop audio paths, Bridge auth/approval loop, profile isolation, exact default model `als-bryce-q4km` on Portable, no Station inference, no paid calls.
+
 ## [2.0.1] — 2026-12-22 — LOOI Ultra stabilization (released)
 
 ### Fixed
