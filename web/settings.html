@@ -38,12 +38,18 @@
         </select>
       </div>
       <p class="hint" id="intelProfileHint">
-        Profiles pick verified LAN models on Portable with automatic failover. Station hosts UI, sessions, memory, and reminders only. Manual model override below
+        Default conversation model is Portable Bryce ALS Q4_K_M. Station hosts UI, sessions, memory, and reminders only. Manual model override below
         still wins when set.
       </p>
       <div class="field">
-        <label for="model">Ollama model override (optional)</label>
+        <label for="model">Conversation model override (optional)</label>
         <select id="model"></select>
+      </div>
+      <div id="modelFacts" class="model-facts" role="status" aria-live="polite">
+        <div><strong>Selected</strong><span id="modelSelected">—</span></div>
+        <div><strong>Actual (last reply)</strong><span id="modelActual">—</span></div>
+        <div><strong>Host</strong><span id="modelHost">—</span></div>
+        <div><strong>State</strong><span id="modelState">—</span></div>
       </div>
       <div class="field">
         <label for="voiceMode">Speech output mode</label>
@@ -684,24 +690,60 @@
         return h;
       }
 
+      function renderModelFacts(data) {
+        const selected = data.selected_model || data.default_model || "—";
+        const selectedHost = data.selected_host || data.host || "—";
+        const provider = data.selected_provider || data.provider || "—";
+        $("modelSelected").textContent = `${selected} · ${selectedHost}`;
+        $("modelActual").textContent = data.actual
+          ? `${data.actual.model} · ${data.actual.host}`
+          : "No reply yet";
+        $("modelHost").textContent = `${selectedHost} (${provider})`;
+        $("modelState").textContent = data.state || "unknown";
+        $("modelFacts").title = `Default: ${data.default_model || "—"} · Detail: ${data.detail || ""}`;
+      }
+
+      async function loadModelStatus() {
+        try {
+          const sel = $("model") ? $("model").value : (s.model || "");
+          const url = "/api/model/status" + (sel ? "?selected=" + encodeURIComponent(sel) : "");
+          const data = await (await fetch(url)).json();
+          renderModelFacts(data);
+          return data;
+        } catch (e) {
+          $("modelSelected").textContent = "Unavailable";
+          $("modelActual").textContent = "—";
+          $("modelHost").textContent = "—";
+          $("modelState").textContent = "offline";
+          return null;
+        }
+      }
+
       async function loadModels() {
         try {
-          const data = await (await fetch("/api/models")).json();
           const sel = $("model");
+          const data = await (await fetch("/api/model/status?selected=" + encodeURIComponent(s.model || ""))).json();
           sel.innerHTML = "";
+          const defaultModel = data.default_model || "";
           const opt0 = document.createElement("option");
           opt0.value = "";
           opt0.textContent = data.default_model
-            ? `Default (${data.default_model})`
+            ? `Default — ${data.default_display_name || defaultModel} (${defaultModel})${data.selected_host ? " · " + data.selected_host : data.host ? " · " + data.host : ""}`
             : "Default";
           sel.appendChild(opt0);
-          for (const m of data.models || []) {
+          for (const m of data.model_options || data.models || []) {
+            const id = typeof m === "string" ? m : m.id;
+            if (!id || id === defaultModel) continue;
             const o = document.createElement("option");
-            o.value = m;
-            o.textContent = m;
-            if (m === s.model) o.selected = true;
+            o.value = id;
+            o.textContent = typeof m === "string" ? id : `${id} · ${m.host || "remote"}`;
+            if (id === s.model) o.selected = true;
             sel.appendChild(o);
           }
+          const stored = s.model && s.model !== defaultModel ? s.model : "";
+          if (stored && !Array.from(sel.options).some((o) => o.value === stored)) s.model = "";
+          sel.value = stored && Array.from(sel.options).some((o) => o.value === stored) ? stored : "";
+          renderModelFacts(data);
         } catch {
           $("model").innerHTML = "<option>Unavailable</option>";
         }
@@ -956,7 +998,10 @@
         } catch {
           $("saveMsg").textContent = "Saved locally (server sync failed).";
         }
+        loadModelStatus();
       };
+
+      $("model").onchange = () => loadModelStatus();
 
       $("enrollBtn").onclick = () => {
         $("enrollOut").textContent =
@@ -1082,6 +1127,12 @@
       loadConfig();
       loadNativeVoices();
       loadVoices();
+      setInterval(() => {
+        if (document.visibilityState === "visible") loadModelStatus();
+      }, 15000);
+      document.addEventListener("visibilitychange", () => {
+        if (document.visibilityState === "visible") loadModelStatus();
+      });
     </script>
     <script src="/js/kayock-voice-providers.js?v=2.0.0-gestures4"></script>
   </body>

@@ -139,6 +139,7 @@
     transcriptToggle: document.getElementById("transcriptToggle"),
     subtitle: document.getElementById("subtitle"),
     status: document.getElementById("status"),
+    modelIndicator: document.getElementById("modelIndicator"),
     modeBadge: document.getElementById("modeBadge"),
     micInd: document.getElementById("micInd"),
     camInd: document.getElementById("camInd"),
@@ -252,6 +253,14 @@
   let lastSttProbe = null;
   const BUILD = { version: "2.0.0", sw_expected: "kpc-shell-v2.0.0-gestures4" };
   let lastChatSource = "";
+  let modelStatus = null;
+  let modelRoute = {
+    selected: "",
+    actual: "",
+    provider: "",
+    host: "",
+    state: "loading",
+  };
   let llmState = "idle";
   let activeRecognizer = "classic";
   let speakSafetyTimer = null;
@@ -264,6 +273,86 @@
     const h = { "Content-Type": "application/json" };
     if (settings.adminToken) h["X-KPC-Token"] = settings.adminToken;
     return h;
+  }
+
+  function selectedModel() {
+    return (settings.model || "").trim() || (modelStatus && modelStatus.default_model) || "";
+  }
+
+  function renderModelIndicator() {
+    const el = els.modelIndicator;
+    if (!el) return;
+    const status = modelStatus || {};
+    const selected = modelRoute.selected || selectedModel();
+    const options = status.models || status.model_options || [];
+    const option = options.find((o) => o.id === selected);
+    const actual = modelRoute.actual || "";
+    const host = modelRoute.host || (option && option.host) || status.selected_host || status.host || "";
+    const state = modelRoute.state || status.state || "loading";
+    let text = `Model: ${actual || selected || "…"}${host ? " · " + host : ""}`;
+    if (actual && selected && actual !== selected) text += ` · selected ${selected}`;
+    else if (!actual && selected && state === "ready") text += " · selected";
+    if (state === "loading") text += " · loading…";
+    else if (state === "busy") text += " · busy";
+    else if (state === "offline" || state === "disabled") text += " · offline";
+    el.textContent = text;
+    el.dataset.state = state;
+    el.dataset.selected = selected;
+    el.dataset.actual = actual;
+    el.dataset.host = host;
+    el.title = `Selected: ${selected || "—"} · Actual: ${actual || "no reply yet"} · Host: ${host || "—"} · State: ${state}`;
+  }
+
+  function setModelRoute(patch) {
+    const prevSelected = modelRoute.selected;
+    Object.assign(modelRoute, patch || {});
+    if (
+      patch &&
+      Object.prototype.hasOwnProperty.call(patch, "selected") &&
+      patch.selected !== prevSelected &&
+      !Object.prototype.hasOwnProperty.call(patch, "actual")
+    ) {
+      modelRoute.actual = "";
+    }
+    if (!modelRoute.host) {
+      const options = (modelStatus && (modelStatus.models || modelStatus.model_options)) || [];
+      const opt = options.find((o) => o.id === (modelRoute.selected || selectedModel()));
+      if (opt && opt.host) modelRoute.host = opt.host;
+    }
+    renderModelIndicator();
+  }
+
+  async function refreshModelStatus() {
+    try {
+      const sel = (settings.model || "").trim();
+      const url = "/api/model/status" + (sel ? "?selected=" + encodeURIComponent(sel) : "");
+      const res = await fetch(url, { headers: headers() });
+      if (!res.ok) throw new Error("model status HTTP " + res.status);
+      const data = await res.json();
+      modelStatus = data;
+      const selNow = selectedModel();
+      const patch = { selected: selNow };
+      if (data.actual && (!modelRoute.actual || data.actual.model === modelRoute.actual)) {
+        patch.actual = data.actual.model || "";
+        if (!modelRoute.host) patch.host = data.actual.host || data.selected_host || data.host || "";
+        if (data.actual.provider) patch.provider = data.actual.provider;
+      }
+      if (!modelRoute.host) patch.host = data.selected_host || data.host || "";
+      if (llmState !== "requesting" && llmState !== "streaming") {
+        patch.state = data.state || "offline";
+      }
+      setModelRoute(patch);
+    } catch {
+      if (llmState !== "requesting" && llmState !== "streaming") {
+        setModelRoute({ selected: selectedModel(), state: "offline" });
+      }
+    }
+  }
+
+  function syncSelectedModelFromStorage() {
+    const latest = loadSettings();
+    settings.model = latest.model || "";
+    setModelRoute({ selected: selectedModel(), actual: "", provider: "", host: "", state: "loading" });
   }
 
   function setStatus(text) {
@@ -838,6 +927,7 @@
     face.setState(classic.continuousListen ? "listening" : "idle");
     if (expressions) expressions.setContext("interruption", { holdSeconds: 1.3 });
     setStatus("Interrupted");
+    if (modelRoute.state === "loading" || modelRoute.state === "busy") setModelRoute({ state: "ready" });
     bumpUI();
     try {
       await api("/api/interrupt", {
@@ -958,6 +1048,7 @@
     }
     pipe.mark("llm_request");
     llmState = "requesting";
+    setModelRoute({ selected: selectedModel(), actual: "", provider: "", host: "", state: "loading" });
     // v1.1.4: do NOT fire device-native ack here — it blocked iPhone recognition in 1.1.3
 
     try {
@@ -1009,7 +1100,22 @@
           const line = block.trim();
           if (!line.startsWith("data:")) continue;
           const payload = JSON.parse(line.slice(5).trim());
-          if (payload.type === "delta") {
+          if (payload.type === "start") {
+            setModelRoute({
+              selected: payload.selected_model || modelRoute.selected || selectedModel(),
+              provider: payload.provider || modelRoute.provider,
+              host: payload.host || modelRoute.host,
+              state: "loading",
+            });
+          } else if (payload.type === "route") {
+            setModelRoute({
+              selected: payload.selected_model || modelRoute.selected || selectedModel(),
+              actual: payload.model || "",
+              provider: payload.provider || "",
+              host: payload.host || "",
+              state: "ready",
+            });
+          } else if (payload.type === "delta") {
             if (streamAbort || ac.signal.aborted) break;
             if (!pipe.marks.llm_first_token) {
               pipe.mark("llm_first_token");
@@ -1027,6 +1133,18 @@
             reply = payload.reply || reply;
             bubble.textContent = reply;
             lastChatSource = payload.source || "";
+            const doneState = payload.interrupted
+              ? "ready"
+              : payload.busy
+                ? "busy"
+                : payload.state || (payload.source === "local-error" ? "offline" : "ready");
+            setModelRoute({
+              selected: payload.selected_model || modelRoute.selected || selectedModel(),
+              ...(payload.model ? { actual: payload.model } : {}),
+              provider: payload.provider || modelRoute.provider,
+              host: payload.host || modelRoute.host,
+              state: doneState,
+            });
             const tag = document.createElement("div");
             tag.className = "source-tag " + (payload.source || "local");
             tag.textContent = payload.source_label || payload.source || "Local";
@@ -1048,8 +1166,16 @@
             }
           } else if (payload.type === "interrupted") {
             setStatus("Interrupted");
+            setModelRoute({ state: "ready" });
           } else if (payload.type === "error") {
             llmState = "error";
+            setModelRoute({
+              selected: payload.selected_model || modelRoute.selected || selectedModel(),
+              ...(payload.model ? { actual: payload.model } : {}),
+              provider: payload.provider || modelRoute.provider,
+              host: payload.host || modelRoute.host,
+              state: payload.state || (payload.busy ? "busy" : "offline"),
+            });
             lastErrorStatus = (payload.source_label || "LAN model unavailable") + ": " + (payload.error || "busy or offline").slice(0, 140);
             setStatus(lastErrorStatus);
             face.setEmotion("sadness");
@@ -1061,6 +1187,7 @@
       if (streamAbort || ac.signal.aborted) {
         try { reader.cancel(); } catch {}
         llmState = "idle";
+        if (modelRoute.state === "loading") setModelRoute({ state: "ready" });
         return;
       }
       const rest = reply.slice(spokenCursor).trim();
@@ -1078,10 +1205,12 @@
     } catch (e) {
       if (streamAbort || ac.signal.aborted || (e && e.name === "AbortError")) {
         llmState = "idle";
+        if (modelRoute.state === "loading") setModelRoute({ state: "ready" });
         return;
       }
       console.error(e);
       llmState = "error";
+      setModelRoute({ selected: selectedModel(), state: "offline" });
       face.setEmotion("sadness");
       face.setState("idle");
       if (expressions) expressions.setContext("confusion", { holdSeconds: 1.8 });
@@ -1361,7 +1490,7 @@
     setStatus("Checking LAN model + voice…");
     try {
       const r = await api("/api/prewarm", { method: "POST", body: "{}" });
-      const o = r.steps?.ollama;
+      const o = r.default_provider === "llama_cpp" ? r.steps?.llama_cpp : r.steps?.ollama;
       const v = r.steps?.voice;
       const host = o?.remote_host || "remote";
       if (!r.ok) {
@@ -1369,6 +1498,7 @@
       } else {
         setStatus(`LAN check done — model ${host} ${o?.ms ?? "?"}ms, voice ${v?.ms ?? "?"}ms`);
       }
+      await refreshModelStatus();
       updateDiag();
       return r;
     } catch (e) {
@@ -1785,6 +1915,7 @@
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") {
       requestWakeLock();
+      refreshModelStatus();
       const hfVisible = !!(window.KPCUltra && window.KPCUltra.isHandsFree && window.KPCUltra.isHandsFree());
       if (settings.continuousListen && !hfVisible) {
         const eng = resolveRecognitionProvider();
@@ -1878,14 +2009,36 @@
     get lastSource() {
       return lastChatSource;
     },
+    refreshModelStatus,
+    getModelIndicator() {
+      return { ...modelRoute, status: modelStatus };
+    },
     get pttTraceLog() {
       return globalThis.KPC_PTT_TRACE_LOG || [];
     },
   };
 
   // Background prewarm after first paint (does not touch SpeechRecognition)
+  refreshModelStatus();
   setTimeout(() => {
     if (document.body.dataset.arcade === "1") return;
     doPrewarm().catch(() => {});
   }, 2500);
+  setInterval(() => {
+    if (document.visibilityState === "visible" && llmState !== "requesting" && llmState !== "streaming") {
+      refreshModelStatus();
+    }
+  }, 20000);
+  window.addEventListener("online", () => refreshModelStatus());
+  window.addEventListener("offline", () => setModelRoute({ selected: selectedModel(), state: "offline" }));
+  window.addEventListener("pageshow", () => {
+    syncSelectedModelFromStorage();
+    refreshModelStatus();
+  });
+  window.addEventListener("storage", (e) => {
+    if (e.key === STORAGE_KEY) {
+      syncSelectedModelFromStorage();
+      refreshModelStatus();
+    }
+  });
 })();

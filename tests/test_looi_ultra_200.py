@@ -12,6 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 ROOT = Path(__file__).resolve().parents[1]
+MAIN = (ROOT / "server" / "main.py").read_text(encoding="utf-8")
 APP = (ROOT / "web" / "js" / "app.js").read_text(encoding="utf-8")
 VOICE = (ROOT / "web" / "js" / "voice.js").read_text(encoding="utf-8")
 ULTRA = (ROOT / "web" / "js" / "ultra.js").read_text(encoding="utf-8")
@@ -319,7 +320,11 @@ def test_remote_only_routing_and_guards(tmp_path, monkeypatch):
     assert oc["default_model"] == "qwen3.5:4b"
     assert oc["num_gpu"] == 0 and oc["num_ctx"] <= 3072
     assert oc["max_concurrent"] == 1 and oc["max_queue"] == 2
-    assert DEFAULTS["providers"]["llama_cpp"]["base_url"] == ""
+    lc = DEFAULTS["providers"]["llama_cpp"]
+    assert lc["base_url"] == "http://10.0.0.45:11435"
+    assert lc["default_model"] == "als-bryce-q4km"
+    assert lc["require_remote"] is True
+    assert lc["display_name"] == "Bryce ALS Q4_K_M"
     assert vc["base_url"] == "https://10.0.0.45:8766" and vc["fallback_base_url"] == ""
     assert stc["base_url"] == "http://10.0.0.45:8780"
     # Prewarm/keepalive must be probes only (no warm chat generation).
@@ -341,6 +346,16 @@ def test_remote_only_routing_and_guards(tmp_path, monkeypatch):
 
     with pytest.raises(prov.LocalInferenceBlocked):
         asyncio.run(_consume_stream())
+    local_cfg["providers"]["llama_cpp"]["base_url"] = "http://127.0.0.1:11435"
+    lst = asyncio.run(prov.probe_llama_cpp(local_cfg))
+    assert lst.ok is False and lst.state == "disabled" and lst.extra.get("remote") is False
+    async def _consume_bryce():
+        async for _ in prov.chat_stream_llama_cpp(
+            local_cfg, [{"role": "user", "content": "hi"}], "als-bryce-q4km"
+        ):
+            pass
+    with pytest.raises(prov.LocalInferenceBlocked):
+        asyncio.run(_consume_bryce())
     local_cfg["providers"]["kayock_voice"]["base_url"] = "http://127.0.0.1:8766"
     local_cfg["providers"]["kayock_voice"]["portable_speak_url"] = ""
     with pytest.raises(RuntimeError, match="Station inference disabled"):
@@ -423,12 +438,19 @@ def test_remote_outage_is_clear_and_never_falls_back(tmp_path, monkeypatch):
     from server import providers as prov
 
     client, _ = _test_client(tmp_path, monkeypatch)
+    called = {"ollama": 0}
 
     async def offline(*a, **k):
         raise RuntimeError("connection refused (mock outage)")
         yield ""  # pragma: no cover
 
-    monkeypatch.setattr(prov, "chat_stream_ollama", offline)
+    async def ollama_must_not_run(*a, **k):
+        called["ollama"] += 1
+        raise AssertionError("Ollama must not replace default Bryce")
+        yield ""  # pragma: no cover
+
+    monkeypatch.setattr(prov, "chat_stream_llama_cpp", offline)
+    monkeypatch.setattr(prov, "chat_stream_ollama", ollama_must_not_run)
     r = client.post("/api/chat", json={"message": "hello there", "stream": False, "device_id": "dev1"})
     assert r.status_code == 503
     detail = r.json()["detail"]
@@ -439,6 +461,132 @@ def test_remote_outage_is_clear_and_never_falls_back(tmp_path, monkeypatch):
     assert "LAN model unavailable" in text
     assert "I did not fall back to Station" in text
     assert "Local model unavailable" not in text
+    assert '"state": "offline"' in text and '"model": "als-bryce-q4km"' in text
+    assert called["ollama"] == 0
+
+
+def test_default_bryce_stream_and_model_route_contract(tmp_path, monkeypatch):
+    from server import providers as prov
+    from server import main as main_mod
+
+    client, _ = _test_client(tmp_path, monkeypatch)
+    called = {"ollama": 0, "bryce_model": None}
+
+    async def fake_bryce(cfg, messages, model=None, *, profile=None):
+        called["bryce_model"] = model
+        yield "BRYCE-"
+        yield "OK"
+
+    async def ollama_must_not_run(*a, **k):
+        called["ollama"] += 1
+        raise AssertionError("Ollama must not replace default Bryce")
+        yield ""  # pragma: no cover
+
+    monkeypatch.setattr(prov, "chat_stream_llama_cpp", fake_bryce)
+    monkeypatch.setattr(prov, "chat_stream_ollama", ollama_must_not_run)
+    s = client.post("/api/chat", json={"message": "hi", "stream": True, "device_id": "dev1"})
+    assert s.status_code == 200
+    assert called["bryce_model"] == "als-bryce-q4km" and called["ollama"] == 0
+    body = s.text
+    assert '"type": "route"' in body and '"provider": "llama_cpp"' in body
+    assert '"host": "Portable"' in body and '"selected_model": "als-bryce-q4km"' in body
+    assert '"reply": "BRYCE-OK"' in body
+    assert '<think>' not in body
+    r = client.post("/api/chat", json={"message": "hi", "stream": False, "device_id": "dev1"})
+    assert r.status_code == 200
+    data = r.json()
+    assert data["reply"] == "BRYCE-OK" and data["provider"] == "llama_cpp"
+    assert data["model"] == "als-bryce-q4km" and data["host"] == "Portable"
+    assert main_mod._last_model_route and main_mod._last_model_route["model"] == "als-bryce-q4km"
+
+
+def test_explicit_ollama_override_routes_ollama(tmp_path, monkeypatch):
+    from server import providers as prov
+
+    client, _ = _test_client(tmp_path, monkeypatch)
+    called = {"bryce": 0, "ollama_model": None}
+
+    async def bryce_must_not_run(*a, **k):
+        called["bryce"] += 1
+        raise AssertionError("Selected Ollama model must not route Bryce")
+        yield ""  # pragma: no cover
+
+    async def fake_ollama(cfg, messages, model=None, *, profile=None):
+        called["ollama_model"] = model
+        yield "OLLAMA-OK"
+
+    monkeypatch.setattr(prov, "chat_stream_llama_cpp", bryce_must_not_run)
+    monkeypatch.setattr(prov, "chat_stream_ollama", fake_ollama)
+    r = client.post(
+        "/api/chat",
+        json={"message": "hi", "stream": False, "device_id": "dev1", "model": "qwen3.5:4b"},
+    )
+    assert r.status_code == 200
+    data = r.json()
+    assert called["bryce"] == 0 and called["ollama_model"] == "qwen3.5:4b"
+    assert data["provider"] == "ollama" and data["model"] == "qwen3.5:4b"
+    assert data["host"] == "Portable"
+
+
+def test_model_status_and_indicator_contract(tmp_path, monkeypatch):
+    from server import providers as prov
+
+    client, _ = _test_client(tmp_path, monkeypatch)
+
+    async def lc_probe(cfg):
+        st = prov.ProviderStatus("llama_cpp")
+        st.ok = True
+        st.state = "healthy"
+        st.detail = "Bryce ready"
+        st.extra = {
+            "models": ["als-bryce-q4km"],
+            "base_url": "http://10.0.0.45:11435",
+            "remote": True,
+            "remote_host": "Portable",
+            "default_model": "als-bryce-q4km",
+            "display_name": "Bryce ALS Q4_K_M",
+        }
+        return st
+
+    async def ol_probe(cfg):
+        st = prov.ProviderStatus("ollama")
+        st.ok = True
+        st.state = "healthy"
+        st.detail = "Ollama ready"
+        st.extra = {
+            "models": ["qwen3.5:4b"],
+            "chat_models": ["qwen3.5:4b"],
+            "usable_models": ["qwen3.5:4b"],
+            "base_url": "http://10.0.0.45:11434",
+            "remote": True,
+            "remote_host": "Portable",
+        }
+        return st
+
+    monkeypatch.setattr(prov, "probe_llama_cpp", lc_probe)
+    monkeypatch.setattr(prov, "probe_ollama", ol_probe)
+    st = client.get("/api/model/status").json()
+    assert st["selected_model"] == "als-bryce-q4km"
+    assert st["default_model"] == "als-bryce-q4km"
+    assert st["provider"] == "llama_cpp" and st["host"] == "Portable"
+    assert st["state"] == "ready" and st["selected_available"] is True
+    assert any(o["id"] == "qwen3.5:4b" and o["provider"] == "ollama" for o in st["model_options"])
+    st2 = client.get("/api/model/status?selected=qwen3.5:4b").json()
+    assert st2["selected_provider"] == "ollama" and st2["host"] == "Portable"
+    models = client.get("/api/models").json()
+    assert models["default_model"] == "als-bryce-q4km" and models["default_provider"] == "llama_cpp"
+    assert "als-bryce-q4km" in models["models"] and "qwen3.5:4b" in models["models"]
+    for token in (
+        'id="modelIndicator"',
+        "Model:",
+        "refreshModelStatus",
+        "/api/model/status",
+        "selectedModel()",
+        'addEventListener("pageshow"',
+    ):
+        assert token in (INDEX if token.startswith('id=') else APP + MAIN + CSS), token
+    for token in ("modelFacts", "modelSelected", "modelActual", "modelHost", "modelState"):
+        assert token in (ROOT / "web" / "settings.html").read_text(encoding="utf-8")
 
 
 def test_api_checkin_and_quiet_hours(tmp_path, monkeypatch):

@@ -60,8 +60,20 @@ DEFAULTS: dict[str, Any] = {
             "require_remote": True,
         },
         "llama_cpp": {
-            # No Station fallback. Leave empty unless a remote LAN OpenAI-compatible server is verified.
-            "base_url": "",
+            # Default conversation model: Portable Bryce ALS Q4_K_M (llama.cpp,
+            # OpenAI-compatible /v1/chat/completions). Remote LAN only; no Station fallback.
+            "base_url": "http://10.0.0.45:11435",
+            "default_model": "als-bryce-q4km",
+            "display_name": "Bryce ALS Q4_K_M",
+            "require_remote": True,
+            "max_context_chars": 6000,
+            "max_history_messages": 6,
+            "max_tokens": 260,
+            "temperature": 0.6,
+            "connect_timeout_sec": 5,
+            "first_token_timeout_sec": 45,
+            "stream_inactivity_timeout_sec": 45,
+            "total_timeout_sec": 120,
         },
         "als": {"base_url": "", "enabled": False, "token": ""},
         "kayock_voice": {
@@ -234,6 +246,11 @@ def public_config(cfg: dict[str, Any]) -> dict[str, Any]:
             "ollama": {
                 "default_model": cfg["providers"]["ollama"].get("default_model"),
                 "reachable_probe": "/api/providers/status",
+            },
+            "llama_cpp": {
+                "default_model": (cfg["providers"].get("llama_cpp") or {}).get("default_model"),
+                "display_name": (cfg["providers"].get("llama_cpp") or {}).get("display_name"),
+                "reachable_probe": "/api/model/status",
             },
             "kayock_voice": {
                 "default_voice": cfg["providers"]["kayock_voice"].get("default_voice"),

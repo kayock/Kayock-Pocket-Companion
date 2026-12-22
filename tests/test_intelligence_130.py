@@ -29,11 +29,10 @@ def test_profiles_defined():
 def test_benchmark_defaults_match_lan_models():
     from server.intelligence import PROFILE_DEFAULTS
 
-    # LOOI Ultra: remote Portable models only; Station does no inference.
-    assert PROFILE_DEFAULTS["quick"]["model"] == "llama3.2:3b"
-    assert PROFILE_DEFAULTS["smart"]["model"] == "qwen3.5:4b"
-    assert PROFILE_DEFAULTS["deep"]["model"] == "qwen3.5:4b"
-    assert PROFILE_DEFAULTS["smart"]["failover_models"] == ["llama3.2:3b"]
+    # LOOI Ultra: Portable Bryce ALS Q4_K_M default; Station does no inference.
+    for pid in ("quick", "smart", "deep"):
+        assert PROFILE_DEFAULTS[pid]["model"] == "als-bryce-q4km"
+        assert PROFILE_DEFAULTS[pid]["failover_models"] == []
     assert int(PROFILE_DEFAULTS["deep"]["num_predict"]) >= 256
     for p in PROFILE_DEFAULTS.values():
         assert all("deepseek" not in m and "llama3.1" not in m for m in [p["model"], *p["failover_models"]])

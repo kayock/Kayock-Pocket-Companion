@@ -62,7 +62,22 @@ def build_config(cfg: dict, lan: str) -> dict:
         }
     )
     providers["ollama"] = ollama
-    providers["llama_cpp"] = {"base_url": ""}
+    # Default conversation model: Portable Bryce ALS Q4_K_M via existing
+    # llama.cpp service (:11435, OpenAI-compatible /v1/chat/completions).
+    providers["llama_cpp"] = {
+        "base_url": "http://10.0.0.45:11435",
+        "default_model": "als-bryce-q4km",
+        "display_name": "Bryce ALS Q4_K_M",
+        "require_remote": True,
+        "max_context_chars": 6000,
+        "max_history_messages": 6,
+        "max_tokens": 260,
+        "temperature": 0.6,
+        "connect_timeout_sec": 5,
+        "first_token_timeout_sec": 45,
+        "stream_inactivity_timeout_sec": 45,
+        "total_timeout_sec": 120,
+    }
     providers["kayock_voice"] = {
         "base_url": "https://10.0.0.45:8766",
         "fallback_base_url": "",
@@ -149,7 +164,8 @@ def main() -> int:
     planned = [
         f"config: {cfg_path}",
         f"  lan_http={new_cfg['lan_http']} lan_https={new_cfg['lan_https']}",
-        f"  ollama={new_cfg['providers']['ollama']['base_url']} model={new_cfg['providers']['ollama']['default_model']} require_remote={new_cfg['providers']['ollama']['require_remote']}",
+        f"  ollama={new_cfg['providers']['ollama']['base_url']} override_model={new_cfg['providers']['ollama']['default_model']} require_remote={new_cfg['providers']['ollama']['require_remote']}",
+        f"  default_chat={new_cfg['providers']['llama_cpp']['base_url']} model={new_cfg['providers']['llama_cpp']['default_model']}",
         f"  voice={new_cfg['providers']['kayock_voice']['base_url']} stt={new_cfg['providers']['stt']['base_url']}",
         f"  vision ssh={new_cfg['vision']['ssh_host']} worker={new_cfg['vision']['worker_path']}",
         f"  samwise_bridge token_env={new_cfg['samwise_bridge']['token_env']} bridge_url={args.bridge_url}",

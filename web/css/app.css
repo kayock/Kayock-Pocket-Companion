@@ -150,6 +150,21 @@ body:hover .chrome,
   background: rgba(0, 0, 0, 0.35);
 }
 
+.model-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 14px;
+  margin: 10px 0 14px;
+  padding: 10px 12px;
+  border: 1px solid rgba(94, 200, 255, 0.28);
+  border-radius: 10px;
+  background: rgba(12, 18, 32, 0.55);
+}
+.model-facts div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.model-facts strong { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); }
+.model-facts span { font-size: 13px; overflow-wrap: anywhere; }
+@media (max-width: 520px) { .model-facts { grid-template-columns: 1fr; } }
+
 .status-pill {
   top: calc(48px + var(--safe-top));
   left: 50%;
@@ -163,6 +178,44 @@ body:hover .chrome,
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.model-indicator {
+  position: absolute;
+  z-index: 6;
+  top: calc(76px + var(--safe-top));
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 92%;
+  font-size: 11px;
+  line-height: 1.2;
+  letter-spacing: 0.01em;
+  color: #dff4ff;
+  background: rgba(7, 11, 20, 0.78);
+  border: 1px solid rgba(94, 200, 255, 0.42);
+  padding: 3px 9px;
+  border-radius: 999px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  transition: opacity 0.2s ease, border-color 0.2s ease;
+}
+.model-indicator[data-state="loading"] {
+  border-color: rgba(124, 240, 195, 0.65);
+  color: #c9ffe9;
+}
+.model-indicator[data-state="busy"] {
+  border-color: rgba(255, 210, 122, 0.65);
+  color: #ffe6bd;
+}
+.model-indicator[data-state="offline"],
+.model-indicator[data-state="disabled"] {
+  border-color: rgba(255, 122, 154, 0.65);
+  color: #ffc1cc;
+}
+body[data-ui="calm"] .model-indicator {
+  opacity: 0.9;
 }
 
 .subtitle {
@@ -567,6 +620,12 @@ body[data-transcript="1"] .transcript-panel {
   color: var(--muted);
   font-size: 13px;
 }
+.field select {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
 .row {
   display: flex;
   gap: 10px;
@@ -962,6 +1021,7 @@ a.back {
 @media (max-width: 520px) {
   .ultra-avail { max-width: calc(100% - 20px); }
   .status-pill { top: calc(94px + var(--safe-top)); max-width: 92%; }
+  .model-indicator { top: calc(124px + var(--safe-top)); font-size: 10.5px; max-width: 94%; }
   .ultra-toasts { left: calc(10px + var(--safe-left)); right: calc(10px + var(--safe-right)); max-width: none; }
   #controls button { flex: 1 1 auto; }
 }

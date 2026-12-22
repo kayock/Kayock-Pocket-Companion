@@ -9,16 +9,16 @@ import httpx
 
 log = logging.getLogger("kpc.intelligence")
 
-# Verified remote LAN chat models on Portable Ollama (CPU-only, num_gpu=0).
-# Station runs no inference: no localhost model is ever a candidate.
+# Verified remote LAN chat models on Portable (CPU-only, no GPU / no Station inference).
+# Default conversation model is Portable Bryce ALS Q4_K_M via llama.cpp
+# (OpenAI-compatible /v1/chat/completions). Ollama models remain explicit
+# selectable overrides in Settings; no silent substitute is used for Bryce.
 PROFILE_DEFAULTS: dict[str, dict[str, Any]] = {
-    # Portable bench 2026-12-21: qwen3.5:4b (think=false) warm ~1.9s, llama3.2:3b
-    # cold ~5.7s incl load; both fit Portable RAM while leaving room for voices.
     "quick": {
         "label": "Quick",
         "description": "Fast replies for greetings and simple commands.",
-        "model": "llama3.2:3b",
-        "failover_models": ["qwen3.5:4b"],
+        "model": "als-bryce-q4km",
+        "failover_models": [],
         "num_ctx": 1536,
         "max_history_messages": 4,
         "num_predict": 160,
@@ -26,9 +26,9 @@ PROFILE_DEFAULTS: dict[str, dict[str, Any]] = {
     },
     "smart": {
         "label": "Smart",
-        "description": "Balanced conversations on a LAN model server.",
-        "model": "qwen3.5:4b",
-        "failover_models": ["llama3.2:3b"],
+        "description": "Balanced conversations on Portable Bryce ALS Q4_K_M.",
+        "model": "als-bryce-q4km",
+        "failover_models": [],
         "num_ctx": 2048,
         "max_history_messages": 6,
         "num_predict": 260,
@@ -36,9 +36,9 @@ PROFILE_DEFAULTS: dict[str, dict[str, Any]] = {
     },
     "deep": {
         "label": "Deep",
-        "description": "Longer answers for technical questions on the LAN model server.",
-        "model": "qwen3.5:4b",
-        "failover_models": ["llama3.2:3b"],
+        "description": "Longer answers for technical questions on Portable Bryce ALS Q4_K_M.",
+        "model": "als-bryce-q4km",
+        "failover_models": [],
         "num_ctx": 3072,
         "max_history_messages": 6,
         "num_predict": 420,

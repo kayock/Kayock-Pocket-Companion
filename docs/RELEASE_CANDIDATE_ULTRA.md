@@ -1,15 +1,15 @@
 # Pocket Companion Ultra — Release Candidate
 
-**Candidate tag:** `ultra-rc2-2026-12-22` (keeps earlier `ultra-rc-2026-12-22` unchanged)  
+**Candidate tag:** `ultra-rc3-2026-12-22` (keeps earlier `ultra-rc-2026-12-22` and `ultra-rc2-2026-12-22` unchanged)
 **Branch:** `feature/pocket-gesture-expressions`  
 **Base before Ultra changes:** `5038feb`  
-**Do not deploy until Eric approves.** Live Pocket stays on v1.4.1 at `:7475`.
+**Do not deploy until Eric approves.** Live Pocket stays on v1.4.1 at `:7475`; preview `:7476` serves the candidate.
 
 The candidate commit is the commit pointed to by the annotated tag
-`ultra-rc-2026-12-22`. Resolve it with:
+`ultra-rc3-2026-12-22`. Resolve it with:
 
 ```bash
-git -C ~/Kayock-Pocket-Companion-ultra rev-parse ultra-rc-2026-12-22^{commit}
+git -C ~/Kayock-Pocket-Companion-ultra rev-parse ultra-rc3-2026-12-22^{commit}
 ```
 
 ## What is in the candidate
@@ -35,7 +35,7 @@ new one:
 
 ```bash
 CAND=~/Kayock-Pocket-Companion-ultra
-TAG=ultra-rc-2026-12-22
+TAG=ultra-rc3-2026-12-22
 REBUILD=/tmp/kpc-ultra-rebuild
 
 rm -rf "$REBUILD"
@@ -137,6 +137,134 @@ copy with `KPC_REHEARSAL=1 KPC_ROOT=<tmp copy>` first.
 - Live Pocket stayed on `:7475` v1.4.1 with unchanged PIDs; Comic Reader
   stayed `active_jobs: []`; Windows was not touched.
 
+
+## RC3 final pass (2026-12-22) — Portable Bryce ALS Q4_K_M default, verified model indicator, release evidence
+
+**Candidate commit/tag:** `ultra-rc3-2026-12-22` on
+`feature/pocket-gesture-expressions` (previous tags preserved). Live `:7475`
+remains **v1.4.1**; preview `:7476` serves the candidate.
+
+### Active default model and host
+
+- **Active model:** `als-bryce-q4km` (`Bryce ALS Q4_K_M`), Q4_K_M,
+  4,205,751,296 parameters, 32,768 context.
+- **Host:** Portable `10.0.0.45:11435` (`providers.llama_cpp`), OpenAI-compatible
+  `POST /v1/chat/completions`; `GET /v1/models` reports alias `als-bryce-q4km`,
+  `ftype: Q4_K - Medium`, and the model blob
+  `/usr/share/ollama/.ollama/models/blobs/sha256-00db3f46532a257c27a2671f2102182cc2ece17c0a9ee548a5af5d9dd4429a59`.
+- This reuses the existing Portable `coderaven-llamacpp.service` and model file;
+  no duplicate model install or service was added. The unit is active on
+  Portable with CPU-only `-ngl 0`. Two existing lab issues were fixed so the
+  unit could answer correctly:
+  - `/srv/coderaven-models` mount root was mode `2000`, blocking exec; changed
+    as owner `kayock` with `chmod u+rx` to mode `2500`.
+  - Unit had `--no-jinja`, producing `<think>` text and slow misreplies; changed
+    to `--jinja --reasoning off` (same flags as the Station Bryce unit). Backup
+    of the original unit is on Portable at
+    `/tmp/coderaven-llamacpp.service.pre-pocket-bryce`.
+  - `--sleep-idle-seconds 120` is unchanged. A request after a long idle period
+    may reload/warm the model first; measured timings below are warm.
+- Default chat uses `providers.llama_cpp` with profile failover empty. Bryce
+  failures never fall back silently to Ollama or Station; an Ollama model is
+  used only when selected explicitly as an override. Station runs no Ultra
+  inference. Voice, STT, vision, memory, and selectable Portable Ollama models
+  remain available.
+
+### Preview and prepared production configuration
+
+- Preview config `~/.local/share/kayock-pocket-companion-preview/data/config.yaml`
+  sets `providers.llama_cpp` to `http://10.0.0.45:11435`, default
+  `als-bryce-q4km`, display `Bryce ALS Q4_K_M`, `require_remote: true`.
+  Preview service `kayock-pocket-companion-preview.service` was restarted and
+  is active on `https://10.0.0.202:7476/`.
+- `scripts/prepare_ultra_production.py` and `config.example.yaml` now write the
+  same Bryce default for approved production preparation. Production config
+  has not been applied to live units.
+- `:7475` live Pocket stayed on v1.4.1 throughout (PIDs 3888006 / 3888007
+  unchanged at verification). No submission to Station, no paid API calls, no
+  unrelated lab changes.
+
+### Indicator and Settings behavior
+
+- Main screen pill: `Model: als-bryce-q4km · Portable`. It is visible on
+  desktop (1280×900), phone (390×844), and in calm mode (opacity 0.9), with no
+  overlap or horizontal overflow.
+- Pill states: loading shows `loading…`; offline shows `· offline`; busy/ready
+  update from route and `/api/model/status`; route changes update the label.
+- Selected vs actual: after choosing override `qwen3.5:4b` in Settings, before
+  the next reply the pill showed
+  `Model: als-bryce-q4km · Portable · selected qwen3.5:4b`; after the real
+  reply it showed `Model: qwen3.5:4b · Portable`. Switching back restored the
+  Bryce label.
+- Settings shows the same facts: Selected, Actual (last reply), Host/provider,
+  and State, plus a default Bryce option and selectable Ollama overrides.
+  Long default option labels stay inside phone width after the `.field select`
+  width fix.
+
+### Real preview browser verification (`https://10.0.0.202:7476/`)
+
+All checks used headless Chromium with a fresh profile and real preview HTTPS;
+voice checks used fake microphone audio played through the real preview STT/TTS
+path (not Eric's physical microphone).
+
+- **Real streamed Bryce chat:** typed default turn returned `BRYCE-BROWSER-OK`
+  with SSE `done` model `als-bryce-q4km`, provider `llama_cpp`, host `Portable`,
+  base URL `http://10.0.0.45:11435`.
+- **Measured latency (warm, browser default turn):**
+  - First text: **750 ms** (`llm_first_token`), **784 ms** DOM first-delta wall.
+  - First audio: **2569 ms** (`first_audible`); TTS synthesize 849 ms;
+    `tts_audio_ready` 2445 ms.
+  - Direct preview `/api/chat` stream: first text **713–915 ms**, total
+    **1.65–2.16 s** over three turns; all `llama_cpp` / `als-bryce-q4km` /
+    `Portable`.
+  - Direct preview `/api/speak`: first byte / total **1044 ms**, WAV 145,452
+    bytes, `audio/wav`.
+- **PTT:** fake mic phrase `Pocket, tell me a short fun fact.` → real STT → real
+  Bryce octopus fact → speech requests issued. Request used no model override
+  and default route.
+- **Hands-free:** normal hands-free turn returned the real Bryce octopus fact,
+  SSE `done` model `als-bryce-q4km` / `llama_cpp` / `Portable`, with speaking
+  seen. Spoken Stop check passed standalone: states included
+  `Stopped — listening…`, speaking became false, and no chat request followed.
+- **Interruption:** during a real long Bryce reply, clicking Stop after the
+  first token produced `Interrupted`, stopped the stream (text stable after
+  wait), returned the pill to `ready`, and the next real Bryce turn returned
+  `AFTER-STOP-OK`.
+- **Model-switch display:** default Bryce → override `qwen3.5:4b` (actual reply
+  `qwen3.5:4b` / `ollama` / Portable and label updated) → default Bryce
+  (`BRYCE-RESTORED-OK`, `llama_cpp` / `als-bryce-q4km`).
+- **Network failure and recovery:** browser offline emulation showed
+  `Model: als-bryce-q4km · Portable · offline`; online + status refresh returned
+  `ready`. A simulated `/api/chat` network rejection also switched the pill to
+  `offline`; restoring fetch + status refresh + next real chat returned
+  `RECOVERED-OK` from Bryce. This was a client-side failure simulation, not a
+  Portable service outage test.
+- **Layout:** desktop 1280×900 and phone 390×844 showed the pill fully inside
+  the viewport with no horizontal overflow; Settings facts and model override
+  select stayed within 390 px on phone.
+- **Preserved RC2 behavior:** existing release camera/typed/PTT/hands-free
+  checks passed; camera open/close still released tracks with no vision
+  request, and prior gesture/snapshot/arcade/Bridge checks remained green.
+
+### Automated regression
+
+- Full pytest: **149 passed** (previous 146 + Bryce default/indicator/status
+  tests).
+- Node suites: `js_voice_controls`, `js_arcade`, `js_face_eyes_only`,
+  `js_gesture_expressions` — all exit 0.
+- `py_compile` for changed server/prepare scripts and `node --check web/js/app.js`
+  passed; inline Settings script syntax passed.
+- Prepared production config test confirms `providers.llama_cpp` Bryce fields;
+  tests also verify default stream/route metadata, explicit Ollama override,
+  and no Ollama fallback when Bryce fails.
+
+### Final status
+
+- **Preview (`:7476`): GO** for Eric's review with Bryce as default.
+- **Live (`:7475`) cutover: HOLD until Eric approves.** Apply prepared
+  production config/env/TLS per `docs/DEPLOY_ROLLBACK_2.0.0.md`, restart live
+  units in the approved window, then verify health, Bridge, and a warm Bryce
+  request. Preview and Portable lab changes do not alter live `:7475`.
 
 ## RC2 final pass (2026-12-22) — gestures, expressions, Portable vision tuning, product review, production prep
 

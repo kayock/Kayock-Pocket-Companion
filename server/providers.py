@@ -39,6 +39,24 @@ def ollama_base(cfg: dict) -> str:
     return str(((cfg.get("providers") or {}).get("ollama") or {}).get("base_url") or "").rstrip("/")
 
 
+def llama_cpp_base(cfg: dict) -> str:
+    return str(
+        ((cfg.get("providers") or {}).get("llama_cpp") or {}).get("base_url") or ""
+    ).rstrip("/")
+
+
+def llama_cpp_model(cfg: dict) -> str:
+    lc = (cfg.get("providers") or {}).get("llama_cpp") or {}
+    return str(lc.get("default_model") or "").strip()
+
+
+def _openai_base(base: str) -> str:
+    base = (base or "").rstrip("/")
+    if not base:
+        return ""
+    return base if base.endswith("/v1") else base + "/v1"
+
+
 def _local_ips(cfg: dict | None = None) -> set[str]:
     ips = {"127.0.0.1", "::1", "0.0.0.0", "::"}
     # Outbound-route source address identifies this Station's LAN IP.
@@ -211,9 +229,10 @@ async def probe_ollama(cfg: dict) -> ProviderStatus:
 async def probe_llama_cpp(cfg: dict) -> ProviderStatus:
     st = ProviderStatus("llama_cpp")
     st.capabilities = ["chat", "openai_compat"]
-    base = (cfg.get("providers") or {}).get("llama_cpp", {}).get("base_url", "").rstrip(
-        "/"
-    )
+    base = llama_cpp_base(cfg)
+    lc = (cfg.get("providers") or {}).get("llama_cpp") or {}
+    default_model = llama_cpp_model(cfg)
+    display_name = str(lc.get("display_name") or default_model or "llama.cpp")
     if not base:
         st.state = "optional"
         st.detail = "not configured (optional) — no Station fallback"
@@ -228,21 +247,51 @@ async def probe_llama_cpp(cfg: dict) -> ProviderStatus:
     t0 = time.perf_counter()
     try:
         async with httpx.AsyncClient(timeout=3.0) as client:
-            r = await client.get(f"{base}/v1/models")
+            api_base = _openai_base(base)
+            r = await client.get(f"{api_base}/models")
             st.latency_ms = (time.perf_counter() - t0) * 1000
             ctype = (r.headers.get("content-type") or "").lower()
             text = r.text or ""
             if r.status_code == 200 and "application/json" in ctype:
-                st.ok = True
-                st.state = "healthy"
                 data = r.json()
+                raw_models = data.get("data") if isinstance(data.get("data"), list) else data.get("models") or []
                 ids = [
-                    m.get("id")
-                    for m in (data.get("data") or [])
+                    (m.get("id") or m.get("name") or m.get("model"))
+                    for m in raw_models
                     if isinstance(m, dict)
                 ]
-                st.detail = f"{len(ids)} models via {base}"
-                st.extra = {"models": ids, "base_url": base}
+                ids = [str(x) for x in ids if x]
+                present = (not default_model) or (not ids) or (default_model in ids)
+                st.ok = True
+                st.state = "healthy" if present else "degraded"
+                if present:
+                    st.detail = f"{display_name} ({default_model or 'model'}) ready via {base}"
+                else:
+                    st.detail = f"model {default_model} not listed via {base}; models: {ids}"
+                    st.action = "Verify providers.llama_cpp.default_model matches the served llama.cpp alias"
+                st.extra = {
+                    "base_url": base,
+                    "remote": True,
+                    "remote_host": friendly_host(base),
+                    "models": ids,
+                    "default_model": default_model or None,
+                    "display_name": display_name,
+                    "model_present": bool(present),
+                }
+                try:
+                    hr = await client.get(f"{base}/health")
+                    if hr.status_code == 503 and "load" in (hr.text or "").lower():
+                        st.ok = False
+                        st.state = "loading"
+                        st.detail = f"{display_name} is loading on {friendly_host(base)}"
+                except Exception:
+                    pass
+            elif r.status_code in (500, 503) and "load" in text.lower():
+                st.ok = False
+                st.state = "loading"
+                st.detail = f"{display_name} is loading via {base}"
+                st.action = "Wait for the Portable Bryce service to finish loading"
+                st.extra = {"base_url": base, "remote": True, "remote_host": friendly_host(base), "default_model": default_model or None, "display_name": display_name}
             elif "text/html" in ctype or "<html" in text[:200].lower():
                 st.state = "unavailable"
                 st.detail = f"{base} reachable but not llama.cpp (got HTML)"
@@ -250,10 +299,12 @@ async def probe_llama_cpp(cfg: dict) -> ProviderStatus:
             else:
                 st.state = "degraded"
                 st.detail = f"HTTP {r.status_code}: {text[:160]}"
+                st.extra = {"base_url": base, "remote": True, "remote_host": friendly_host(base), "default_model": default_model or None, "display_name": display_name}
     except Exception as e:
         st.state = "unavailable"
         st.detail = f"unreachable: {type(e).__name__}: {e}"
         st.action = "Check the remote LAN llama.cpp server"
+        st.extra = {"base_url": base, "remote": True, "remote_host": friendly_host(base), "default_model": default_model or None, "display_name": display_name}
     return st
 
 
@@ -1099,16 +1150,106 @@ async def chat_stream_ollama(
                     break
 
 
+async def chat_stream_llama_cpp(
+    cfg: dict,
+    messages: list[dict[str, str]],
+    model: str | None = None,
+    *,
+    profile: dict | None = None,
+) -> AsyncIterator[str]:
+    """Stream real OpenAI-compatible /v1/chat/completions tokens from remote llama.cpp."""
+    import json
+
+    lc = (cfg.get("providers") or {}).get("llama_cpp") or {}
+    base = _openai_base(llama_cpp_base(cfg))
+    assert_remote_inference_url(base, cfg, "chat")
+    model = (model or llama_cpp_model(cfg) or "").strip()
+    if not model:
+        raise RuntimeError("No remote Bryce/llama.cpp conversation model configured.")
+    max_hist = int(
+        (profile or {}).get("max_history_messages")
+        or lc.get("max_history_messages")
+        or 6
+    )
+    messages = trim_messages_for_latency(messages, max_history=min(max_hist, 8))
+    messages = _bound_messages(
+        messages, max_total_chars=int(lc.get("max_context_chars") or 6000)
+    )
+    max_tokens = int(
+        (profile or {}).get("num_predict")
+        or lc.get("max_tokens")
+        or 260
+    )
+    max_tokens = max(32, min(1024, max_tokens))
+    temperature = float(
+        (profile or {}).get("temperature")
+        if (profile or {}).get("temperature") is not None
+        else lc.get("temperature", 0.6)
+    )
+    payload: dict[str, Any] = {
+        "model": model,
+        "messages": messages,
+        "stream": True,
+        "max_tokens": max_tokens,
+        "temperature": temperature,
+    }
+    connect = float(lc.get("connect_timeout_sec") or 5)
+    first_token = float(lc.get("first_token_timeout_sec") or 45)
+    read_timeout = max(first_token, float(lc.get("stream_inactivity_timeout_sec") or 45))
+    total_timeout = float(lc.get("total_timeout_sec") or 120)
+    deadline = time.perf_counter() + total_timeout
+    timeout = httpx.Timeout(connect=connect, read=read_timeout, write=10.0, pool=connect)
+    yielded = False
+    async with httpx.AsyncClient(timeout=timeout) as client:
+        async with client.stream(
+            "POST", f"{base}/chat/completions", json=payload
+        ) as resp:
+            if resp.status_code >= 400:
+                body = await resp.aread()
+                raise RuntimeError(
+                    f"LAN model {friendly_host(base)} HTTP {resp.status_code}: {body[:300]!r}"
+                )
+            async for line in resp.aiter_lines():
+                if time.perf_counter() > deadline:
+                    raise TimeoutError(
+                        f"LAN model {model} exceeded {int(total_timeout)}s total timeout"
+                    )
+                line = (line or "").strip()
+                if not line or not line.startswith("data:"):
+                    continue
+                chunk = line[5:].strip()
+                if chunk == "[DONE]":
+                    break
+                try:
+                    data = json.loads(chunk)
+                except Exception:
+                    continue
+                if isinstance(data, dict) and data.get("error"):
+                    err = data["error"]
+                    raise RuntimeError(str(err.get("message") if isinstance(err, dict) else err))
+                choices = data.get("choices") if isinstance(data, dict) else None
+                if not choices:
+                    continue
+                ch = choices[0] or {}
+                delta = ch.get("delta") or {}
+                piece = delta.get("content") or ""
+                if piece:
+                    yielded = True
+                    yield piece
+                if ch.get("finish_reason"):
+                    break
+    if not yielded:
+        raise RuntimeError(f"llama.cpp model {model} returned empty content")
+
+
 async def chat_complete_openai_compat(
     base_url: str, messages: list[dict[str, str]], model: str
 ) -> str:
-    base = base_url.rstrip("/")
+    base = _openai_base(base_url)
     if is_local_inference_url(base):
         raise LocalInferenceBlocked(
             "Station inference is disabled for Ultra: OpenAI-compatible chat URL points at Station/localhost."
         )
-    if not base.endswith("/v1"):
-        base = base + "/v1"
     async with httpx.AsyncClient(timeout=90.0) as client:
         r = await client.post(
             f"{base}/chat/completions",

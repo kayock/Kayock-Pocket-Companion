@@ -248,6 +248,11 @@ def test_prepare_production_config_preserves_secrets_permissions_and_remote_lan(
     assert out["providers"]["ollama"]["default_model"] == "qwen3.5:4b"
     assert out["providers"]["ollama"]["require_remote"] is True
     assert "127.0.0.1" not in out["providers"]["ollama"]["base_url"]
+    lc = out["providers"]["llama_cpp"]
+    assert lc["base_url"] == "http://10.0.0.45:11435"
+    assert lc["default_model"] == "als-bryce-q4km"
+    assert lc["display_name"] == "Bryce ALS Q4_K_M"
+    assert lc["require_remote"] is True
     assert out["providers"]["stt"]["token_env"] == "KPC_STT_WORKER_TOKEN"
     assert out["samwise_bridge"]["token_env"] == "KPC_SAMWISE_BRIDGE_TOKEN"
     assert out["vision"]["ssh_host"] == "kayock@10.0.0.45"

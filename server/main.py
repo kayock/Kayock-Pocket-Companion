@@ -50,7 +50,8 @@ START_TS = time.time()
 _interrupt_flags: dict[str, bool] = {}
 _cfg_cache: dict[str, Any] | None = None
 _latency_log: list[dict[str, Any]] = []
-_prewarm_state: dict[str, Any] = {"ollama": None, "voice": None, "at": None}
+_prewarm_state: dict[str, Any] = {"ollama": None, "llama_cpp": None, "voice": None, "at": None}
+_last_model_route: dict[str, Any] | None = None
 _chat_active = 0
 _chat_queued = 0
 _chat_sems: dict[int, asyncio.Semaphore] = {}
@@ -127,16 +128,146 @@ def reload_cfg() -> dict[str, Any]:
     return _cfg_cache
 
 
-def conversation_model(c: dict[str, Any] | None = None) -> str:
-    """Model used by the active intelligence profile, not the unused Ollama default."""
+def default_conversation_model(c: dict[str, Any] | None = None) -> str:
+    """Default conversation model: Portable Bryce ALS Q4_K_M when configured."""
     conf = c if c is not None else cfg()
+    lc = (conf.get("providers") or {}).get("llama_cpp") or {}
+    lc_model = str(lc.get("default_model") or "").strip()
+    if str(lc.get("base_url") or "").strip() and lc_model:
+        return lc_model
     oc = (conf.get("providers") or {}).get("ollama") or {}
     profile = intel.resolve_profile(conf)
-    return str(profile.get("model") or oc.get("default_model") or "qwen3.5:4b")
+    profile_model = str(profile.get("model") or "")
+    if profile_model and profile_model != "als-bryce-q4km":
+        return profile_model
+    return str(oc.get("default_model") or "qwen3.5:4b")
+
+
+def conversation_model(c: dict[str, Any] | None = None) -> str:
+    return default_conversation_model(c)
+
+
+def _set_last_model_route(
+    model: str, provider: str, host: str, selected_model: str, conv_id: str | None = None
+) -> None:
+    global _last_model_route
+    _last_model_route = {
+        "model": model,
+        "provider": provider,
+        "host": host,
+        "selected_model": selected_model,
+        "conversation_id": conv_id,
+        "at": time.time(),
+    }
+
+
+def _model_route_options(
+    c: dict[str, Any], lc_st: prov.ProviderStatus, ol_st: prov.ProviderStatus
+) -> list[dict[str, Any]]:
+    lc = (c.get("providers") or {}).get("llama_cpp") or {}
+    lc_base = prov.llama_cpp_base(c)
+    lc_model = prov.llama_cpp_model(c)
+    display_name = str(lc.get("display_name") or lc_model or "Bryce ALS Q4_K_M")
+    opts: list[dict[str, Any]] = []
+    if lc_base and lc_model:
+        opts.append(
+            {
+                "id": lc_model,
+                "label": f"{display_name} ({lc_model})",
+                "display_name": display_name,
+                "provider": "llama_cpp",
+                "host": prov.friendly_host(lc_base),
+                "base_url": lc_base,
+                "default": True,
+                "available": bool(lc_st.ok),
+                "state": lc_st.state,
+            }
+        )
+    for m in ol_st.extra.get("chat_models") or []:
+        if lc_model and m == lc_model:
+            continue
+        opts.append(
+            {
+                "id": m,
+                "label": f"{m} (Ollama override)",
+                "display_name": m,
+                "provider": "ollama",
+                "host": prov.friendly_host(prov.ollama_base(c)),
+                "base_url": prov.ollama_base(c),
+                "default": False,
+                "available": bool(ol_st.ok),
+                "state": ol_st.state,
+            }
+        )
+    return opts
+
+
+async def _model_snapshot(c: dict[str, Any], selected: str | None = None) -> dict[str, Any]:
+    lc_st, ol_st = await asyncio.gather(prov.probe_llama_cpp(c), prov.probe_ollama(c))
+    options = _model_route_options(c, lc_st, ol_st)
+    lc = (c.get("providers") or {}).get("llama_cpp") or {}
+    lc_base = prov.llama_cpp_base(c)
+    lc_model = prov.llama_cpp_model(c)
+    default_model = default_conversation_model(c)
+    default_provider = "llama_cpp" if (lc_base and lc_model) else "ollama"
+    default_display = str(lc.get("display_name") or lc_model or default_model)
+    sel = (selected or "").strip() or default_model
+    option = next((o for o in options if o["id"] == sel), None)
+    if option is None and lc_model and sel == lc_model:
+        option = next((o for o in options if o["provider"] == "llama_cpp"), None)
+    if option is not None:
+        provider = option["provider"]
+        host = option["host"]
+        base_url = option["base_url"]
+        st = lc_st if provider == "llama_cpp" else ol_st
+        selected_available = bool(option.get("available"))
+        display_name = option.get("display_name") or sel
+    else:
+        provider = "ollama" if not lc_base else "llama_cpp" if (lc_base and sel == lc_model) else "ollama"
+        base_url = prov.llama_cpp_base(c) if provider == "llama_cpp" else prov.ollama_base(c)
+        host = prov.friendly_host(base_url)
+        st = lc_st if provider == "llama_cpp" else ol_st
+        selected_available = False
+        display_name = sel
+    busy = _chat_runtime()
+    if not selected_available:
+        if st.state == "loading":
+            state = "loading"
+        elif st.state == "disabled" or st.extra.get("blocked_local"):
+            state = "disabled"
+        else:
+            state = "offline"
+    elif busy["active"] >= busy["max_concurrent"] or busy["queued"] > 0:
+        state = "busy"
+    else:
+        state = "ready"
+    return {
+        "ok": state in ("ready", "busy"),
+        "selected": sel,
+        "selected_model": sel,
+        "selected_provider": provider,
+        "selected_host": host,
+        "selected_available": selected_available,
+        "default_model": default_model,
+        "default_provider": default_provider,
+        "default_display_name": default_display,
+        "provider": provider,
+        "host": host,
+        "display_name": display_name,
+        "base_url": base_url,
+        "state": state,
+        "detail": st.detail,
+        "actual": _last_model_route,
+        "models": options,
+        "model_options": options,
+        "busy": busy,
+        "providers": {"llama_cpp": lc_st.as_dict(), "ollama": ol_st.as_dict()},
+        "at": time.time(),
+    }
 
 
 async def _ollama_keepalive_loop() -> None:
-    """Probe the remote LAN model host only; never load or warm a model."""
+    """Probe remote LAN model hosts only; never load or warm a model."""
     await asyncio.sleep(3)
     while True:
         c = cfg()
@@ -156,13 +287,31 @@ async def _ollama_keepalive_loop() -> None:
                 "loaded_models": st.extra.get("loaded_models") or [],
                 "detail": st.detail,
             }
+            lst = await prov.probe_llama_cpp(c)
+            _prewarm_state["llama_cpp"] = {
+                "ok": lst.ok,
+                "ms": round(lst.latency_ms or 0),
+                "keepalive": True,
+                "probe_only": True,
+                "state": lst.state,
+                "remote": lst.extra.get("remote"),
+                "remote_host": lst.extra.get("remote_host"),
+                "base_url": lst.extra.get("base_url"),
+                "models": lst.extra.get("models") or [],
+                "default_model": lst.extra.get("default_model"),
+                "detail": lst.detail,
+            }
             _prewarm_state["at"] = time.time()
             if st.ok:
                 log.info("LAN ollama keepalive probe ok ms=%s loaded=%s", round(st.latency_ms or 0), st.extra.get("loaded_models") or [])
             else:
                 log.warning("LAN ollama keepalive probe failed: %s", st.detail)
+            if lst.ok:
+                log.info("LAN llama_cpp keepalive probe ok ms=%s model=%s", round(lst.latency_ms or 0), lst.extra.get("default_model"))
+            else:
+                log.warning("LAN llama_cpp keepalive probe failed: %s", lst.detail)
         except Exception as e:
-            log.warning("ollama keepalive probe failed: %s", e)
+            log.warning("model keepalive probe failed: %s", e)
         await asyncio.sleep(max(60.0, interval))
 
 
@@ -404,7 +553,26 @@ async def prewarm() -> dict[str, Any]:
         "base_url": st.extra.get("base_url"),
         "loaded_models": st.extra.get("loaded_models") or [],
     }
-    if not st.ok:
+    lst = await prov.probe_llama_cpp(c)
+    out["steps"]["llama_cpp"] = {
+        "ok": lst.ok,
+        "ms": round(lst.latency_ms or 0),
+        "state": lst.state,
+        "detail": lst.detail,
+        "probe_only": True,
+        "remote": lst.extra.get("remote"),
+        "remote_host": lst.extra.get("remote_host"),
+        "base_url": lst.extra.get("base_url"),
+        "models": lst.extra.get("models") or [],
+        "default_model": lst.extra.get("default_model"),
+        "display_name": lst.extra.get("display_name"),
+    }
+    default_model = default_conversation_model(c)
+    default_provider = "llama_cpp" if prov.llama_cpp_base(c) and prov.llama_cpp_model(c) else "ollama"
+    if default_provider == "llama_cpp":
+        if not lst.ok:
+            out["ok"] = False
+    elif not st.ok:
         out["ok"] = False
     vst = await prov.probe_kayock_voice(c)
     out["steps"]["voice"] = {
@@ -418,9 +586,12 @@ async def prewarm() -> dict[str, Any]:
     }
     if not vst.ok:
         out["ok"] = False
+    out["default_model"] = default_model
+    out["default_provider"] = default_provider
     _prewarm_state.update(
         {
             "ollama": out["steps"].get("ollama"),
+            "llama_cpp": out["steps"].get("llama_cpp"),
             "voice": out["steps"].get("voice"),
             "at": time.time(),
         }
@@ -479,19 +650,36 @@ async def intelligence_mcp_call(body: dict[str, Any], _: None = Depends(require_
 
 @app.get("/api/models")
 async def list_models() -> dict[str, Any]:
-    st = await prov.probe_ollama(cfg())
+    c = cfg()
+    ol_st = await prov.probe_ollama(c)
+    lc_st = await prov.probe_llama_cpp(c)
+    options = _model_route_options(c, lc_st, ol_st)
+    default_model = default_conversation_model(c)
+    default_provider = "llama_cpp" if prov.llama_cpp_base(c) and prov.llama_cpp_model(c) else "ollama"
+    default_opt = next((o for o in options if o.get("default")), None)
     return {
-        "ok": st.ok,
-        "detail": st.detail,
-        "state": st.state,
-        "models": st.extra.get("chat_models") or st.extra.get("usable_models") or [],
-        "usable_models": st.extra.get("usable_models") or [],
-        "all_models": st.extra.get("models") or [],
-        "skip_models": st.extra.get("skip_models") or [],
-        "skip_reasons": st.extra.get("skip_reasons") or {},
-        "default_model": st.extra.get("default_model"),
-        "profiles": intel.list_profiles(cfg()),
+        "ok": bool(default_opt.get("available")) if default_opt else bool(ol_st.ok),
+        "detail": lc_st.detail if default_provider == "llama_cpp" else ol_st.detail,
+        "state": lc_st.state if default_provider == "llama_cpp" else ol_st.state,
+        "models": [o["id"] for o in options],
+        "model_options": options,
+        "usable_models": ol_st.extra.get("usable_models") or [],
+        "all_models": ol_st.extra.get("models") or [],
+        "skip_models": ol_st.extra.get("skip_models") or [],
+        "skip_reasons": ol_st.extra.get("skip_reasons") or {},
+        "default_model": default_model,
+        "default_provider": default_provider,
+        "default_display_name": str(((c.get("providers") or {}).get("llama_cpp") or {}).get("display_name") or default_model),
+        "llama_cpp": lc_st.as_dict(),
+        "ollama": ol_st.as_dict(),
+        "profiles": intel.list_profiles(c),
     }
+
+
+@app.get("/api/model/status")
+async def model_status(selected: str | None = None) -> dict[str, Any]:
+    """Selected vs actual model facts for the main indicator and Settings."""
+    return await _model_snapshot(cfg(), selected)
 
 
 @app.get("/api/starship/snapshot")
@@ -1506,16 +1694,35 @@ async def chat(
     cancel_event = asyncio.Event()
     _chat_interrupt_events[conv_id] = cancel_event
     oc = (c.get("providers") or {}).get("ollama") or {}
-    base = prov.ollama_base(c)
-    total_timeout = float(oc.get("total_timeout_sec") or 120)
+    lc = (c.get("providers") or {}).get("llama_cpp") or {}
+    ollama_base = prov.ollama_base(c)
+    lc_base = prov.llama_cpp_base(c)
+    lc_model = prov.llama_cpp_model(c)
+    default_model = default_conversation_model(c)
+    default_provider = "llama_cpp" if (lc_base and lc_model) else "ollama"
+    selected_model = (body.model or "").strip() or default_model
+    selected_provider = "llama_cpp" if (lc_base and lc_model and selected_model == lc_model) else "ollama"
+    if not body.model and default_provider == "llama_cpp":
+        selected_provider = "llama_cpp"
+    base = lc_base if selected_provider == "llama_cpp" else ollama_base
+    total_timeout = float((lc if selected_provider == "llama_cpp" else oc).get("total_timeout_sec") or 120)
     deadline = time.perf_counter() + total_timeout
-    model_candidates: list[str] = []
-    if body.model:
-        model_candidates.append(body.model)
-    model_candidates.append(intel_profile["model"])
-    for m in intel_profile.get("failover_models") or []:
-        if m not in model_candidates:
-            model_candidates.append(m)
+    model_candidates: list[str] = [selected_model]
+    if selected_provider == "ollama":
+        # Preserve selectable Ollama models/failover. Never add Bryce unless
+        # Bryce itself was selected; Bryce failures never substitute Ollama.
+        pm = str(intel_profile.get("model") or "")
+        if pm and pm != lc_model and pm not in model_candidates:
+            model_candidates.append(pm)
+        for m in intel_profile.get("failover_models") or []:
+            if m and m != lc_model and m not in model_candidates:
+                model_candidates.append(m)
+
+    def _provider_base(prov_name: str) -> str:
+        return lc_base if prov_name == "llama_cpp" else ollama_base
+
+    def _provider_host(prov_name: str) -> str:
+        return prov.friendly_host(_provider_base(prov_name))
 
     class _StreamCancelled(Exception):
         pass
@@ -1566,6 +1773,20 @@ async def chat(
 
     async def _stream_with_failover():
         errors: list[str] = []
+        if selected_provider == "llama_cpp":
+            model = model_candidates[0]
+            agen = prov.chat_stream_llama_cpp(c, messages, model, profile=intel_profile)
+            try:
+                async for piece in _guarded_stream(agen, deadline_ts=deadline):
+                    yield ("llama_cpp", model, piece)
+                return
+            except (_StreamCancelled, asyncio.CancelledError, prov.LocalInferenceBlocked):
+                raise
+            except Exception as e:
+                errors.append(f"LAN/{_provider_host('llama_cpp')}/{model}: {e}")
+                log.warning("chat Bryce/llama_cpp failed for %s: %s", model, e)
+                # No silent model substitution: fail honestly for Bryce.
+                raise RuntimeError("; ".join(errors))
         for model in model_candidates:
             if time.perf_counter() > deadline:
                 break
@@ -1579,44 +1800,23 @@ async def chat(
             except (_StreamCancelled, asyncio.CancelledError, prov.LocalInferenceBlocked):
                 raise
             except Exception as e:
-                errors.append(f"LAN/{prov.friendly_host(base)}/{model}: {e}")
-                log.warning("chat failover after %s: %s", model, e)
+                errors.append(f"LAN/{_provider_host('ollama')}/{model}: {e}")
+                log.warning("chat Ollama failed after %s: %s", model, e)
                 if got:
                     raise
-        llama = (c.get("providers") or {}).get("llama_cpp", {})
-        if llama.get("base_url"):
-            try:
-                prov.assert_remote_inference_url(
-                    str(llama["base_url"]), c, "llama_cpp fallback"
-                )
-                reply = await asyncio.wait_for(
-                    prov.chat_complete_openai_compat(
-                        llama["base_url"],
-                        messages,
-                        body.model or intel_profile["model"] or "",
-                    ),
-                    timeout=min(60.0, max(1.0, deadline - time.perf_counter())),
-                )
-                yield ("llama_cpp", body.model or intel_profile["model"], reply)
-                return
-            except (_StreamCancelled, asyncio.CancelledError):
-                raise
-            except Exception as e2:
-                errors.append(f"llama_cpp: {e2}")
         raise RuntimeError("; ".join(errors) if errors else "No LAN model available")
 
     if not body.stream:
         chunks: list[str] = []
-        provider = "ollama"
-        used_model = intel_profile["model"]
+        provider = selected_provider
+        used_model = selected_model
+        host = prov.friendly_host(base)
         try:
             async with _chat_slot(c):
                 async for prov_name, model, piece in _stream_with_failover():
                     provider = prov_name
                     used_model = model
-                    if prov_name == "llama_cpp":
-                        chunks = [piece]
-                        break
+                    host = _provider_host(prov_name)
                     chunks.append(piece)
         except ChatBusy as e:
             raise HTTPException(503, f"LAN chat busy: {e}") from e
@@ -1629,7 +1829,7 @@ async def chat(
                 503, f"LAN model backend unavailable (no Station fallback): {e}"
             ) from e
         reply = "".join(chunks).strip() or "(no response)"
-        host = prov.friendly_host(base)
+        _set_last_model_route(used_model, provider, host, selected_model, conv_id)
         mem.add_turn(
             conv_id,
             "assistant",
@@ -1637,23 +1837,26 @@ async def chat(
             device_id,
             profile_id=profile_id,
             source_kind="local-llm",
-            meta={"provider": provider, "model": used_model, "host": host},
+            meta={"provider": provider, "model": used_model, "host": host, "selected_model": selected_model},
         )
         return {
             "reply": reply,
             "provider": provider,
             "model": used_model,
+            "selected_model": selected_model,
             "profile": intel_profile["id"],
             "conversation_id": conv_id,
             "source": "local-llm",
             "source_label": f"LAN model ({host})",
             "host": host,
-            "base_url": base,
+            "base_url": _provider_base(provider),
         }
 
     async def event_gen():
         host = prov.friendly_host(base)
         label = f"LAN model ({host})"
+        provider = selected_provider
+        used_model = selected_model
         yield _sse(
             {
                 "type": "start",
@@ -1662,18 +1865,38 @@ async def chat(
                 "source": "local-llm",
                 "source_label": label,
                 "host": host,
+                "provider": provider,
+                "model": used_model,
+                "selected_model": selected_model,
+                "base_url": base,
             }
         )
         buf: list[str] = []
-        used_model = intel_profile["model"]
+        announced = False
         try:
             async with _chat_slot(c):
                 async for prov_name, model, piece in _stream_with_failover():
+                    provider = prov_name
                     used_model = model
+                    host = _provider_host(prov_name)
+                    label = f"LAN model ({host})"
+                    if not announced:
+                        announced = True
+                        _set_last_model_route(used_model, provider, host, selected_model, conv_id)
+                        yield _sse(
+                            {
+                                "type": "route",
+                                "model": used_model,
+                                "selected_model": selected_model,
+                                "provider": provider,
+                                "host": host,
+                                "base_url": _provider_base(provider),
+                                "source": "local-llm",
+                                "source_label": label,
+                            }
+                        )
                     buf.append(piece)
                     yield _sse({"type": "delta", "text": piece})
-                    if prov_name == "llama_cpp":
-                        break
                     await asyncio.sleep(0)
             reply = "".join(buf).strip()
             if reply:
@@ -1684,19 +1907,22 @@ async def chat(
                     device_id,
                     profile_id=profile_id,
                     source_kind="local-llm",
-                    meta={"provider": "ollama", "model": used_model, "host": host},
+                    meta={"provider": provider, "model": used_model, "host": host, "selected_model": selected_model},
                 )
             yield _sse(
                 {
                     "type": "done",
                     "reply": reply,
                     "model": used_model,
+                    "selected_model": selected_model,
+                    "provider": provider,
                     "host": host,
-                    "base_url": base,
+                    "base_url": _provider_base(provider),
                     "profile": intel_profile["id"],
                     "conversation_id": conv_id,
                     "source": "local-llm",
                     "source_label": label,
+                    "state": "ready",
                 }
             )
         except _StreamCancelled as e:
@@ -1710,7 +1936,7 @@ async def chat(
                     device_id,
                     profile_id=profile_id,
                     source_kind="local-llm",
-                    meta={"partial": True, "reason": reason, "model": used_model, "host": host},
+                    meta={"partial": True, "reason": reason, "model": used_model, "host": host, "provider": provider},
                 )
             if reason == "disconnected":
                 log.info(
@@ -1725,6 +1951,8 @@ async def chat(
                     "type": "done",
                     "reply": reply,
                     "model": used_model,
+                    "selected_model": selected_model,
+                    "provider": provider,
                     "host": host,
                     "interrupted": True,
                     "partial": True,
@@ -1743,7 +1971,7 @@ async def chat(
                 err,
                 device_id,
                 profile_id=profile_id,
-                meta={"error": err, "busy": True, "host": host},
+                meta={"error": err, "busy": True, "host": host, "model": used_model, "provider": provider},
                 source_kind="local-error",
             )
             yield _sse(
@@ -1751,6 +1979,12 @@ async def chat(
                     "type": "error",
                     "error": err,
                     "reply": err,
+                    "model": used_model,
+                    "selected_model": selected_model,
+                    "provider": provider,
+                    "host": host,
+                    "state": "busy",
+                    "busy": True,
                     "source": "local-error",
                     "source_label": "LAN chat busy",
                 }
@@ -1760,6 +1994,10 @@ async def chat(
                     "type": "done",
                     "reply": err,
                     "model": used_model,
+                    "selected_model": selected_model,
+                    "provider": provider,
+                    "host": host,
+                    "state": "busy",
                     "source": "local-error",
                     "source_label": "LAN chat busy",
                     "busy": True,
@@ -1774,7 +2012,7 @@ async def chat(
             if isinstance(e, prov.LocalInferenceBlocked):
                 fallback = (
                     "LAN inference is not configured for Ultra; Station will not load a model. "
-                    "Set providers.ollama.base_url to a LAN model server."
+                    "Set providers.llama_cpp.base_url (default Bryce) or providers.ollama.base_url to a LAN model server."
                 )
             else:
                 fallback = (
@@ -1788,7 +2026,7 @@ async def chat(
                 fallback,
                 device_id,
                 profile_id=profile_id,
-                meta={"error": err, "host": host},
+                meta={"error": err, "host": host, "model": used_model, "provider": provider, "selected_model": selected_model},
                 source_kind="local-error",
             )
             yield _sse(
@@ -1796,6 +2034,11 @@ async def chat(
                     "type": "error",
                     "error": err,
                     "reply": fallback,
+                    "model": used_model,
+                    "selected_model": selected_model,
+                    "provider": provider,
+                    "host": host,
+                    "state": "offline",
                     "source": "local-error",
                     "source_label": label_err,
                 }
@@ -1805,6 +2048,10 @@ async def chat(
                     "type": "done",
                     "reply": fallback,
                     "model": used_model,
+                    "selected_model": selected_model,
+                    "provider": provider,
+                    "host": host,
+                    "state": "offline",
                     "source": "local-error",
                     "source_label": label_err,
                 }

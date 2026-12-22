@@ -2,11 +2,12 @@
 
 **Do not run the live deploy until Eric approves the release.**
 The live service currently runs v1.4.1 from `~/Kayock-Pocket-Companion` (HTTPS :7475, HTTP :7474).
-The new code is on branch `feature/pocket-gesture-expressions` in `~/Kayock-Pocket-Companion-ultra` (tag `ultra-rc2-2026-12-22`).
+The new code is on branch `feature/pocket-gesture-expressions` in `~/Kayock-Pocket-Companion-ultra` (tag `ultra-rc3-2026-12-22`).
 
 ## Preconditions
 
-- Worktree tests pass: `KPC_DATA_DIR=/tmp/kpc-pytest-data ~/Kayock-Pocket-Companion/.venv/bin/python -m pytest -q` (85 passed at checkpoint).
+- Worktree tests pass: `KPC_DATA_DIR=/tmp/kpc-pytest-data ~/Kayock-Pocket-Companion/.venv/bin/python -m pytest -q` (149 passed at RC3 checkpoint).
+- Portable Bryce service is active and ready before cutover: `systemctl --user is-active coderaven-llamacpp.service` on Portable; `GET http://10.0.0.45:11435/v1/models` must list `als-bryce-q4km` and `GET /health` must return `{"status":"ok"}`. Do not install a duplicate model or service, and do not route Ultra inference to Station.
 - Portable worker installed (already done for lab): `scp deploy/portable_vision_worker.py kayock@10.0.0.45:~/pocket-vision-worker.py`. It opens no port; Station calls it over SSH stdin/stdout.
 - No credentials change. `data/config.yaml`, `data/companion.db`, `certs/*`, `.venv` are preserved by both scripts.
 - Confirm no active comic render on Portable before vision tests (worker skips when GPU traffic light is RED for non-vision work).
@@ -148,3 +149,61 @@ or missing token is 401/503 fail-closed.
   config and cert byte-identical.
 - Production fixture: CA-verified HTTPS 200, Bridge auth 401/401/200, remote
   providers all healthy on Portable, env file mode 600, no token in `/api/config`.
+
+## RC3 addendum (2026-12-22) — Bryce ALS Q4_K_M default, preview-only validation
+
+### Default provider and production prep changes
+
+- Default conversation model is now Portable Bryce ALS Q4_K_M:
+  `providers.llama_cpp.base_url=http://10.0.0.45:11435`, `default_model=als-bryce-q4km`,
+  `display_name=Bryce ALS Q4_K_M`, `require_remote: true`. Profiles use
+  `als-bryce-q4km` with empty failover, so a Bryce failure never silently falls
+  back to Ollama or Station. Ollama overrides stay selectable in Settings.
+- `scripts/prepare_ultra_production.py` writes this `providers.llama_cpp` block
+  along with remote Portable Ollama/voice/STT settings. Prepared config has not
+  been applied to live `:7475`.
+- `:7476` preview config (`~/.local/share/kayock-pocket-companion-preview/data/config.yaml`)
+  already carries the Bryce default and preview service was restarted. Do not
+  copy preview config blindly to live; use the preparation script in the
+  approved cutover.
+- Main screen shows `Model: als-bryce-q4km · Portable` on desktop and phone,
+  with loading/offline/busy states and selected-vs-actual details; Settings
+  shows the same facts. Retain this as a cutover smoke check.
+
+### Portable lab service changes (required for Bryce default)
+
+These changes were made only on Portable's existing `coderaven-llamacpp.service`:
+
+1. `/srv/coderaven-models` mount root was mode `2000` and caused
+   `status=203/EXEC`; owner `kayock` ran `chmod u+rx /srv/coderaven-models`
+   (effective mode `2500`). Do not restore the broken permission if rollback
+   must keep Bryce usable.
+2. Unit had `--no-jinja` (clean output broken with `<think>` text); the only
+   flag change is `--jinja --reasoning off`, matching the Station Bryce flags.
+   CPU-only `-ngl 0`, `-c 32768`, `--sleep-idle-seconds 120`, `--timeout 600`,
+   blob path, and alias `als-bryce-q4km` are unchanged.
+3. Original unit backup is on Portable at
+   `/tmp/coderaven-llamacpp.service.pre-pocket-bryce`. Restore it only if the
+   lab unit itself must be reverted; note that original flags reintroduce the
+   `<think>`/clean-answer problem for Pocket Ultra. Backend code rollback on
+   Station does not require changing Portable's service.
+
+### Preview-only verification and rollback status
+
+- Preview `:7476` uses the new default; live `:7475` stayed v1.4.1 with
+  unchanged service PIDs. No Station inference, paid API calls, or duplicate
+  Portable service/model install occurred.
+- Final checks: pytest **149 passed**, four Node suites passed, `py_compile` and
+  `node --check` passed; real preview browser checks passed for streamed Bryce
+  chat, PTT, hands-free, Stop/spoken interruption, selected-vs-actual model
+  switch, offline/failed-request recovery, and desktop/phone indicator layout.
+- Warm browser latency measured on preview: first text **750 ms** (784 ms
+  DOM wall), first audio **2569 ms**; direct preview `/api/chat` first text
+  713–915 ms and total 1.65–2.16 s; `/api/speak` first byte/total 1044 ms.
+  First request after idle may warm slower because of the 120 s sleep-idle
+  setting.
+- Rollback of a future Station deploy remains the code-only or
+  `KPC_RESTORE_DATA=1` backup procedure above. It does not restart or alter
+  Portable's Bryce unit. Live cutover still requires Eric's approval and the
+  prepared config/env/TLS steps; after cutover, verify `/api/model/status`, one
+  warm Bryce chat, and no Station inference before declaring GO.
