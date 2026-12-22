@@ -56,3 +56,38 @@ def test_advanced_personality_profile():
     for pid in ("classic", "little_robot", "lens_core", "federation", "holographic", "pixel_bot"):
         assert pid in PERSONALITY_PROFILES
         assert pid in FACE_VOICE_DEFAULTS
+
+
+def test_advanced_personality_is_playful_witty_affectionate_expressive():
+    from server.personality import PERSONALITY_PROFILES
+
+    p = PERSONALITY_PROFILES["advanced"]
+    style = p["style"].lower()
+    desc = p["description"].lower()
+    for word in ("playful", "witty", "affectionate", "expressive"):
+        assert word in style
+        assert word in desc
+    # Intelligence and safety constraints stay intact.
+    assert "intelligent" in style and "accurate" in style
+    assert "never overrides" in style
+    assert "do not repeat the session opening greeting" in style
+    # Other profiles still exist with their original labels.
+    assert PERSONALITY_PROFILES["classic"]["label"] == "Classic"
+    assert PERSONALITY_PROFILES["badgey"]["label"] == "Badgey"
+
+
+def test_advanced_greeting_contract():
+    VOICE = (ROOT / "web" / "js" / "voice.js").read_text(encoding="utf-8")
+    EXPR = (ROOT / "web" / "js" / "expression-engine.js").read_text(encoding="utf-8")
+    assert 'ADVANCED_GREETING = "Greetings and salutations, fellow human!"' in APP
+    assert "startAdvancedSessionGreeting()" in APP
+    assert 'sessionStorage.setItem(ADVANCED_GREETING_KEY, "1")' in APP
+    assert 'expressions.trigger("delighted_greeting")' in APP
+    assert "speech.setVoice(effectiveVoice())" in APP
+    assert "noFallback: true" in APP
+    assert "playDelightedGiggle" in APP
+    assert 'reaction("delighted_greeting"' in EXPR
+    assert "onDone" in VOICE and "item.onDone" in VOICE
+    # Greeting trigger is only in the session-start path, not in sendMessage/reply handling.
+    assert APP.count("startAdvancedSessionGreeting()") == 2  # definition call + startup call
+    assert "advanced" in SETTINGS

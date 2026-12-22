@@ -633,6 +633,7 @@
           reply,
           samwiseRequestId: o.samwiseRequestId || null,
           noFallback: !!o.noFallback,
+          onDone: typeof o.onDone === "function" ? o.onDone : null,
         });
       }
       this.onTiming("tts_enqueue", { text: parts[0], queued: this.queue.length });
@@ -744,6 +745,9 @@
               this._emitSamwise("completed", item.samwiseRequestId);
             }
           }
+        }
+        if (gen === this._gen && item && typeof item.onDone === "function") {
+          try { item.onDone(!failed); } catch {}
         }
         if (this._currentItem === item) this._currentItem = null;
         // Brief mute so recognition does not ingest tail of playback

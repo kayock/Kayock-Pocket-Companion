@@ -152,6 +152,22 @@
     channels: { wink: 1, winkSide: 1, tilt: 0.14, brightness: 0.1, eyeShape: 0.08, asymmetry: 0.18, eyeOpen: -0.06 },
     oscillators: [{ channel: "tilt", amp: 0.055, freq: 3.2, phase: 0 }],
   });
+  reaction("delighted_greeting", {
+    label: "Delighted greeting",
+    group: "greeting",
+    blurb: "Sparkling bright eyes with a happy little bounce.",
+    duration: 2400,
+    priority: 6,
+    riseMs: 130,
+    fallMs: 520,
+    channels: { eyeOpen: 0.18, eyeShape: 0.22, brightness: 0.18, stretch: 0.14, tilt: 0.06, gazeY: -0.08 },
+    oscillators: [
+      { channel: "squash", amp: 0.24, freq: 4.2, phase: 0 },
+      { channel: "brightness", amp: 0.08, freq: 4.2, phase: 0.4 },
+      { channel: "eyeOpen", amp: 0.08, freq: 4.2, phase: 0.2 },
+      { channel: "tilt", amp: 0.05, freq: 2.1, phase: 0.6 },
+    ],
+  });
   reaction("pause_speech", {
     label: "Pause speech",
     group: "gesture",

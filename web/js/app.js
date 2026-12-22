@@ -4,6 +4,8 @@
  */
 (function () {
   const STORAGE_KEY = "kpc.v1";
+  const ADVANCED_GREETING = "Greetings and salutations, fellow human!";
+  const ADVANCED_GREETING_KEY = "kpc.advancedGreeting.session";
   const defaults = {
     deviceId: null,
     deviceLabel: "",
@@ -480,6 +482,7 @@
     onState: (st) => {
       if (st === "speaking") {
         face.setState("speaking");
+        if (advancedGreetingAnimUntil > Date.now()) face.setEmotion("greeting");
         // Time-bounded only — NEVER 120s sticky ignore (v1.1.3/1.1.2 hazard with hung TTS)
         classic.ignoreResultsFor(30000);
         clearTimeout(speakSafetyTimer);
@@ -910,6 +913,126 @@
     if (hour < 11) return "Hey — good to see you this morning.";
     if (hour < 17) return "Hey there. I'm right here.";
     return "Hey. Nice to see you again.";
+  }
+
+  let advancedGreetingPending = false;
+  let advancedGreetingPageDone = false;
+  let advancedGreetingAnimUntil = 0;
+
+  function isAdvancedCompanion() {
+    return String(settings.personalityProfile || "").toLowerCase() === "advanced";
+  }
+
+  /** Short two-tone giggle synthesized locally; never uses another TTS voice. */
+  function playDelightedGiggle() {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return false;
+    const ctx = speech.audioCtx || new AC();
+    try {
+      if (ctx.state === "suspended") ctx.resume().catch(() => {});
+      const vol = Math.max(0.05, Math.min(1, Number(settings.voiceVolume != null ? settings.voiceVolume : 1)));
+      const start = ctx.currentTime + 0.02;
+      const notes = [
+        { f0: 520, f1: 760, at: 0.0, dur: 0.085 },
+        { f0: 740, f1: 900, at: 0.095, dur: 0.075 },
+        { f0: 620, f1: 820, at: 0.18, dur: 0.08 },
+        { f0: 840, f1: 980, at: 0.27, dur: 0.075 },
+        { f0: 560, f1: 690, at: 0.355, dur: 0.11 },
+      ];
+      for (const n of notes) {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "triangle";
+        osc.frequency.setValueAtTime(n.f0, start + n.at);
+        osc.frequency.exponentialRampToValueAtTime(n.f1, start + n.at + n.dur * 0.45);
+        osc.frequency.exponentialRampToValueAtTime(n.f0 * 0.92, start + n.at + n.dur);
+        gain.gain.setValueAtTime(0.0001, start + n.at);
+        gain.gain.exponentialRampToValueAtTime(0.16 * vol, start + n.at + 0.012);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + n.at + n.dur);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(start + n.at);
+        osc.stop(start + n.at + n.dur + 0.02);
+      }
+      window.KPC_LAST_GIGGLE_AT = Date.now();
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Speak the exact signature line with the user's selected voice, then giggle. */
+  function speakAdvancedGreeting() {
+    if (advancedGreetingPending) return;
+    advancedGreetingPending = true;
+    const cleanup = () => {
+      ["pointerdown", "keydown", "touchstart"].forEach((ev) =>
+        window.removeEventListener(ev, onGesture, true)
+      );
+    };
+    const play = () => {
+      if (!advancedGreetingPending) return;
+      advancedGreetingPending = false;
+      cleanup();
+      try {
+        speech.setVoice(effectiveVoice());
+        if (speech.setSpeed) speech.setSpeed(settings.voiceSpeed || 1);
+        if (speech.setVolume) speech.setVolume(settings.voiceVolume != null ? settings.voiceVolume : 1);
+      } catch {}
+      speech.enqueue(ADVANCED_GREETING, {
+        noFallback: true,
+        onDone: (ok) => {
+          if (ok) playDelightedGiggle();
+        },
+      });
+    };
+    const onGesture = () => {
+      if (!advancedGreetingPending) return cleanup();
+      Promise.resolve(speech.unlockAudio())
+        .then((state) => {
+          if (state === "running") play();
+        })
+        .catch(() => {});
+    };
+    if (speech.isAudioReady && speech.isAudioReady()) {
+      play();
+      return;
+    }
+    ["pointerdown", "keydown", "touchstart"].forEach((ev) =>
+      window.addEventListener(ev, onGesture, { capture: true, passive: true })
+    );
+    // Try immediately too: installed/PWA/kiosk browsers may allow autoplay.
+    Promise.resolve(speech.unlockAudio())
+      .then((state) => {
+        if (state === "running") play();
+      })
+      .catch(() => {});
+  }
+
+  /** Advanced Companion signature greeting: once per browser session, never per reply. */
+  function startAdvancedSessionGreeting() {
+    if (!isAdvancedCompanion()) return false;
+    let seen = advancedGreetingPageDone;
+    try {
+      seen = seen || !!sessionStorage.getItem(ADVANCED_GREETING_KEY);
+    } catch {}
+    if (seen) return true;
+    advancedGreetingPageDone = true;
+    try {
+      sessionStorage.setItem(ADVANCED_GREETING_KEY, "1");
+    } catch {}
+    appendTranscript("assistant", ADVANCED_GREETING);
+    face.setState("greeting");
+    face.setEmotion("greeting");
+    if (expressions) {
+      try {
+        expressions.trigger("delighted_greeting");
+      } catch {}
+    }
+    advancedGreetingAnimUntil = Date.now() + 2400;
+    window.KPC_LAST_GREETING_AT = Date.now();
+    speakAdvancedGreeting();
+    return true;
   }
 
   async function api(path, opts = {}) {
@@ -2029,12 +2152,16 @@
       saveSettings(settings);
     }
     if (settings.continuousListen) setContinuousListen(true);
-    const greetedKey = "kpc.greeted." + new Date().toDateString();
-    if (!sessionStorage.getItem(greetedKey) && !inQuietHours()) {
-      sessionStorage.setItem(greetedKey, "1");
-      const line = "Hey — Pocket is here. Hold mic to talk, or open Mic diag if needed.";
-      appendTranscript("assistant", line);
-      face.setEmotion("curiosity");
+    if (startAdvancedSessionGreeting()) {
+      // Advanced Companion uses its signature greeting once per session.
+    } else {
+      const greetedKey = "kpc.greeted." + new Date().toDateString();
+      if (!sessionStorage.getItem(greetedKey) && !inQuietHours()) {
+        sessionStorage.setItem(greetedKey, "1");
+        const line = "Hey — Pocket is here. Hold mic to talk, or open Mic diag if needed.";
+        appendTranscript("assistant", line);
+        face.setEmotion("curiosity");
+      }
     }
     updateDiag();
   })();
@@ -2151,6 +2278,13 @@
     headers,
     setStatus,
     appendTranscript,
+    advancedGreeting: {
+      text: ADVANCED_GREETING,
+      isActive: isAdvancedCompanion,
+      start: startAdvancedSessionGreeting,
+      speak: speakAdvancedGreeting,
+      giggle: playDelightedGiggle,
+    },
     updateDiag,
     getConversationId: () => conversationId,
     setConversationId,
