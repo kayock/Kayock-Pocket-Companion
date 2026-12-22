@@ -1,0 +1,180 @@
+PASS  boot status is live
+PASS  typed ask accepted
+PASS  ask envelope type
+PASS  ask protocol version
+PASS  ask mode text
+PASS  ask carries typed text
+PASS  ask json type
+PASS  ask json mode
+PASS  ask json text
+PASS  no reply before think delay
+PASS  reply echoes ask id
+PASS  reply status ok
+PASS  fixture reply for status check
+PASS  reply json type
+PASS  reply json id
+PASS  ui live after reply
+PASS  long reply wraps past one screen
+PASS  scroll advances
+PASS  scrolled view shows later text
+PASS  scroll clamps at end
+PASS  offline flag
+PASS  offline status is stale
+PASS  offline keeps last live label
+PASS  offline freezes last live timestamp
+PASS  ui banner marks STALE
+PASS  stale banner is not painted as ONLINE
+PASS  droid offline
+PASS  offline ask completes immediately
+PASS  offline ask is error
+PASS  offline fixture text
+PASS  heartbeat does not refresh while offline
+PASS  reconnect settle still stale
+PASS  reconnect settle not yet online
+PASS  reconnect settle keeps old timestamp
+PASS  ui stays STALE during reconnect settle
+PASS  old status not shown as fresh ONLINE
+PASS  still stale just before reconnect settle
+PASS  fresh live status after settle
+PASS  fresh timestamp after reconnect
+PASS  ui ONLINE only after fresh status
+PASS  ask works after reconnect
+PASS  hello fixture after reconnect
+
+--- Ultra 2.1 portable module tests ---
+PASS  offline store begins on empty volume
+PASS  clean volume not marked recovered
+PASS  add note
+PASS  add second note
+PASS  note count 2
+PASS  notes survive reload
+PASS  note text persisted
+PASS  delete note
+PASS  delete keeps other note
+PASS  notes capped at max
+PASS  overflow note rejected
+PASS  rejected note not counted
+PASS  add flashcard
+PASS  add second card
+PASS  empty front rejected
+PASS  both new cards due
+PASS  review good schedules 1 day
+PASS  review due timestamp
+PASS  reviewed card not due immediately
+PASS  card due next day
+PASS  lapse resets repetition
+PASS  subject filter
+PASS  export includes cards
+PASS  import TSV cards
+PASS  import pipe cards
+PASS  imported cards due now
+PASS  queue voice note
+PASS  queue index metadata
+PASS  tiny wav rejected
+PASS  oversize wav rejected
+PASS  recovery cleans leftover tmp
+PASS  orphan wav recovered into index
+PASS  leftover tmp removed
+PASS  read voice wav
+PASS  voice wav bytes preserved
+PASS  mark voice note synced
+PASS  synced wav removed
+PASS  synced counter kept
+PASS  voice index persists after sync
+PASS  corrupt note row skipped
+PASS  valid note row survives recovery
+PASS  write failure rejected
+PASS  failed write not kept in memory
+PASS  calculator precedence
+PASS  calculator parentheses
+PASS  calculator unary decimal
+PASS  calculator modulo
+PASS  calculator divide zero rejected
+PASS  calculator incomplete rejected
+PASS  calculator arbitrary input rejected
+PASS  number formatting
+PASS  meters to km
+PASS  km to miles
+PASS  C to F
+PASS  F to C
+PASS  kg to lb
+PASS  cups to ml
+PASS  mixed categories rejected
+PASS  clock epoch
+PASS  clock timezone offset and wrap
+PASS  date epoch
+PASS  duration format
+PASS  timer starts
+PASS  timer counts down
+PASS  timer expires
+PASS  timer survives millis wrap
+PASS  offline game accepts answer
+PASS  offline game rejects wrong answer
+PASS  reference library populated
+PASS  reference lookup by key
+PASS  unknown reference not found
+PASS  device register succeeds
+PASS  register uses camelCase deviceId
+PASS  register includes capabilities
+PASS  auth header forwarded
+PASS  model refresh succeeds
+PASS  model identity selected
+PASS  model host Portable
+PASS  model provider llama_cpp
+PASS  model ready state
+PASS  typed chat succeeds
+PASS  chat reply parsed
+PASS  chat model metadata
+PASS  chat host metadata
+PASS  chat provider metadata
+PASS  conversation id stored
+PASS  chat requests non-stream JSON
+PASS  profile boundary sent
+PASS  token not placed in body
+PASS  PTT STT and chat succeeds
+PASS  PTT transcript preserved
+PASS  chat received transcript
+PASS  PTT sent STT and chat requests
+PASS  tiny PTT wav rejected
+PASS  oversize PTT rejected
+PASS  speak WAV parsed
+PASS  speak WAV header
+PASS  small speak buffer rejected
+PASS  busy chat rejected
+PASS  busy error explicit
+PASS  offline model not shown ready
+PASS  503 rejected
+PASS  503 reports unavailable
+PASS  offline transport rejected
+PASS  offline model refresh rejected
+PASS  health version parsed
+PASS  handoff code available
+PASS  join valid conversation code
+PASS  join adopts conversation
+PASS  missing conversation rejected
+PASS  missing conversation error
+PASS  empty conversation code rejected
+PASS  join with spaced profile succeeds
+PASS  profile id URL encoded
+PASS  SSE done event parsed
+PASS  SSE reply text
+PASS  SSE conversation id
+PASS  multipart has filename
+PASS  multipart audio content type
+PASS  multipart language field
+PASS  multipart carries WAV bytes
+PASS  motion disabled by default
+PASS  motion disabled ignores shaking
+PASS  shake cancel triggers
+PASS  shake debounced
+PASS  shake re-arms after settle
+PASS  second shake after re-arm
+PASS  tilt down triggers
+PASS  tilt down debounced
+PASS  tilt up triggers
+PASS  pick-up wake triggers
+PASS  pick-up debounced
+PASS  unavailable IMU produces no gestures
+PASS  unavailable IMU ignores shake
+
+176 passed, 0 failed

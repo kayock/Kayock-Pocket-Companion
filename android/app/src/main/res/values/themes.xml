@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.PocketCompanion" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowBackground">@color/pocket_bg</item>
+        <item name="android:colorBackground">@color/pocket_bg</item>
+        <item name="android:statusBarColor">@color/pocket_bg</item>
+        <item name="android:navigationBarColor">@color/pocket_bg</item>
+        <item name="android:textColorPrimary">@color/pocket_text</item>
+        <item name="android:textColorSecondary">@color/pocket_muted</item>
+        <item name="android:colorAccent">@color/pocket_accent</item>
+    </style>
+</resources>

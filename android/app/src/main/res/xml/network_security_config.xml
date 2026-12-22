@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Trusted TLS only. Cleartext HTTP is disabled. The app trusts the device's
+  system CA store and user-installed CA certificates (for an owner-managed
+  private LAN CA). SSL errors are never bypassed by the app.
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="user" />
+        </trust-anchors>
+    </base-config>
+</network-security-config>

@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pocket Companion — offline</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { margin: 0; min-height: 100%; background: #070b14; color: #e7f4ff; font: 16px/1.45 system-ui, sans-serif; }
+  main { max-width: 34rem; margin: 0 auto; padding: 2rem 1.25rem; }
+  .badge { width: 4rem; height: 4rem; margin-bottom: 1rem; }
+  h1 { font-size: 1.35rem; margin: 0 0 .6rem; }
+  p { color: #9bb2c8; }
+  a, button { display: inline-block; margin-top: 1rem; padding: .7rem 1rem; min-height: 44px; border: 1px solid #6be6dd; border-radius: .65rem; background: transparent; color: #6be6dd; font: inherit; text-decoration: none; cursor: pointer; }
+  button { margin-left: .5rem; }
+  code { color: #e7f4ff; overflow-wrap: anywhere; }
+</style>
+</head>
+<body>
+<main>
+  <svg class="badge" viewBox="0 0 108 108" aria-hidden="true">
+    <path fill="#0F2A3A" stroke="#6BE6DD" stroke-width="4" d="M54 14 90 28v30c0 20-16 34-36 40-20-6-36-20-36-40V28Z"/>
+    <path fill="#6BE6DD" d="M30 48c8-10 40-10 48 0-8 10-40 10-48 0Z"/>
+    <circle cx="54" cy="50" r="7" fill="#070B14"/>
+    <circle cx="51" cy="48" r="2.5" fill="#fff"/>
+  </svg>
+  <h1>Pocket Companion is unreachable</h1>
+  <p>This is the local offline shell bundled with the Android wrapper. It did not receive a response from the Pocket server, so no live answer or memory is shown.</p>
+  <p>Check the Wi-Fi/LAN connection, the HTTPS service at <code id="base">the configured address</code>, and that this device trusts the Pocket certificate. Certificate errors are never bypassed.</p>
+  <a href="/" role="button">Retry connection</a>
+  <button type="button" onclick="if (window.PocketAndroid) PocketAndroid.openSettings();">Open settings</button>
+</main>
+<script>
+  try {
+    if (window.PocketAndroid && window.PocketAndroid.currentUrl) {
+      document.getElementById("base").textContent = window.PocketAndroid.currentUrl();
+    }
+  } catch (e) {}
+</script>
+</body>
+</html>

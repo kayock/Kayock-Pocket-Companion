@@ -1,0 +1,9 @@
+rebuild_command: /home/kayock/Projects/pocket-samwise-adv-fw/scripts/rebuild.sh
+pio_env: cardputer-adv
+board: esp32-s3-devkitc-1 (official Cardputer-Adv PlatformIO snippet)
+flash_size: 8MB
+psram: disabled
+partitions: default_8MB.csv
+platform: espressif32@6.7.0
+built_at: 2026-12-22T01:50:51-07:00
+85aebc62cfbb57c7e5ef23ce5be363c7d070386603412424b5929850dbd17137  /home/kayock/Projects/pocket-samwise-adv-fw/artifacts/pocket-samwise-cardputer-adv.bin

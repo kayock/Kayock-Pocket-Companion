@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+# Pocket Companion Android build launcher.
+# If Gradle is not installed, downloads the Gradle 8.7 binary distribution into
+# android/.gradle-dist/ (no wrapper jar is stored in Git). Does not flash or
+# install anything automatically.
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+GRADLE_VERSION="8.7"
+
+if command -v gradle >/dev/null 2>&1; then
+  exec gradle -p "$ROOT" "$@"
+fi
+
+DIST_BASE="$ROOT/.gradle-dist"
+DIST_DIR="$DIST_BASE/gradle-$GRADLE_VERSION"
+if [[ ! -x "$DIST_DIR/bin/gradle" ]]; then
+  mkdir -p "$DIST_BASE"
+  ZIP="$DIST_BASE/gradle-$GRADLE_VERSION-bin.zip"
+  if ! command -v curl >/dev/null 2>&1; then
+    echo "Need curl (or a system gradle) to bootstrap Gradle $GRADLE_VERSION." >&2
+    exit 1
+  fi
+  if ! command -v unzip >/dev/null 2>&1; then
+    echo "Need unzip to unpack Gradle $GRADLE_VERSION." >&2
+    exit 1
+  fi
+  echo "Downloading Gradle $GRADLE_VERSION..." >&2
+  curl -fL --retry 2 "https://services.gradle.org/distributions/gradle-$GRADLE_VERSION-bin.zip" -o "$ZIP"
+  unzip -q -o "$ZIP" -d "$DIST_BASE"
+fi
+
+exec "$DIST_DIR/bin/gradle" -p "$ROOT" "$@"

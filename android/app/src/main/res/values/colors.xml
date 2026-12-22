@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="pocket_bg">#070B14</color>
+    <color name="pocket_surface">#0F1726</color>
+    <color name="pocket_text">#E7F4FF</color>
+    <color name="pocket_muted">#9BB2C8</color>
+    <color name="pocket_accent">#6BE6DD</color>
+    <color name="pocket_warn">#FFD166</color>
+</resources>
