@@ -1,0 +1,3 @@
+8d4c153d38aab1e2c0b41988e248e8285839ac9392d3ceaf18fd3f96afdd5c08  pocket-companion-2.1.0-rc1-dev-signed.apk
+815e75c9bc3b87ee6df4d54f498628e27d95f10987f7eb32d711b63d4dc832d3  pocket-companion-2.1.0-rc1-debug.apk
+4bda1b495bb887f8f2e57f48e37883fab4ef514a51fac08e96c30424a155537e  pocket-samwise-cardputer-adv.bin

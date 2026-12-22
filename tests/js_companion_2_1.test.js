@@ -215,7 +215,7 @@ const K = global.KPC = global.KPC || {};
 K.settings = { deviceId: "test", profileId: "default" };
 vm.runInThisContext(fs.readFileSync(path.join(__dirname, "..", "web", "js", "life-tools.js"), "utf8"));
 const LT = global.KPCLifeTools;
-assert.ok(LT && LT.version === "2.1.0-rc1");
+assert.ok(LT && LT.version === "2.1.0");
 assert.strictEqual(LT.safeCalculate("2 + 3 * 4"), 14);
 assert.strictEqual(LT.safeCalculate("(10 - 4) / 3"), 2);
 assert.throws(() => LT.safeCalculate("window.alert(1)"));

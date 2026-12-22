@@ -203,7 +203,7 @@ def test_homepage_update_makes_ultra_primary_and_keeps_rollback(tmp_path):
     )
     old = fixture.read_text(encoding="utf-8")
     new = hp.update_text(old, "10.0.0.202")
-    assert "v2.0.1 LOOI Ultra" in new
+    assert "v2.1.0 Ultra" in new
     assert hp.ROLLBACK_TITLE in new
     assert "rollback_looi_ultra.sh" in new
     assert hp.PREVIEW_TITLE in new and "https://10.0.0.202:7476/" in new
@@ -341,7 +341,7 @@ def test_command_center_update_makes_ultra_primary_keeps_preview_and_unrelated(t
     by_id = {x["id"]: x for x in apps}
     assert len(apps) == 5 and len(by_id) == 5
     assert by_id["pocket-companion"]["name"] == "Pocket Companion Ultra"
-    assert "LOOI Ultra" in by_id["pocket-companion"]["description"]
+    assert "v2.1.0 Ultra" in by_id["pocket-companion"]["description"]
     assert by_id["pocket-companion"]["url"] == "https://10.0.0.202:7475/"
     assert by_id[cc.ROLLBACK_ID]["name"] == cc.ROLLBACK_NAME
     assert by_id["pocket-companion-ultra-preview"]["url"] == "https://10.0.0.202:7476/"

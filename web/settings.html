@@ -6,13 +6,13 @@
     <meta name="theme-color" content="#070b14" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="stylesheet" href="/css/app.css?v=2.0.1-gestures4" />
+    <link rel="stylesheet" href="/css/app.css?v=2.1.0" />
     <title>Pocket Companion Settings</title>
   </head>
   <body class="settings-page">
     <div class="settings-wrap">
       <p><a class="back" href="/">← Back to companion</a></p>
-      <h1>Settings <span class="hint">v2.0.1 LOOI Ultra</span></h1>
+      <h1>Settings <span class="hint">v2.1.0 Ultra</span></h1>
       <p class="hint">
         Face-first UI: chat is hidden by default (swipe to reveal). Camera stays local. iOS mic works
         on HTTPS in the foreground only.
@@ -268,7 +268,7 @@
 
       <h2>Voice & awareness</h2>
       <div class="card-note hint">
-        <strong>v2.0.1 LOOI Ultra:</strong> default speech recognition is <em>Kayock Local STT</em> (local
+        <strong>v2.1.0 Ultra:</strong> default speech recognition is <em>Kayock Local STT</em> (local
         WAV path), with Classic (v1.0) as an option. Push-to-talk always bypasses wake-word. Use the
         on-screen <em>Mic</em> button for live diagnostics.
       </div>
@@ -367,10 +367,10 @@
       </div>
       <p id="saveMsg" class="hint" role="status" aria-live="polite"></p>
     </div>
-    <script src="/js/face-sdk.js?v=2.0.1-gestures4"></script>
-    <script src="/js/face-themes.js?v=2.0.1-gestures4"></script>
-    <script src="/js/expression-engine.js?v=2.0.1-gestures4"></script>
-    <script src="/js/face.js?v=2.0.1-gestures4"></script>
+    <script src="/js/face-sdk.js?v=2.1.0"></script>
+    <script src="/js/face-themes.js?v=2.1.0"></script>
+    <script src="/js/expression-engine.js?v=2.1.0"></script>
+    <script src="/js/face.js?v=2.1.0"></script>
     <script>
       const KEY = "kpc.v1";
       const defaults = {
@@ -1111,7 +1111,7 @@
           // load script dynamically
           await new Promise((resolve, reject) => {
             const sc = document.createElement("script");
-            sc.src = "/js/kayock-voice-providers.js?v=2.0.1-gestures4";
+            sc.src = "/js/kayock-voice-providers.js?v=2.1.0";
             sc.onload = resolve;
             sc.onerror = reject;
             document.head.appendChild(sc);
@@ -1169,6 +1169,6 @@
         if (document.visibilityState === "visible") loadModelStatus();
       });
     </script>
-    <script src="/js/kayock-voice-providers.js?v=2.0.1-gestures4"></script>
+    <script src="/js/kayock-voice-providers.js?v=2.1.0"></script>
   </body>
 </html>

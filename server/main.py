@@ -593,7 +593,7 @@ async def health() -> dict[str, Any]:
     return {
         "status": "ok",
         "version": __version__,
-        "candidate_version": "2.1.0-rc1",
+        "candidate_version": "2.1.0",
         "uptime_sec": round(time.time() - START_TS, 1),
         "time": time.time(),
         "prewarm": _prewarm_state,
@@ -1450,7 +1450,7 @@ async def morning_briefing(device_id: str | None = None, profile_id: str | None 
     return {**base, "text": text, "providers": {
         "ollama": providers["ollama"]["ok"],
         "voice": providers["kayock_voice"]["ok"],
-    }, "candidate_version": "2.1.0-rc1"}
+    }, "candidate_version": "2.1.0"}
 
 
 # ---------- LOOI Ultra: reliable chat, vision, memory, tools, games ----------
@@ -2873,6 +2873,8 @@ if (WEB_DIR / "icons").is_dir():
     app.mount("/icons", StaticFiles(directory=str(WEB_DIR / "icons")), name="icons")
 if (WEB_DIR / "assets").is_dir():
     app.mount("/assets", StaticFiles(directory=str(WEB_DIR / "assets")), name="assets")
+if (WEB_DIR / "vendor").is_dir():
+    app.mount("/vendor", StaticFiles(directory=str(WEB_DIR / "vendor")), name="vendor")
 if (WEB_DIR / "product").is_dir():
     app.mount("/product/static", StaticFiles(directory=str(WEB_DIR / "product")), name="product_static")
 

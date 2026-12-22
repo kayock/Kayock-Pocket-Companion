@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Update the Kayock Command Center homepage Pocket cards for Ultra v2.0.1.
+"""Update the Kayock Command Center homepage Pocket cards for Ultra v2.1.0.
 
-Makes the existing live Pocket card the v2.0.1 Ultra primary card, adds a
-plainly labelled v1.4.1 rollback card, keeps the development preview card and
+Makes the existing live Pocket card the v2.1.0 Ultra primary card, updates the
+plainly labelled v2.0.1 rollback card, keeps the development preview card and
 preserves every unrelated card. Dry run by default; writes a timestamped backup
 with --apply; supports --rollback and --list-backups.
 """
@@ -19,9 +19,10 @@ from pathlib import Path
 
 DEFAULT_CONFIG = Path.home() / "Applications" / "Kayock-Command-Center-v1.1.0" / "config.json"
 PRIMARY_ID = "pocket-companion"
-ROLLBACK_ID = "pocket-companion-v141-rollback"
+ROLLBACK_ID = "pocket-companion-v201-rollback"
+LEGACY_ROLLBACK_IDS = ("pocket-companion-v141-rollback",)
 PREVIEW_ID = "pocket-companion-ultra-preview"
-ROLLBACK_NAME = "Pocket Companion v1.4.1 (rollback)"
+ROLLBACK_NAME = "Pocket Companion v2.0.1 (rollback)"
 
 
 def _primary_card(lan: str, old: dict | None = None) -> dict:
@@ -36,7 +37,7 @@ def _primary_card(lan: str, old: dict | None = None) -> dict:
             "host": "Station",
             "url": f"https://{lan}:7475/",
             "health": f"http://{lan}:7474/api/health",
-            "description": "v2.0.1 LOOI Ultra — Bryce ALS Q4_K_M on Portable, gestures, expressions and Pocket Arcade. Product /product/",
+            "description": "v2.1.0 Ultra — Bryce ALS Q4_K_M on Portable, vision, gestures, memory, Life tools, voice and Pocket Arcade. Product /product/",
         }
     )
     return card
@@ -44,7 +45,7 @@ def _primary_card(lan: str, old: dict | None = None) -> dict:
 
 def _rollback_card(lan: str, old: dict | None = None) -> dict:
     card = dict(old or {})
-    card.setdefault("id", ROLLBACK_ID)
+    card["id"] = ROLLBACK_ID
     card.setdefault("category", "AI & Agents")
     card.setdefault("host", "Station")
     card.setdefault("icon", "history")
@@ -53,7 +54,7 @@ def _rollback_card(lan: str, old: dict | None = None) -> dict:
         {
             "name": ROLLBACK_NAME,
             "url": f"https://{lan}:7475/",
-            "description": "Legacy v1.4.1 Voice Personality release — recover with scripts/rollback_looi_ultra.sh <backup>",
+            "description": "Previous stable v2.0.1 — recover with scripts/rollback_looi_ultra.sh <backup>",
             "health": f"http://{lan}:7474/api/health",
         }
     )
@@ -67,7 +68,7 @@ def _preview_card(lan: str) -> dict:
         "category": "AI & Agents",
         "host": "Station",
         "url": f"https://{lan}:7476/",
-        "description": "Development preview v2.0.1 — retained for testing; not production",
+        "description": "Development preview — retained for testing; not production",
         "icon": "bot",
         "repo": "https://github.com/kayock/Kayock-Pocket-Companion",
     }
@@ -89,16 +90,16 @@ def update_config(data: dict, lan: str) -> tuple[dict, list[str]]:
         new = _primary_card(lan, old)
         if new != old:
             apps[primary_idx] = new
-            notes.append("updated primary card to Ultra v2.0.1")
+            notes.append("updated primary card to Ultra v2.1.0")
     preview_idx = next((i for i, c in enumerate(apps) if isinstance(c, dict) and (c.get("id") == PREVIEW_ID or c.get("name") == "Pocket Companion Ultra (Preview)")), None)
     if preview_idx is None:
         apps.insert(primary_idx + 1, _preview_card(lan))
         preview_idx = primary_idx + 1
         notes.append("added preview card")
-    rollback_idx = next((i for i, c in enumerate(apps) if isinstance(c, dict) and (c.get("id") == ROLLBACK_ID or c.get("name") == ROLLBACK_NAME)), None)
+    rollback_idx = next((i for i, c in enumerate(apps) if isinstance(c, dict) and (c.get("id") in (ROLLBACK_ID, *LEGACY_ROLLBACK_IDS) or c.get("name") in (ROLLBACK_NAME, "Pocket Companion v1.4.1 (rollback)"))), None)
     if rollback_idx is None:
         apps.insert(primary_idx + 1, _rollback_card(lan))
-        notes.append("added v1.4.1 rollback card")
+        notes.append("added v2.0.1 rollback card")
     else:
         new = _rollback_card(lan, apps[rollback_idx])
         if new != apps[rollback_idx]:

@@ -349,7 +349,7 @@ def test_briefing_v2_source_honesty_and_bridge_receipts(tmp_path, monkeypatch):
     assert any("time" in k.lower() or "local" in k.lower() for k in src), "local time source present"
     cal = next((s for s in b["sources"] if "calendar" in s["name"].lower()), None)
     assert cal is not None and cal.get("connected") is False, "calendar is not claimed connected when unconfigured"
-    assert b.get("version") in ("2.1", "2.1.0-rc1") or b.get("candidate_version") == "2.1.0-rc1"
+    assert b.get("version") in ("2.1", "2.1.0") or b.get("candidate_version") == "2.1.0"
     # Configuring calendar marks it available from local config.
     cfg["briefing"] = {"calendar": {"events": [{"title": "Dentist", "when": "10:00"}]}}
     b2 = client.get("/api/briefing?device_id=d1").json()
@@ -491,4 +491,4 @@ def test_ui_and_pwa_wiring_for_2_1():
     client = TestClient(main_mod.app)
     h = client.get("/api/health").json()
     assert h["status"] == "ok"
-    assert h.get("candidate_version") == "2.1.0-rc1"
+    assert h.get("candidate_version") == "2.1.0"

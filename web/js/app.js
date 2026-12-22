@@ -1,5 +1,5 @@
 /**
- * Kayock Pocket Companion v2.0.1 — LOOI Ultra
+ * Kayock Pocket Companion v2.1.0 — LOOI Ultra
  * Preserves the v1.4.1 PCM/WAV PTT path, voices, faces and active-model warmup.
  */
 (function () {
@@ -279,7 +279,7 @@
   let lastSelfTest = null;
   let lastSttHealth = null;
   let lastSttProbe = null;
-  const BUILD = { version: "2.0.1", sw_expected: "kpc-shell-v2.0.1-gestures4" };
+  const BUILD = { version: "2.1.0", sw_expected: "kpc-shell-v2.1.0" };
   let lastChatSource = "";
   let modelStatus = null;
   let modelRoute = {
@@ -961,7 +961,7 @@
           name: settings.deviceLabel || navigator.platform || "browser",
           platform: navigator.platform || "browser",
           capabilities: ["voice", "text", "camera", "screen", "gestures"],
-          meta: { mode: settings.mode, ua: navigator.userAgent.slice(0, 120), v: "2.0.1" },
+          meta: { mode: settings.mode, ua: navigator.userAgent.slice(0, 120), v: "2.1.0" },
         }),
       });
     } catch (e) {
@@ -1691,7 +1691,7 @@
       await refreshSttHealth();
     }
     const lines = [
-      `Version: 2.0.1`,
+      `Version: 2.1.0`,
       `SW expected: ${BUILD.sw_expected}`,
       `SW controlled: ${JSON.stringify(KPCVoice.swInterceptionStatus())}`,
       `Last Local STT corr_id: ${(lastSttProbe && lastSttProbe.corr_id) || localStt.lastCorrId || "—"}`,
@@ -1963,7 +1963,7 @@
   setTranscriptOpen(!!settings.showTranscriptDefault);
 
       if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("/sw.js?v=2.0.1-gestures4").then((reg) => {
+    navigator.serviceWorker.register("/sw.js?v=2.1.0").then((reg) => {
       reg.update();
     }).catch(() => {});
     if (!sessionStorage.getItem("kpc.sw.cleared.118")) {
@@ -2084,7 +2084,7 @@
     cancelSamwiseTalk,
     sendMessage,
     runVoiceControl,
-    version: "2.0.1",
+    version: "2.1.0",
     pipe,
     doPrewarm,
     runMicSelfTest,

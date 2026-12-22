@@ -21,7 +21,7 @@ INDEX = (ROOT / "web" / "index.html").read_text(encoding="utf-8")
 def test_version_141():
     from server import __version__
 
-    assert __version__ == "2.0.1"
+    assert __version__ == "2.1.0"
 
 
 def test_local_stt_defaults_to_pcm_wav():
@@ -52,9 +52,9 @@ def test_auto_prefers_classic_when_available():
 
 
 def test_sw_cache_141_and_api_bypass():
-    assert 'CACHE = "kpc-shell-v2.0.1-gestures4"' in SW
-    assert 'version: "2.0.1"' in APP
-    assert "voice.js?v=2.0.1" in INDEX
+    assert 'CACHE = "kpc-shell-v2.1.0"' in SW
+    assert 'version: "2.1.0"' in APP
+    assert "voice.js?v=2.1.0" in INDEX
     assert 'method !== "GET"' in SW
     assert "never intercept API mutations" in SW
 

@@ -29,7 +29,7 @@ Versions are minimums from `requirements.txt` / browser APIs.
 
 This file is informational. Consult each dependency’s LICENSE for authoritative terms.
 
-## Bundled optional assets (Phase 2.1 RC, opt-in only)
+## Bundled optional assets (Phase 2.1, opt-in only)
 
 - **MediaPipe Tasks Vision 1.5.0** and **MediaPipe Hand Landmarker**
   (`hand_landmarker.task`, float16 v1), Copyright Google LLC, licensed under
@@ -40,3 +40,13 @@ This file is informational. Consult each dependency’s LICENSE for authoritativ
   `https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task`.
   Upstream `LICENSE` and `NOTICE` are included in that directory; pins are in
   `docs/GESTURES_2.1.md`.
+
+## Build-time Android / Cardputer libraries (not runtime dependencies of the server)
+
+- Android wrapper: Android framework only; no third-party runtime libraries.
+- Cardputer ADV firmware (`firmware/cardputer-adv/`): M5Cardputer 1.1.1
+  (MIT; includes Adafruit TCA8418 driver, BSD-3-Clause), M5Unified 0.3.1 (MIT),
+  M5GFX (MIT), IRremote 4.7.1 (MIT, transitive, not used), Arduino-ESP32 core
+  2.0.16 (LGPL-2.1 / BSD / GPL components as shipped by Espressif), PlatformIO
+  (Apache-2.0) and Espressif toolchains (GPL/LGPL as shipped). See
+  `firmware/cardputer-adv/docs/FIRMWARE-2.1.md` for details.

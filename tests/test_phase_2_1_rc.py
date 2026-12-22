@@ -200,6 +200,8 @@ def test_vision_lab_and_2_1_assets_wiring():
     assert "opts.classify" in gesture and "classifyFrame(image, {})" in gesture
     assert (ROOT / "web" / "vendor" / "mediapipe" / "VERSION.json").exists()
     assert (ROOT / "web" / "vendor" / "mediapipe" / "LICENSE").exists()
+    main_py = (ROOT / "server" / "main.py").read_text(encoding="utf-8")
+    assert 'app.mount("/vendor"' in main_py and '(WEB_DIR / "vendor").is_dir()' in main_py
 
 
 def test_coop_rooms_three_devices_turns_speaker_conflicts_and_offline_replay(tmp_path, monkeypatch):

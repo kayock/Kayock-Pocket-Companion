@@ -2,11 +2,16 @@
 
 All notable changes to Kayock Pocket Companion are documented here.
 
-## [2.1.0-rc1] — 2026-12-22 — Phase 2.1 release candidate (NOT production)
+## [2.1.0] — 2026-12-22 — Phase 2.1 production release
 
-Release candidate on `feature/v2.1` / preview `:7476`; production `:7475`
-remains v2.0.1. `candidate_version` is `2.1.0-rc1`; `server.__version__` stays
-`2.0.1` for legacy tests. Continues the `v2.1.0-dev1` candidate.
+Released on `feature/v2.1` / tag `v2.1.0` and promoted to production
+`https://10.0.0.202:7475/` after the `v2.1.0-rc1` preview passed owner
+verification. Continues the `v2.1.0-dev1` candidate. Existing settings,
+profiles, conversations, memory, scores, reminders, certificates, Bridge
+credentials and lab approvals are preserved; v2.0.1 remains recoverable from
+the pre-deploy backup. Automated tests, migration/rollback rehearsal and preview
+checks pass; physical Android/Cardputer/camera/voice hardware checks remain open
+(see `docs/PHYSICAL_TEST_CHECKLIST_2.1.md`).
 
 ### Added
 - **Vision:** real Portable-worker Compare Observations verified with synthetic
@@ -42,11 +47,19 @@ remains v2.0.1. `candidate_version` is `2.1.0-rc1`; `server.__version__` stays
   scores, single-active-speaker voice contributions, optimistic version
   conflict, idempotent offline action replay and profile isolation; Life →
   Devices co-op card with offline queue; tested with three simulated devices.
-- **Docs/tests:** `docs/PHASE_2.1_RC_RESULTS.md`,
+- **Life tools / play:** briefing 2.0, allowlisted routines, timers, task
+  walkthroughs, offline notes queue, flashcards with spaced repetition and
+  import/export, offline clock/timers/calculator/unit conversion, accessibility
+  controls, Badgey-inspired eighth face/emotion engine with decay/presets and
+  reduced motion, and ten arcade games (eight prior plus Memory Cards and Beat
+  Keeper).
+- **Docs/tests:** `docs/PHASE_2.1_RESULTS.md`,
   `docs/PHYSICAL_TEST_CHECKLIST_2.1.md`, `docs/GESTURES_2.1.md`,
   `docs/VOICE_2.1.md`, `docs/ANDROID_BUILD_EVIDENCE.md`,
-  `scripts/benchmark_semantic_2_1.py`, `tests/test_phase_2_1_rc.py`; pytest 183
-  passed, 7 Node suites pass.
+  `docs/ANDROID_INSTALL_2.1.md`, `docs/CARDPUTER_FIRST_BOOT_2.1.md`,
+  `docs/RELEASE_NOTES_2.1.0.md`, `docs/RELEASE_ROLLBACK_2.1.md`,
+  `docs/ROADMAP_2.2.md`, `scripts/benchmark_semantic_2_1.py`,
+  `tests/test_phase_2_1_rc.py`; pytest 183 passed, 7 Node suites pass.
 
 ### Fixed
 - Compare Observations previously sent a two-frame question to each single
@@ -58,12 +71,13 @@ remains v2.0.1. `candidate_version` is `2.1.0-rc1`; `server.__version__` stays
   committed keystore/secrets.
 
 ### Preserved
-- Production `:7475`/`:7474` v2.0.1 untouched; existing faces/voices, six
-  gestures, camera privacy, PTT/hands-free/wake/Stop, Bridge approval flow,
-  profile isolation, `als-bryce-q4km` default on Portable, no Station inference,
-  no paid calls, no hardware flashing.
+- Existing faces/voices, six contour gestures (landmarks opt-in), camera
+  privacy, PTT/hands-free/wake/Stop, Bridge approval flow, profile isolation,
+  `als-bryce-q4km` default on Portable, no Station inference, no paid calls, no
+  hardware flashing, existing production data/config/certs/Bridge credentials
+  and lab approvals; preview and rollback entries retained.
 
-## [2.1.0-dev1] — 2026-12-22 — Phase 2.1 candidate (NOT production)
+## [2.1.0-dev1] — 2026-12-22 — Phase 2.1 development candidate
 
 Development candidate on `feature/v2.1` / preview `:7476` only. Production
 `:7475` remains v2.0.1. `server.__version__` stays `2.0.1` for legacy tests;

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Update FOXAI Homepage Pocket Companion cards for LOOI Ultra v2.0.1.
+"""Update FOXAI Homepage Pocket Companion cards for Ultra v2.1.0.
 
 Default is a dry run (prints the diff, writes nothing).
 Use --apply to write the YAML after saving a timestamped backup next to it.
@@ -26,7 +26,7 @@ DEFAULT_SERVICES = Path(
     os.environ.get("KPC_HOMEPAGE_YAML", "/opt/foxai-services/homepage/config/services.yaml")
 )
 MARKER = "Kayock Pocket Companion"
-ROLLBACK_TITLE = "Pocket Companion v1.4.1 (rollback)"
+ROLLBACK_TITLE = "Pocket Companion v2.0.1 (rollback)"
 PREVIEW_TITLE = "Pocket Companion Ultra (Preview)"
 
 
@@ -47,27 +47,27 @@ def render_cards(lan: str) -> dict[str, str]:
     - {MARKER}:
         icon: mdi-cellphone-wireless
         href: https://{lan}:7475/
-        description: "v2.0.1 LOOI Ultra — gestures, expressions, Portable vision. Product /product/"
+        description: "v2.1.0 Ultra — vision, gestures, voice, memory, Life tools, arcade, co-op. Product /product/"
         siteMonitor: http://{lan}:7474/api/health
 """,
         "rollback": f"""
     - {ROLLBACK_TITLE}:
         icon: mdi-history
         href: https://{lan}:7475/
-        description: "Previous stable v1.4.1 — recover with scripts/rollback_looi_ultra.sh <backup>"
+        description: "Previous stable v2.0.1 — recover with scripts/rollback_looi_ultra.sh <backup>"
         siteMonitor: http://{lan}:7474/api/health
 """,
         "preview": f"""
     - {PREVIEW_TITLE}:
         icon: mdi-cellphone-wireless
         href: https://{lan}:7476/
-        description: "Development preview v2.0.1 — retained for testing; not production"
+        description: "Development preview — retained for testing; not production"
 """,
         "family": f"""
     - Pocket Companion (HTTPS):
         icon: mdi-cellphone-wireless
         href: https://{lan}:7475/
-        description: "v2.0.1 LOOI Ultra living AI companion PWA (Safari / iPhone)"
+        description: "v2.1.0 Ultra living AI companion PWA (Safari / iPhone)"
         siteMonitor: http://{lan}:7474/api/health
 """,
     }
@@ -97,8 +97,14 @@ def update_text(text: str, lan: str) -> str:
         text = text[: nl + 1] + cards["primary"].lstrip("\n") + text[nl + 1 :]
 
     # Rollback card: insert directly after the primary card, or refresh in place.
+    legacy_titles = ["Pocket Companion v1.4.1 (rollback)"]
     if re.search(r"    - " + re.escape(ROLLBACK_TITLE) + r":", text):
         text = _replace_card(text, ROLLBACK_TITLE, cards["rollback"])
+    elif any(re.search(r"    - " + re.escape(t) + r":", text) for t in legacy_titles):
+        for t in legacy_titles:
+            if re.search(r"    - " + re.escape(t) + r":", text):
+                text = _replace_card(text, t, cards["rollback"])
+                break
     else:
         match = re.search(r"    - " + re.escape(MARKER) + r":\n(?:        .*\n)+", text)
         if match:
@@ -119,6 +125,21 @@ def update_text(text: str, lan: str) -> str:
     # Family Home card: point to Ultra as well.
     if re.search(r"    - Pocket Companion \(HTTPS\):", text):
         text = _replace_card(text, "Pocket Companion (HTTPS)", cards["family"])
+
+    # Refresh the product and GitHub card descriptions when present.
+    text = _replace_card(text, "Pocket Companion Product", f"""
+    - Pocket Companion Product:
+        icon: mdi-web
+        href: https://{lan}:7475/product/
+        description: "v2.1.0 Ultra product page (face demo)"
+        siteMonitor: http://{lan}:7474/api/health
+""") if re.search(r"    - Pocket Companion Product:", text) else text
+    text = _replace_card(text, "Pocket Companion GitHub", f"""
+    - Pocket Companion GitHub:
+        icon: mdi-github
+        href: https://github.com/kayock/Kayock-Pocket-Companion
+        description: "Source, docs, release v2.1.0"
+""") if re.search(r"    - Pocket Companion GitHub:", text) else text
 
     return text
 
