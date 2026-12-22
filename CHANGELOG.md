@@ -2,7 +2,7 @@
 
 All notable changes to Kayock Pocket Companion are documented here.
 
-## [2.0.1] — 2026-12-22 — LOOI Ultra stabilization (candidate)
+## [2.0.1] — 2026-12-22 — LOOI Ultra stabilization (released)
 
 ### Fixed
 - **Interaction ownership:** one owned turn and mic session per conversation; newest turn supersedes/aborts old responses server- and client-side; Stop cancels pending chat/STT/audio and releases media; delayed mic permission and double-start guarded; hands-free partial/final uploads bounded and late finals ignored.
