@@ -1550,6 +1550,8 @@
       el("button", { type: "button", text: "Pocket Codebreaker", onclick: () => openArcade("codebreaker") }),
       el("button", { type: "button", text: "Gravity Well", onclick: () => openArcade("gravity") }),
       el("button", { type: "button", text: "Lights Out", onclick: () => openArcade("lightsout") }),
+      el("button", { type: "button", text: "Memory Cards", onclick: () => openArcade("memory") }),
+      el("button", { type: "button", text: "Beat Keeper", onclick: () => openArcade("beat") }),
     ]),
     gameBox,
     el("div", { class: "ultra-row" }, [gameAnswer, el("button", { type: "button", text: "Send answer", onclick: submitGameAnswer })]),

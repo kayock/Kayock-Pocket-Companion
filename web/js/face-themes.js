@@ -945,4 +945,202 @@
     ctx.arcTo(x, y, x + w, y, rr);
     ctx.closePath();
   }
+
+  // ----- Badgey (original Starfleet-inspired delta badge face; no copied art) -----
+  registerTheme(
+    "badgey",
+    {
+      name: "Badgey",
+      blurb: "Original golden delta badge face — bright eyes, a wide grin and an optional mischievous streak.",
+      cardputer: false,
+    },
+    {
+      draw(frame, snap) {
+        const { ctx, w, h, dpr } = frame;
+        const p = snap.params;
+        const { cx, cy, R } = center(frame, snap);
+        const emo = snap.emotion || "neutral";
+        const ex = snap.expression && snap.expression.active ? snap.expression : null;
+        const mischief = !!(snap.custom && snap.custom.mischievous);
+        const happy = Math.max(0, p.mouth || 0);
+        const sad = Math.max(0, -(p.mouth || 0));
+        const asleep = snap.state === "sleep" || emo === "sleep";
+        const blink = asleep ? 1 : clamp(snap.blink || 0, 0, 1);
+        const wink = winkInfo(snap);
+        const tilt = (snap.gaze && snap.gaze.x ? snap.gaze.x : 0) * 0.05;
+
+        bg(frame, snap, "#07111f", "#15253c");
+
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.rotate(tilt * (snap.reducedMotion ? 0.4 : 1));
+
+        // Soft gold halo behind the badge.
+        ctx.globalAlpha = 0.24;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, R * 1.28, R * 1.28, 0, 0, Math.PI * 2);
+        ctx.fillStyle = "#ffce6a";
+        ctx.fill();
+        ctx.globalAlpha = 1;
+
+        // Delta/arrowhead badge silhouette: rounded outer gold shell.
+        ctx.beginPath();
+        ctx.moveTo(0, -R * 1.08);
+        ctx.quadraticCurveTo(R * 0.98, -R * 0.35, R * 1.02, R * 0.82);
+        ctx.quadraticCurveTo(R * 0.48, R * 0.62, 0, R * 0.44);
+        ctx.quadraticCurveTo(-R * 0.48, R * 0.62, -R * 1.02, R * 0.82);
+        ctx.quadraticCurveTo(-R * 0.98, -R * 0.35, 0, -R * 1.08);
+        ctx.closePath();
+        ctx.fillStyle = "#e2ad4b";
+        ctx.fill();
+        ctx.lineWidth = Math.max(2 * dpr, R * 0.055);
+        ctx.strokeStyle = snap.palette.accent || "#ffe7a3";
+        ctx.globalAlpha = 0.85;
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+
+        // Recessed inner panel.
+        ctx.beginPath();
+        ctx.moveTo(0, -R * 0.84);
+        ctx.quadraticCurveTo(R * 0.72, -R * 0.26, R * 0.76, R * 0.62);
+        ctx.quadraticCurveTo(R * 0.34, R * 0.48, 0, R * 0.33);
+        ctx.quadraticCurveTo(-R * 0.34, R * 0.48, -R * 0.76, R * 0.62);
+        ctx.quadraticCurveTo(-R * 0.72, -R * 0.26, 0, -R * 0.84);
+        ctx.closePath();
+        ctx.fillStyle = "#10203a";
+        ctx.fill();
+        ctx.lineWidth = Math.max(1.4 * dpr, R * 0.03);
+        ctx.strokeStyle = "rgba(255,231,163,0.45)";
+        ctx.stroke();
+
+        // Brow bar: lifts with curiosity/surprise, furrows for confusion.
+        const browLift = (p.brow || 0) * R * 0.22;
+        ctx.strokeStyle = "#ffdf94";
+        ctx.lineWidth = Math.max(2 * dpr, R * 0.07);
+        ctx.lineCap = "round";
+        ctx.beginPath();
+        ctx.moveTo(-R * 0.56, -R * 0.39 + browLift);
+        ctx.quadraticCurveTo(-R * 0.38, -R * 0.49 + browLift, -R * 0.18, -R * 0.41 + browLift);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(R * 0.18, -R * 0.41 + browLift);
+        ctx.quadraticCurveTo(R * 0.38, -R * 0.49 + browLift, R * 0.56, -R * 0.39 + browLift);
+        ctx.stroke();
+
+        // Eyes: round friendly eyes with gaze-driven pupils (or happy winks).
+        const gx = (snap.gaze && snap.gaze.x ? snap.gaze.x : 0) * R * 0.08;
+        const gy = (snap.gaze && snap.gaze.y ? snap.gaze.y : 0) * R * 0.06;
+        const look = emo === "thinking" ? -0.18 : 0;
+        for (const side of [-1, 1]) {
+          const exx = side * R * 0.35;
+          const eyeY = -R * 0.08 + (asleep ? R * 0.06 : 0);
+          const eyeR = R * 0.25 * (p.pupilScale || 1);
+          if (wink.closed && side === wink.side) {
+            ctx.beginPath();
+            ctx.moveTo(exx - eyeR * 0.85, eyeY + eyeR * 0.22);
+            ctx.quadraticCurveTo(exx, eyeY - eyeR * 0.55, exx + eyeR * 0.85, eyeY + eyeR * 0.22);
+            ctx.strokeStyle = "#d9fbff";
+            ctx.lineWidth = Math.max(2.2 * dpr, R * 0.075);
+            ctx.stroke();
+          } else if (blink > 0.55) {
+            ctx.beginPath();
+            ctx.moveTo(exx - eyeR * 0.8, eyeY);
+            ctx.quadraticCurveTo(exx, eyeY + eyeR * 0.25, exx + eyeR * 0.8, eyeY);
+            ctx.strokeStyle = "#d9fbff";
+            ctx.lineWidth = Math.max(2.2 * dpr, R * 0.075);
+            ctx.stroke();
+          } else {
+            const open = 1 - blink * 0.55;
+            const iris = snap.palette.iris || "#8fe8ff";
+            ctx.beginPath();
+            ctx.ellipse(exx, eyeY, eyeR * 0.92, eyeR * open, 0, 0, Math.PI * 2);
+            ctx.fillStyle = "#e9fbff";
+            ctx.fill();
+            ctx.beginPath();
+            ctx.ellipse(exx + gx + look * R, eyeY + gy, eyeR * 0.48, eyeR * 0.55 * open, 0, 0, Math.PI * 2);
+            ctx.fillStyle = iris;
+            ctx.fill();
+            ctx.beginPath();
+            ctx.ellipse(exx + gx + look * R, eyeY + gy, eyeR * 0.24, eyeR * 0.28 * open, 0, 0, Math.PI * 2);
+            ctx.fillStyle = "#07111f";
+            ctx.fill();
+            // Sparkle highlight.
+            if ((p.sparkle || 0) > 0.2 && !snap.reducedMotion) {
+              ctx.beginPath();
+              ctx.ellipse(exx + gx + look * R - eyeR * 0.17, eyeY + gy - eyeR * 0.22, eyeR * 0.11, eyeR * 0.08, 0, 0, Math.PI * 2);
+              ctx.fillStyle = "#ffffff";
+              ctx.fill();
+            }
+            // Mischievous lidded eye catches the light on one side.
+            if (mischief && side === 1 && (emo === "happiness" || emo === "excitement" || happy > 0.3)) {
+              ctx.beginPath();
+              ctx.moveTo(exx - eyeR * 0.9, eyeY - eyeR * 0.35);
+              ctx.quadraticCurveTo(exx, eyeY - eyeR * 0.92, exx + eyeR * 0.9, eyeY - eyeR * 0.35);
+              ctx.strokeStyle = "rgba(16,32,58,0.8)";
+              ctx.lineWidth = Math.max(1.8 * dpr, R * 0.05);
+              ctx.stroke();
+            }
+          }
+        }
+
+        // Cheek lights.
+        ctx.globalAlpha = 0.55 + happy * 0.3;
+        for (const side of [-1, 1]) {
+          ctx.beginPath();
+          ctx.ellipse(side * R * 0.62, R * 0.16, R * 0.13, R * 0.075, 0, 0, Math.PI * 2);
+          ctx.fillStyle = mischief ? "#ffad6b" : "#ff9fb2";
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+
+        // Grin / mouth: wide friendly curve, open while speaking, small when sad.
+        const mouthY = R * 0.26;
+        const grinW = R * (0.35 + happy * 0.18);
+        const grinH = R * (0.10 + happy * 0.20 + (snap.state === "speaking" ? 0.08 + (snap.audioLevel || 0) * 0.18 : 0));
+        ctx.beginPath();
+        ctx.moveTo(-grinW, mouthY);
+        ctx.quadraticCurveTo(0, mouthY + (sad > 0.15 ? -grinH * 0.55 : grinH), grinW, mouthY);
+        if (happy > 0.35 || snap.state === "speaking") {
+          ctx.quadraticCurveTo(0, mouthY + grinH * 0.35, -grinW, mouthY);
+          ctx.fillStyle = snap.palette.mouth || "#ff7a9a";
+          ctx.fill();
+        } else {
+          ctx.strokeStyle = "#ffd47d";
+          ctx.lineWidth = Math.max(2.2 * dpr, R * 0.075);
+          ctx.lineCap = "round";
+          ctx.stroke();
+        }
+        if (mischief && (happy > 0.25 || emo === "happiness")) {
+          // Tiny fang glint for the optional mischievous streak.
+          ctx.beginPath();
+          ctx.moveTo(grinW * 0.28, mouthY + grinH * 0.32);
+          ctx.lineTo(grinW * 0.38, mouthY + grinH * 0.32);
+          ctx.lineTo(grinW * 0.32, mouthY + grinH * 0.68);
+          ctx.closePath();
+          ctx.fillStyle = "#fff6dd";
+          ctx.fill();
+        }
+
+        // Delta rank pips at the bottom point of the badge.
+        for (const dx of [-0.13, 0, 0.13]) {
+          ctx.beginPath();
+          ctx.ellipse(R * dx, R * 0.52, R * 0.035, R * 0.035, 0, 0, Math.PI * 2);
+          ctx.fillStyle = snap.palette.accent || "#ffe7a3";
+          ctx.fill();
+        }
+        // Small reaction spark above the badge for celebrations / curiosity.
+        if ((p.sparkle || 0) > 0.7 || (ex && (ex.celebrate || ex.happy || 0) > 0.4)) {
+          ctx.beginPath();
+          ctx.moveTo(R * 0.78, -R * 0.92);
+          ctx.quadraticCurveTo(R * 0.84, -R * 0.76, R * 1.0, -R * 0.7);
+          ctx.quadraticCurveTo(R * 0.84, -R * 0.64, R * 0.78, -R * 0.48);
+          ctx.quadraticCurveTo(R * 0.72, -R * 0.64, R * 0.56, -R * 0.7);
+          ctx.quadraticCurveTo(R * 0.72, -R * 0.76, R * 0.78, -R * 0.92);
+          ctx.fillStyle = "#ffe7a3";
+          ctx.fill();
+        }
+        ctx.restore();
+      },
+    }
+  );
 })(window);

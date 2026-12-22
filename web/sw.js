@@ -8,11 +8,13 @@ const SHELL_ASSETS = [
   "/settings",
   "/manifest.webmanifest",
   "/css/app.css",
+  "/css/life-tools.css",
   "/js/kayock-vocab.js",
   "/js/kayock-voice-providers.js",
   "/js/face-sdk.js",
   "/js/face-themes.js",
   "/js/expression-engine.js",
+  "/js/emotion-engine.js",
   "/js/gesture-engine.js",
   "/js/face.js",
   "/js/voice.js",
@@ -22,6 +24,7 @@ const SHELL_ASSETS = [
   "/js/arcade.js",
   "/js/ultra.js",
   "/js/samwise.js",
+  "/js/life-tools.js",
   "/icons/icon-192.png",
 ];
 

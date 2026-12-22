@@ -39,6 +39,7 @@ from . import cable as cable_mod
 from . import lab as lab_mod
 from . import vision as vis
 from . import tools as tools_mod
+from . import companion as comp_mod
 
 logging.basicConfig(
     level=logging.INFO,
@@ -350,6 +351,7 @@ async def _ollama_keepalive_loop() -> None:
 async def on_startup() -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     mem.init_db()
+    comp_mod._conn().close()
     reload_cfg()
     st = config_status()
     if st.get("recovered"):
@@ -560,6 +562,8 @@ class FactRequest(BaseModel):
     pinned: bool = False
     device_id: str | None = None
     profile_id: str = "default"
+    expires_at: float | None = None
+    ttl_seconds: float | None = None
 
 
 class EnrollmentRequest(BaseModel):
@@ -585,6 +589,7 @@ async def health() -> dict[str, Any]:
     return {
         "status": "ok",
         "version": __version__,
+        "candidate_version": "2.1.0-dev1",
         "uptime_sec": round(time.time() - START_TS, 1),
         "time": time.time(),
         "prewarm": _prewarm_state,
@@ -816,13 +821,22 @@ async def facts(profile_id: str | None = None) -> dict[str, Any]:
 async def create_fact(
     body: FactRequest, _: None = Depends(require_chat_auth)
 ) -> dict[str, Any]:
-    return mem.add_fact(
+    expiry = body.expires_at
+    if expiry is None and body.ttl_seconds is not None:
+        expiry = time.time() + max(0.01, float(body.ttl_seconds))
+    fact = mem.add_fact(
         body.content,
         subject=body.subject,
         pinned=body.pinned,
         device_id=body.device_id,
         profile_id=body.profile_id or "default",
+        expires_at=expiry,
     )
+    try:
+        conflict = comp_mod.detect_conflict(fact, body.profile_id or "default")
+    except Exception:
+        conflict = None
+    return fact | {"conflict": conflict} if conflict else fact
 
 
 @app.delete("/api/memory/facts/{fact_id}")
@@ -1190,13 +1204,21 @@ async def samwise_speak(
     _: None = Depends(require_samwise_bridge),
 ) -> dict[str, Any]:
     try:
-        return samwise.state.speak(
+        res = samwise.state.speak(
             tab_id=body.tab_id,
             text=body.text,
             request_id=body.request_id,
             max_chars=_samwise_max_chars(),
             ttl=_samwise_ttl(),
         )
+        try:
+            comp_mod.record_bridge_receipt(
+                "speak", body.text, request_id=body.request_id, status="sent",
+                detail=f"tab={body.tab_id} state={res.get('state', 'queued') if isinstance(res, dict) else 'queued'}",
+            )
+        except Exception:
+            pass
+        return res
     except samwise.SamwiseError as exc:
         _samwise_raise(exc)
 
@@ -1219,7 +1241,7 @@ async def samwise_transcript_submit(
 ) -> dict[str, Any]:
     """Store final transcript text explicitly sent by a paired tab (text only)."""
     try:
-        return samwise.state.submit_transcript(
+        res = samwise.state.submit_transcript(
             tab_id=body.tab_id,
             tab_token=body.tab_token,
             text=body.text,
@@ -1228,6 +1250,14 @@ async def samwise_transcript_submit(
             message_ttl=_samwise_message_ttl(),
             ttl=_samwise_ttl(),
         )
+        try:
+            comp_mod.record_bridge_receipt(
+                "transcript", body.text, request_id=body.client_message_id, status="received",
+                detail=f"tab={body.tab_id}", direction="inbound",
+            )
+        except Exception:
+            pass
+        return res
     except samwise.SamwiseError as exc:
         _samwise_raise(exc)
 
@@ -1398,27 +1428,25 @@ async def _legacy_chat(
 
 @app.get("/api/briefing")
 async def morning_briefing(device_id: str | None = None, profile_id: str | None = None) -> dict[str, Any]:
-    facts = mem.list_facts(limit=5, profile_id=profile_id, include_off=False)
-    providers = await prov.gather_status(cfg())
-    name = (cfg().get("companion") or {}).get("name") or "Pocket"
+    """Briefing 2.0: local time, configured calendar, reminders, timers, tasks and open loops.
+    Unconfigured sources are reported honestly and never claimed as connected."""
+    c = cfg()
+    base = comp_mod.briefing_data(c, profile_id, device_id)
+    providers = await prov.gather_status(c)
+    name = (c.get("companion") or {}).get("name") or "Pocket"
     lines = [
         f"Good morning. {name} here.",
         f"LAN model ({providers['ollama'].get('remote_host') or 'remote'}): {'online' if providers['ollama']['ok'] else 'offline'}.",
         f"Voice: {'online' if providers['kayock_voice']['ok'] else 'offline'}.",
+        base["text"],
     ]
-    if facts:
-        lines.append("Things I remember:")
-        for f in facts[:3]:
-            lines.append(f"• {f['content']}")
-    else:
-        lines.append("No lasting memories yet — tell me something to remember.")
-    text = " ".join(lines) if len(lines) <= 3 else "\n".join(lines)
+    text = "\n".join(x for x in lines if x)
     if device_id:
         mem.add_message("assistant", text, device_id, meta={"kind": "briefing"}, profile_id=profile_id or "default")
-    return {"text": text, "facts": facts[:5], "providers": {
+    return {**base, "text": text, "providers": {
         "ollama": providers["ollama"]["ok"],
         "voice": providers["kayock_voice"]["ok"],
-    }}
+    }, "candidate_version": "2.1.0-dev1"}
 
 
 # ---------- LOOI Ultra: reliable chat, vision, memory, tools, games ----------
@@ -1433,6 +1461,8 @@ class FactUpdate(BaseModel):
     pinned: bool | None = None
     subject: str | None = None
     profile_id: str | None = None
+    expires_at: float | None = None
+    clear_expiry: bool = False
 
 
 class ReminderSnoozeIn(BaseModel):
@@ -1652,6 +1682,23 @@ async def chat(
             reply, source=source, conv_id=conv_id, stream=body.stream, source_label="Memory Core"
         )
 
+    # --- 2.1 companion commands: teachable skills, routines, continuity, briefing ---
+    try:
+        comp_mod.maybe_propose_memory(text, profile_id=profile_id, conversation_id=conv_id)
+    except Exception:
+        pass
+    cmd = comp_mod.chat_command(text, c, profile_id=profile_id, device_id=device_id, conv_id=conv_id)
+    if cmd:
+        _record_turns(conv_id, text, cmd.get("reply") or "", device_id, profile_id, cmd.get("source") or "companion")
+        return _static_chat_response(
+            cmd.get("reply") or "",
+            source=cmd.get("source") or "companion",
+            conv_id=conv_id,
+            stream=body.stream,
+            source_label=cmd.get("label") or "Companion",
+            extra=cmd.get("extra") or {},
+        )
+
     # --- local mini-game triggers ---
     gk = tools_mod.game_prompt_kind(text)
     if gk:
@@ -1804,6 +1851,19 @@ async def chat(
     system = prov.system_prompt(c, memory_block, body.mode, personality_profile=personality)
     if conv_block:
         system += "\n\n" + conv_block
+    if mem.memory_enabled():
+        try:
+            digest = comp_mod.update_digest(conv_id) or comp_mod.get_digest(conv_id)
+            if digest and digest.get("summary"):
+                system += "\n\nStructured conversation digest (entities, decisions, preferences, open loops):\n" + str(digest["summary"])[:850]
+        except Exception:
+            pass
+    try:
+        comp_block = comp_mod.prompt_block(profile_id, text, c)
+        if comp_block:
+            system += "\n\n" + comp_block
+    except Exception:
+        pass
     if vision_ctx:
         system += (
             "\n\nCurrent camera/screen context (from an image the user showed earlier; "
@@ -2274,7 +2334,10 @@ async def fact_update(fact_id: str, body: FactUpdate, _: None = Depends(require_
         raise HTTPException(404, "fact not found")
     if body.profile_id and (existing.get("profile_id") or "default") != body.profile_id:
         raise HTTPException(404, "fact not found")
-    updated = mem.update_fact(fact_id, content=body.content, pinned=body.pinned, subject=body.subject)
+    updated = mem.update_fact(
+        fact_id, content=body.content, pinned=body.pinned, subject=body.subject,
+        expires_at=body.expires_at, clear_expiry=body.clear_expiry,
+    )
     if not updated:
         raise HTTPException(404, "fact not found")
     return {"ok": True, "fact": updated}
@@ -2745,6 +2808,10 @@ async def checkin(body: CheckinIn | None = None) -> dict[str, Any]:
         "dismissible": True,
         "id": secrets.token_hex(4),
     }
+
+
+# ---------- 2.1 companion APIs ----------
+app.include_router(comp_mod.create_router(cfg, require_chat_auth, require_admin))
 
 
 # ---------- static / PWA ----------

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import hashlib
 import json
 import logging
 import time
@@ -27,6 +28,10 @@ class VisionBusy(RuntimeError):
 
 _semaphores: dict[int, asyncio.Semaphore] = {}
 _state: dict[str, Any] = {"active": 0, "queued": 0, "last": None, "status": None, "status_at": 0.0}
+# Bounded result cache for unchanged images (keyed by image sha256 + request shape).
+# No image bytes or frame data are stored; only transient analysis metadata/text.
+_result_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+_CACHE_MAX = 32
 
 
 def _settings(cfg: dict[str, Any]) -> dict[str, Any]:
@@ -42,6 +47,7 @@ def _settings(cfg: dict[str, Any]) -> dict[str, Any]:
         "timeout_sec": float(v.get("timeout_sec") or 165),
         "max_image_bytes": int(v.get("max_image_bytes") or 8 * 1024 * 1024),
         "observation_ttl_sec": float(v.get("observation_ttl_sec") or 1800),
+        "cache_ttl_sec": float(v.get("cache_ttl_sec") if v.get("cache_ttl_sec") is not None else 120),
     }
 
 
@@ -204,6 +210,23 @@ async def analyze(
     if not (image_bytes[:3] == b"\xff\xd8\xff" or image_bytes[:8] == b"\x89PNG\r\n\x1a\n" or image_bytes[:4] == b"RIFF"):
         raise VisionUnavailable("unsupported image format (use JPEG or PNG)")
 
+    # Cache successful results for unchanged image bytes (explicit opt-out
+    # is possible by question prefix "!fresh"; cache stores no image).
+    cache_key = ""
+    if vs["cache_ttl_sec"] > 0 and not (question or "").startswith("!fresh"):
+        digest = hashlib.sha256(image_bytes).hexdigest()
+        shape = json.dumps([digest, mode, (question or "").strip()[:800], (context or "")[:900], ocr], sort_keys=True)
+        cache_key = hashlib.sha256(shape.encode()).hexdigest()
+        hit = _result_cache.get(cache_key)
+        if hit and time.time() - hit[0] <= vs["cache_ttl_sec"]:
+            cached = json.loads(json.dumps(hit[1]))
+            cached["cache_hit"] = True
+            cached["source"] = "local-cache"
+            _state["last"] = {"ts": time.time(), "mode": mode, "ok": True, "cache_hit": True, "total_ms": 0}
+            return cached
+        if hit:
+            _result_cache.pop(cache_key, None)
+
     sem = _sem(vs["max_concurrent"])
     t0 = time.time()
     if sem.locked() and _state["queued"] >= vs["max_queue"]:
@@ -251,6 +274,12 @@ async def analyze(
             max(0, round((t_done - t_run) * 1000 - float(worker_ms))) if worker_ms is not None else None
         )
         data["source"] = "local"
+        data["cache_hit"] = False
+        if cache_key:
+            if len(_result_cache) >= _CACHE_MAX:
+                oldest = min(_result_cache.items(), key=lambda kv: kv[1][0])[0]
+                _result_cache.pop(oldest, None)
+            _result_cache[cache_key] = (time.time(), json.loads(json.dumps(data)))
         _state["last"] = {
             "ts": time.time(),
             "mode": mode,
@@ -286,6 +315,14 @@ async def analyze(
     finally:
         _state["active"] -= 1
         sem.release()
+
+
+def cache_status() -> dict[str, Any]:
+    return {"entries": len(_result_cache), "max": _CACHE_MAX, "stores_images": False}
+
+
+def clear_cache() -> None:
+    _result_cache.clear()
 
 
 def last_job() -> dict[str, Any] | None:

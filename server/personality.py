@@ -54,6 +54,14 @@ PERSONALITY_PROFILES: dict[str, dict[str, Any]] = {
             "(no excessive jargon). Keep replies short."
         ),
     },
+    "badgey": {
+        "label": "Badgey",
+        "description": "Cheerful, bright, and optionally a little mischievous — original badge companion.",
+        "style": (
+            "Be cheerful, bright, and concise with an optional hint of playful mischief when the user is playful. "
+            "Be warm and helpful first; never let mischief override safety, facts, or user instructions."
+        ),
+    },
     "advanced": {
         "label": "Advanced Companion",
         "description": "Adaptive, emotionally intelligent, candid, and lightly witty.",
@@ -78,6 +86,7 @@ FACE_VOICE_DEFAULTS: dict[str, str] = {
     "holographic": "fenrir",
     "pixel_bot": "data",
     "eyes_only": "af_sky",
+    "badgey": "data",
 }
 
 

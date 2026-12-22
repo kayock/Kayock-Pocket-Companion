@@ -139,6 +139,8 @@ def init_db() -> None:
                 conn.execute("ALTER TABLE facts ADD COLUMN profile_id TEXT NOT NULL DEFAULT 'default'")
             if "conversation_id" not in fcols:
                 conn.execute("ALTER TABLE facts ADD COLUMN conversation_id TEXT")
+            if "expires_at" not in fcols:
+                conn.execute("ALTER TABLE facts ADD COLUMN expires_at REAL")
             ccols = _columns(conn, "conversations")
             if "summarized_count" not in ccols:
                 conn.execute(
@@ -149,6 +151,52 @@ def init_db() -> None:
                 conn.execute("ALTER TABLE reminders ADD COLUMN snooze_of TEXT")
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id, created_at)"
+            )
+            # Indexed full-text recall (FTS5, local SQLite). Triggers keep it in sync
+            # with facts and conversation turns, including corrections/deletions.
+            conn.execute(
+                """CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(
+                       kind UNINDEXED, ref_id UNINDEXED, profile_id UNINDEXED,
+                       conversation_id UNINDEXED, content, tokenize='unicode61 remove_diacritics 2')"""
+            )
+            conn.executescript(
+                """
+                CREATE TRIGGER IF NOT EXISTS fts_facts_ai AFTER INSERT ON facts BEGIN
+                    INSERT INTO memory_fts(kind,ref_id,profile_id,conversation_id,content)
+                    VALUES('fact',new.id,COALESCE(new.profile_id,'default'),new.conversation_id,new.content);
+                END;
+                CREATE TRIGGER IF NOT EXISTS fts_facts_au AFTER UPDATE ON facts BEGIN
+                    DELETE FROM memory_fts WHERE kind='fact' AND ref_id=old.id;
+                    INSERT INTO memory_fts(kind,ref_id,profile_id,conversation_id,content)
+                    VALUES('fact',new.id,COALESCE(new.profile_id,'default'),new.conversation_id,new.content);
+                END;
+                CREATE TRIGGER IF NOT EXISTS fts_facts_ad AFTER DELETE ON facts BEGIN
+                    DELETE FROM memory_fts WHERE kind='fact' AND ref_id=old.id;
+                END;
+                CREATE TRIGGER IF NOT EXISTS fts_msg_ai AFTER INSERT ON messages
+                WHEN new.role IN ('user','assistant') AND COALESCE(new.source_kind,'') NOT IN ('local-error','error','web-error') BEGIN
+                    INSERT INTO memory_fts(kind,ref_id,profile_id,conversation_id,content)
+                    VALUES('turn',new.id,COALESCE(NULLIF(new.profile_id,''),'default'),new.conversation_id,new.content);
+                END;
+                CREATE TRIGGER IF NOT EXISTS fts_msg_ad AFTER DELETE ON messages BEGIN
+                    DELETE FROM memory_fts WHERE kind='turn' AND ref_id=old.id;
+                END;
+                """
+            )
+            # Backfill FTS rows for databases created before v2.1 (idempotent).
+            conn.execute(
+                """INSERT INTO memory_fts(kind,ref_id,profile_id,conversation_id,content)
+                   SELECT 'fact', f.id, COALESCE(f.profile_id,'default'), f.conversation_id, f.content
+                   FROM facts f WHERE NOT EXISTS (
+                       SELECT 1 FROM memory_fts m WHERE m.kind='fact' AND m.ref_id=f.id)"""
+            )
+            conn.execute(
+                """INSERT INTO memory_fts(kind,ref_id,profile_id,conversation_id,content)
+                   SELECT 'turn', m.id, COALESCE(NULLIF(m.profile_id,''),'default'), m.conversation_id, m.content
+                   FROM messages m WHERE m.role IN ('user','assistant')
+                     AND COALESCE(m.source_kind,'') NOT IN ('local-error','error','web-error')
+                     AND NOT EXISTS (
+                       SELECT 1 FROM memory_fts f WHERE f.kind='turn' AND f.ref_id=m.id)"""
             )
             # Backfill legacy v1.4.1 messages (no conversation_id) into explicit
             # conversations so old history stays visible after the upgrade.
@@ -355,6 +403,7 @@ def add_fact(
     source: str = "user",
     profile_id: str = "default",
     conversation_id: str | None = None,
+    expires_at: float | None = None,
 ) -> dict:
     fid = str(uuid.uuid4())
     now = time.time()
@@ -363,8 +412,8 @@ def add_fact(
         try:
             conn.execute(
                 """
-                INSERT INTO facts(id,subject,content,weight,created_at,updated_at,device_id,pinned,source,profile_id,conversation_id)
-                VALUES(?,?,?,?,?,?,?,?,?,?,?)
+                INSERT INTO facts(id,subject,content,weight,created_at,updated_at,device_id,pinned,source,profile_id,conversation_id,expires_at)
+                VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
                 """,
                 (
                     fid,
@@ -378,6 +427,7 @@ def add_fact(
                     source or "user",
                     profile_id or "default",
                     conversation_id,
+                    expires_at,
                 ),
             )
             conn.commit()
@@ -392,6 +442,7 @@ def add_fact(
                 "conversation_id": conversation_id,
                 "created_at": now,
                 "updated_at": now,
+                "expires_at": expires_at,
             }
         finally:
             conn.close()
@@ -402,19 +453,24 @@ def list_facts(
 ) -> list[dict]:
     if not include_off and not memory_enabled():
         return []
+    now = time.time()
     with _lock:
         conn = _connect()
         try:
+            # Expired facts are invisible and cleaned up lazily (never in derived summaries).
+            conn.execute("DELETE FROM facts WHERE expires_at IS NOT NULL AND expires_at <= ?", (now,))
+            conn.commit()
+            cols = "id,subject,content,weight,created_at,updated_at,device_id,pinned,source,profile_id,conversation_id,expires_at"
             if profile_id:
                 rows = conn.execute(
-                    """SELECT id,subject,content,weight,created_at,updated_at,device_id,pinned,source,profile_id,conversation_id
-                       FROM facts WHERE profile_id=? ORDER BY pinned DESC, weight DESC, updated_at DESC LIMIT ?""",
+                    f"""SELECT {cols} FROM facts WHERE profile_id=?
+                        ORDER BY pinned DESC, weight DESC, updated_at DESC LIMIT ?""",
                     (profile_id, limit),
                 ).fetchall()
             else:
                 rows = conn.execute(
-                    """SELECT id,subject,content,weight,created_at,updated_at,device_id,pinned,source,profile_id,conversation_id
-                       FROM facts ORDER BY pinned DESC, weight DESC, updated_at DESC LIMIT ?""",
+                    f"""SELECT {cols} FROM facts
+                        ORDER BY pinned DESC, weight DESC, updated_at DESC LIMIT ?""",
                     (limit,),
                 ).fetchall()
             out = []
@@ -432,7 +488,7 @@ def get_fact(fact_id: str) -> dict | None:
         conn = _connect()
         try:
             row = conn.execute(
-                """SELECT id,subject,content,weight,created_at,updated_at,device_id,pinned,source,profile_id,conversation_id
+                """SELECT id,subject,content,weight,created_at,updated_at,device_id,pinned,source,profile_id,conversation_id,expires_at
                    FROM facts WHERE id=?""",
                 (fact_id,),
             ).fetchone()
@@ -478,11 +534,26 @@ def invalidate_derived_recall(profile_id: str | None = None, *, content: str | N
             conn.commit()
         finally:
             conn.close()
+    # Corrections/deletions propagate into derived conversation digests and summaries.
+    if removed or content is not None or profile_id is not None:
+        try:
+            from . import companion as comp_mod
+
+            if content:
+                comp_mod.propagate_fact_change(profile_id, content)
+        except Exception:
+            pass
     return removed
 
 
 def update_fact(
-    fact_id: str, *, content: str | None = None, pinned: bool | None = None, subject: str | None = None
+    fact_id: str,
+    *,
+    content: str | None = None,
+    pinned: bool | None = None,
+    subject: str | None = None,
+    expires_at: float | None = None,
+    clear_expiry: bool = False,
 ) -> dict | None:
     current = get_fact(fact_id)
     if not current:
@@ -492,17 +563,24 @@ def update_fact(
         return None
     pinned_val = current["pinned"] if pinned is None else bool(pinned)
     subject_val = current["subject"] if subject is None else subject
+    expiry_val = None if clear_expiry else (current.get("expires_at") if expires_at is None else expires_at)
     with _lock:
         conn = _connect()
         try:
             conn.execute(
-                "UPDATE facts SET content=?, pinned=?, subject=?, updated_at=? WHERE id=?",
-                (content, 1 if pinned_val else 0, subject_val, time.time(), fact_id),
+                "UPDATE facts SET content=?, pinned=?, subject=?, expires_at=?, updated_at=? WHERE id=?",
+                (content, 1 if pinned_val else 0, subject_val, expiry_val, time.time(), fact_id),
             )
             conn.commit()
         finally:
             conn.close()
     invalidate_derived_recall(current.get("profile_id"), content=current.get("content"))
+    try:
+        from . import companion as comp_mod
+
+        comp_mod.propagate_fact_change(current.get("profile_id"), current.get("content"))
+    except Exception:
+        pass
     return get_fact(fact_id)
 
 
@@ -519,6 +597,12 @@ def delete_fact(fact_id: str) -> bool:
             conn.close()
     if removed:
         invalidate_derived_recall((current or {}).get("profile_id"), content=(current or {}).get("content"))
+        try:
+            from . import companion as comp_mod
+
+            comp_mod.propagate_fact_change((current or {}).get("profile_id"), (current or {}).get("content"))
+        except Exception:
+            pass
         return True
     return False
 
@@ -787,11 +871,20 @@ def add_turn(
     with _lock:
         conn = _connect()
         try:
-            conn.execute("UPDATE conversations SET updated_at=? WHERE id=?", (time.time(), conv_id))
+            conn.execute(
+                "UPDATE conversations SET updated_at=? WHERE id=?", (time.time(), conv_id)
+            )
             conn.commit()
         finally:
             conn.close()
     _maintain_summary(conv_id)
+    # Structured digest updates on every turn (entities, decisions, preferences, open loops).
+    try:
+        from . import companion as comp_mod
+
+        comp_mod.update_digest(conv_id)
+    except Exception:
+        pass
     return msg
 
 
@@ -917,6 +1010,14 @@ def _maintain_summary(conv_id: str, keep_recent: int = 16) -> None:
             conn.commit()
         finally:
             conn.close()
+    # Maintain the structured digest (entities, decisions, preferences, open loops)
+    # alongside the rolling summary. Failure here never breaks chat persistence.
+    try:
+        from . import companion as comp_mod
+
+        comp_mod.update_digest(conv_id)
+    except Exception:
+        pass
 
 
 _WORD_RE = re.compile(r"[a-z0-9']+")
@@ -982,6 +1083,90 @@ def conversation_prompt_block(conv_id: str, query: str = "", *, max_turns: int =
     return "\n\n".join(parts)[:2800]
 
 
+def recall_search(
+    query: str,
+    *,
+    profile_id: str | None = None,
+    conversation_id: str | None = None,
+    kinds: tuple[str, ...] | None = None,
+    limit: int = 8,
+) -> list[dict]:
+    """Indexed full-text recall over durable facts and conversation turns (FTS5).
+
+    Returns ranked matches with provenance references. Profile scoping is
+    enforced in SQL; callers decide whether memory-off suppresses results.
+    """
+    tokens = [w for w in _WORD_RE.findall((query or "").lower()) if len(w) > 1 and w not in _STOP]
+    if not tokens:
+        return []
+    # Quoted prefix terms joined with OR gives useful recall for paraphrases and
+    # avoids FTS syntax errors from arbitrary user punctuation.
+    match = " OR ".join('"' + t.replace('"', '') + '"*' for t in tokens[:12])
+    clauses = ["memory_fts MATCH ?"]
+    params: list[Any] = [match]
+    if profile_id:
+        clauses.append("COALESCE(m.profile_id,'default')=?")
+        params.append(profile_id)
+    if conversation_id:
+        clauses.append("m.conversation_id=?")
+        params.append(conversation_id)
+    if kinds:
+        placeholders = ",".join("?" for _ in kinds)
+        clauses.append(f"m.kind IN ({placeholders})")
+        params.extend(kinds)
+    params.append(max(1, int(limit)))
+    with _lock:
+        conn = _connect()
+        try:
+            rows = conn.execute(
+                f"""SELECT m.kind, m.ref_id, COALESCE(m.profile_id,'default') AS profile_id,
+                           m.conversation_id, m.content, bm25(memory_fts) AS rank,
+                           snippet(memory_fts, 4, '', '', '…', 18) AS snippet
+                    FROM memory_fts m
+                    WHERE {' AND '.join(clauses)}
+                    ORDER BY rank LIMIT ?""",
+                tuple(params),
+            ).fetchall()
+            return [
+                {
+                    "kind": r["kind"],
+                    "ref_id": r["ref_id"],
+                    "profile_id": r["profile_id"],
+                    "conversation_id": r["conversation_id"],
+                    "content": r["content"],
+                    "snippet": r["snippet"],
+                    "rank": r["rank"],
+                }
+                for r in rows
+            ]
+        except sqlite3.OperationalError:
+            # Old database before init_db FTS migration: fall back to LIKE bounded scan.
+            like = "%" + tokens[0] + "%"
+            rows = conn.execute(
+                """SELECT 'fact' AS kind, id AS ref_id, profile_id, conversation_id, content
+                   FROM facts WHERE content LIKE ? LIMIT ?""",
+                (like, max(1, int(limit))),
+            ).fetchall()
+            return [dict(r) | {"snippet": _short(r["content"], 120), "rank": 0.0} for r in rows]
+        finally:
+            conn.close()
+
+
+def recall_prompt_block(
+    query: str, *, profile_id: str | None = None, limit: int = 5, max_chars: int = 900
+) -> str:
+    if not memory_enabled():
+        return ""
+    hits = recall_search(query, profile_id=profile_id, limit=limit)
+    if not hits:
+        return ""
+    lines = ["Indexed recall (ranked matches with references):"]
+    for h in hits[:limit]:
+        ref = f"{h['kind']}:{str(h.get('ref_id') or '')[:8]}"
+        lines.append(f"- [{ref}] {_short(h.get('snippet') or h.get('content') or '', 160)}")
+    return "\n".join(lines)[:max_chars]
+
+
 def relevant_facts_prompt_block(
     query: str, *, profile_id: str | None = None, limit: int = 6, max_chars: int = 800
 ) -> str:
@@ -1004,6 +1189,22 @@ def relevant_facts_prompt_block(
     for f in selected:
         pin = " [pinned]" if f.get("pinned") else ""
         lines.append(f"- ({f.get('subject')}){pin} {_short(f.get('content') or '', 180)}")
+    # Add indexed full-text recall (deduplicated by content) for earlier turns/facts.
+    seen = {f.get("content", "").lower()[:80] for f in selected}
+    try:
+        hits = [h for h in recall_search(query, profile_id=profile_id, limit=limit + 2) if h["kind"] == "fact"]
+        extra_lines = []
+        for h in hits:
+            key = (h.get("content") or "").lower()[:80]
+            if key in seen:
+                continue
+            seen.add(key)
+            extra_lines.append(f"- [recall] {_short(h.get('snippet') or h.get('content') or '', 140)}")
+        if extra_lines:
+            lines.append("Indexed recall:")
+            lines.extend(extra_lines[:3])
+    except Exception:
+        pass
     return "\n".join(lines)[:max_chars]
 
 

@@ -26,3 +26,5 @@ htmlcov/
 backups/
 *.pem
 mission-private/
+
+data/config.yaml.lkg

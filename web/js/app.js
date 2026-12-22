@@ -38,6 +38,8 @@
     faceIdleFrequency: 1,
     faceScale: 1,
     expressionPreset: "normal",
+    emotionPreset: "normal",
+    emotionMischievous: false,
     faceByMode: { desktop: "", bedside: "", portable: "", starship: "" },
     intelligenceProfile: "smart",
     personalityProfile: "none",
@@ -228,6 +230,21 @@
     : null;
   if (expressions) face.setExpressionEngine(expressions);
   face.start();
+  let emotionEngine = null;
+  if (window.KPCEmotion) {
+    emotionEngine = new window.KPCEmotion.EmotionEngine({
+      expressiveness: settings.emotionPreset || "normal",
+      mischievous: !!settings.emotionMischievous,
+      reducedMotion: face.reducedMotion,
+      deviceId: settings.deviceId || "",
+    });
+    const baseSetState = face.setState.bind(face);
+    face.setState = function (st) {
+      baseSetState(st);
+      try { emotionEngine.setState(st); } catch {}
+    };
+    emotionEngine.start(face, expressions);
+  }
   applyFaceAppearance(settings.mode);
 
   let conversationId = (() => {
@@ -1051,6 +1068,7 @@
   }
 
   async function sendMessage(text) {
+    if (emotionEngine) { try { emotionEngine.observeUserText(text); } catch {} }
     text = (text || "").trim();
     if (!text) return;
     pttTrace({ kind: "chat_handoff", event: "send" });
@@ -2030,6 +2048,7 @@
     saveSettings,
     face,
     expressions,
+    emotion: emotionEngine,
     gestures: gestureController,
     setExpressionContext,
     speech,

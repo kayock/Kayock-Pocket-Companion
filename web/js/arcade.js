@@ -1667,6 +1667,252 @@
     }
   }
 
+  // ---------- Memory Cards (room memory game) ----------
+  class MemoryGame {
+    constructor(opts = {}) {
+      this.rng = opts.rng || Math.random;
+      this.cols = 4;
+      this.rows = 3;
+      this.reset();
+    }
+    reset() {
+      const values = [];
+      for (let i = 0; i < (this.cols * this.rows) / 2; i++) values.push(i, i);
+      for (let i = values.length - 1; i > 0; i--) {
+        const j = Math.floor(rand(this.rng) * (i + 1));
+        [values[i], values[j]] = [values[j], values[i]];
+      }
+      this.cards = values.map((value) => ({ value, flipped: false, matched: false }));
+      this.selected = [];
+      this.pendingHide = 0;
+      this.moves = 0;
+      this.pairsFound = 0;
+      this.over = false;
+      this.won = false;
+      this.newRecord = false;
+      this.best = loadBestLow("memory");
+    }
+    flip(index) {
+      if (this.over || this.pendingHide > 0 || index < 0 || index >= this.cards.length) return { result: "ignored" };
+      const c = this.cards[index];
+      if (!c || c.flipped || c.matched || this.selected.length >= 2) return { result: "ignored" };
+      c.flipped = true;
+      this.selected.push(index);
+      if (this.selected.length < 2) return { result: "selected", index };
+      this.moves++;
+      const [a, b] = this.selected;
+      if (this.cards[a].value === this.cards[b].value) {
+        this.cards[a].matched = true;
+        this.cards[b].matched = true;
+        this.selected = [];
+        this.pairsFound++;
+        if (this.pairsFound >= this.cards.length / 2) {
+          this.over = true;
+          this.won = true;
+          const saved = saveBestLow("memory", this.moves);
+          this.best = saved.best;
+          this.newRecord = saved.newRecord;
+        }
+        return { result: "matched", moves: this.moves, pairs: this.pairsFound, won: this.over, best: this.best, newRecord: this.newRecord };
+      }
+      this.pendingHide = 0.72;
+      return { result: "mismatch", moves: this.moves, pairs: this.pairsFound };
+    }
+    update(dt) {
+      if (this.pendingHide > 0) {
+        this.pendingHide = Math.max(0, this.pendingHide - dt);
+        if (this.pendingHide === 0) {
+          for (const i of this.selected) this.cards[i].flipped = false;
+          this.selected = [];
+        }
+      }
+    }
+    snapshot() {
+      return { cards: this.cards.map((c) => ({ ...c })), selected: this.selected.slice(), moves: this.moves, pairsFound: this.pairsFound, over: this.over, won: this.won, best: this.best, newRecord: this.newRecord, pendingHide: this.pendingHide };
+    }
+  }
+
+  // ---------- Beat Keeper (visual rhythm game, audio-free) ----------
+  class BeatGame {
+    constructor(opts = {}) {
+      this.beats = opts.beats || 12;
+      this.interval = opts.interval || 0.9;
+      this.lead = opts.lead || 0.8;
+      this.window = opts.window || 0.16;
+      this.reset();
+    }
+    reset() {
+      this.t = 0;
+      this.beatIndex = 0;
+      this.nextDue = this.lead;
+      this.current = null;
+      this.phase = "wait";
+      this.score = 0;
+      this.hits = 0;
+      this.misses = 0;
+      this.falseStarts = 0;
+      this.combo = 0;
+      this.bestCombo = 0;
+      this.over = false;
+      this.won = false;
+      this.newRecord = false;
+      this.best = loadBest("beat");
+      this.lastResult = "";
+      this._schedule();
+    }
+    _schedule() {
+      if (this.beatIndex >= this.beats) { this._finish(); return; }
+      this.current = { index: this.beatIndex, due: this.nextDue };
+      this.phase = "wait";
+    }
+    _advance() {
+      this.beatIndex++;
+      this.nextDue += this.interval;
+      this.current = null;
+      if (this.beatIndex >= this.beats) this._finish();
+      else this._schedule();
+    }
+    _finish() {
+      this.over = true;
+      this.phase = "over";
+      this.won = this.hits >= Math.ceil(this.beats * 0.6);
+      const saved = saveBestHigh("beat", this.score);
+      this.best = saved.best;
+      this.newRecord = saved.newRecord;
+    }
+    update(dt) {
+      if (this.over) return;
+      this.t += dt;
+      if (this.current) {
+        const delta = this.t - this.current.due;
+        this.phase = delta >= -this.window ? "go" : "wait";
+        if (delta > this.window) {
+          this.misses++;
+          this.combo = 0;
+          this.lastResult = "miss";
+          this._advance();
+        }
+      }
+    }
+    tap() {
+      if (this.over) return { result: "over" };
+      if (!this.current) { this.falseStarts++; return { result: "early", falseStart: true }; }
+      const delta = this.t - this.current.due;
+      if (delta < -this.window) { this.falseStarts++; return { result: "early", falseStart: true }; }
+      if (delta > this.window) { this.misses++; this.combo = 0; this._advance(); return { result: "miss" }; }
+      const accuracy = 1 - Math.abs(delta) / this.window;
+      const points = Math.round(60 + 40 * accuracy);
+      this.score += points;
+      this.hits++;
+      this.combo++;
+      this.bestCombo = Math.max(this.bestCombo, this.combo);
+      this.lastResult = "hit";
+      this._advance();
+      return { result: "hit", points, accuracy: Number(accuracy.toFixed(2)), score: this.score, combo: this.combo };
+    }
+    snapshot() {
+      return { t: Number(this.t.toFixed(3)), beatIndex: this.beatIndex, beats: this.beats, current: this.current ? { ...this.current } : null, phase: this.phase, score: this.score, hits: this.hits, misses: this.misses, falseStarts: this.falseStarts, combo: this.combo, bestCombo: this.bestCombo, over: this.over, won: this.won, best: this.best, newRecord: this.newRecord, lastResult: this.lastResult };
+    }
+  }
+
+  function memoryLayout() {
+    const cols = 4, rows = 3, gap = 10, cw = 112, ch = 86;
+    const gw = cols * cw + (cols - 1) * gap, gh = rows * ch + (rows - 1) * gap;
+    return { cols, rows, gap, cw, ch, ox: (W - gw) / 2, oy: (H - gh) / 2 + 14 };
+  }
+  function memoryCellAt(p) {
+    const L = memoryLayout();
+    for (let r = 0; r < L.rows; r++) for (let c = 0; c < L.cols; c++) {
+      const x = L.ox + c * (L.cw + L.gap), y = L.oy + r * (L.ch + L.gap);
+      if (p.x >= x && p.x <= x + L.cw && p.y >= y && p.y <= y + L.ch) return { r, c, index: r * L.cols + c };
+    }
+    return null;
+  }
+  function drawMemory(ctx, game, state) {
+    backdrop(ctx, state.time);
+    const L = memoryLayout();
+    ctx.fillStyle = "#8fa3c4";
+    ctx.font = '600 15px "Segoe UI", system-ui, sans-serif';
+    ctx.textAlign = "center";
+    ctx.fillText("Match the six pairs — tap / arrows + Space. No network is used.", W / 2, 30);
+    const symbols = ["circle", "square", "triangle", "diamond", "star", "cross"];
+    for (let i = 0; i < game.cards.length; i++) {
+      const card = game.cards[i];
+      const r = Math.floor(i / L.cols), c = i % L.cols;
+      const x = L.ox + c * (L.cw + L.gap), y = L.oy + r * (L.ch + L.gap);
+      const faceUp = card.flipped || card.matched;
+      roundRect(ctx, x, y, L.cw, L.ch, 13);
+      ctx.fillStyle = card.matched ? "rgba(124,240,195,0.16)" : faceUp ? "#132a48" : "#0b1b30";
+      ctx.fill();
+      ctx.strokeStyle = card.matched ? "#7cf0c3" : faceUp ? PALETTE[card.value % PALETTE.length] : "rgba(107,230,221,0.32)";
+      ctx.lineWidth = card.matched ? 2.5 : 1.8;
+      ctx.stroke();
+      const cx = x + L.cw / 2, cy = y + L.ch / 2;
+      if (faceUp) {
+        const color = PALETTE[card.value % PALETTE.length];
+        ctx.save(); ctx.fillStyle = color; ctx.strokeStyle = color; ctx.lineWidth = 4; ctx.translate(cx, cy);
+        const shape = symbols[card.value % symbols.length];
+        if (shape === "circle") { ctx.beginPath(); ctx.ellipse(0, 0, 20, 20, 0, 0, Math.PI * 2); ctx.fill(); }
+        else if (shape === "square") { ctx.fillRect(-17, -17, 34, 34); }
+        else if (shape === "triangle") { ctx.beginPath(); ctx.moveTo(0, -20); ctx.lineTo(20, 16); ctx.lineTo(-20, 16); ctx.closePath(); ctx.fill(); }
+        else if (shape === "diamond") { ctx.beginPath(); ctx.moveTo(0, -20); ctx.lineTo(20, 0); ctx.lineTo(0, 20); ctx.lineTo(-20, 0); ctx.closePath(); ctx.fill(); }
+        else if (shape === "star") { ctx.beginPath(); for (let k = 0; k < 5; k++) { const a = -Math.PI / 2 + k * Math.PI * 2 / 5; const b = a + Math.PI / 5; ctx.lineTo(Math.cos(a) * 20, Math.sin(a) * 20); ctx.lineTo(Math.cos(b) * 9, Math.sin(b) * 9); } ctx.closePath(); ctx.fill(); }
+        else { ctx.beginPath(); ctx.moveTo(-18, 0); ctx.lineTo(18, 0); ctx.moveTo(0, -18); ctx.lineTo(0, 18); ctx.stroke(); }
+        ctx.restore();
+      } else {
+        ctx.beginPath(); ctx.ellipse(cx, cy, 14, 14, 0, 0, Math.PI * 2);
+        ctx.strokeStyle = "rgba(107,230,221,0.4)"; ctx.lineWidth = 2; ctx.stroke();
+      }
+      if (state.memoryCursor && state.memoryCursor.r === r && state.memoryCursor.c === c && !game.over) {
+        roundRect(ctx, x - 3, y - 3, L.cw + 6, L.ch + 6, 15);
+        ctx.strokeStyle = "#ffe7a3"; ctx.lineWidth = 2.5; ctx.stroke();
+      }
+    }
+    if (game.over) {
+      ctx.fillStyle = "rgba(2,5,10,0.72)"; ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = "#8dffc0"; ctx.font = '800 38px "Segoe UI", system-ui, sans-serif'; ctx.textAlign = "center";
+      ctx.fillText("All matched!", W / 2, H / 2 - 34);
+      ctx.fillStyle = "#dff8ff"; ctx.font = '600 21px "Segoe UI", system-ui, sans-serif';
+      ctx.fillText("Cleared in " + game.moves + " moves · Fewest: " + (game.best || game.moves) + (game.newRecord ? " · New record!" : ""), W / 2, H / 2 + 4);
+      ctx.fillStyle = "rgba(223,248,255,0.75)"; ctx.font = '15px "Segoe UI", system-ui, sans-serif';
+      ctx.fillText("Press Space, Enter, or Restart to play again", W / 2, H / 2 + 38);
+      ctx.textAlign = "left";
+    }
+  }
+
+  function drawBeat(ctx, game, state) {
+    backdrop(ctx, state.time);
+    const cx = W / 2, cy = H / 2 + 6, targetR = 74;
+    ctx.beginPath(); ctx.arc(cx, cy, targetR, 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(107,230,221,0.55)"; ctx.lineWidth = 5; ctx.stroke();
+    ctx.beginPath(); ctx.arc(cx, cy, targetR - 16, 0, Math.PI * 2);
+    ctx.strokeStyle = "rgba(255,231,163,0.2)"; ctx.lineWidth = 2; ctx.stroke();
+    ctx.fillStyle = "#8fa3c4"; ctx.font = '600 15px "Segoe UI", system-ui, sans-serif'; ctx.textAlign = "center";
+    ctx.fillText("Tap or press Space/Enter when the ring meets the target. Audio-free. No network is used.", W / 2, 30);
+    if (game.current && !game.over) {
+      const delta = game.current.due - game.t;
+      const ringR = targetR + clamp(delta / game.interval, 0, 1.4) * 170;
+      const inWindow = Math.abs(delta) <= game.window;
+      ctx.beginPath(); ctx.arc(cx, cy, ringR, 0, Math.PI * 2);
+      ctx.strokeStyle = inWindow ? "#8dffc0" : delta < 0 ? "#ff7a9a" : "#ffc46b";
+      ctx.lineWidth = inWindow ? 8 : 5; ctx.stroke();
+      ctx.beginPath(); ctx.arc(cx, cy, 16 + (inWindow ? 8 : 0), 0, Math.PI * 2);
+      ctx.fillStyle = inWindow ? "rgba(141,255,192,0.3)" : "rgba(255,196,107,0.16)"; ctx.fill();
+    }
+    ctx.fillStyle = "#dff8ff"; ctx.font = '700 22px "Segoe UI", system-ui, sans-serif';
+    ctx.fillText("Beat " + Math.min(game.beatIndex + (game.over ? 0 : 1), game.beats) + " / " + game.beats, cx, H - 32);
+    if (game.over) {
+      ctx.fillStyle = "rgba(2,5,10,0.72)"; ctx.fillRect(0, 0, W, H);
+      ctx.fillStyle = game.won ? "#8dffc0" : "#ffc46b"; ctx.font = '800 38px "Segoe UI", system-ui, sans-serif';
+      ctx.fillText(game.won ? "In the groove!" : "Good rhythm!", cx, cy - 34);
+      ctx.fillStyle = "#dff8ff"; ctx.font = '600 21px "Segoe UI", system-ui, sans-serif';
+      ctx.fillText("Score " + game.score + " · Hits " + game.hits + "/" + game.beats + " · Best " + Math.max(game.best, game.score), cx, cy + 2);
+      ctx.fillStyle = "rgba(223,248,255,0.75)"; ctx.font = '15px "Segoe UI", system-ui, sans-serif';
+      ctx.fillText("Press Space, Enter, or Restart to play again", cx, cy + 36);
+    }
+    ctx.textAlign = "left";
+  }
+
   // ---------- Browser UI controller ----------
   let ui = null;
 
@@ -1727,6 +1973,8 @@
     codebreaker: { title: "Pocket Codebreaker", help: "Crack the 4-symbol secret in 8 guesses. Tap palette or press 1–6; Delete/Backspace removes; Guess/Enter submits. Exact = right symbol and spot; wrong spot = right symbol elsewhere. No network is used." },
     gravity: { title: "Gravity Well", help: "Tap or press Space/arrows to switch orbit lanes. Collect light and dodge debris. The first two laps are calm; then the pace picks up. Best score saves locally. No network is used." },
     lightsout: { title: "Lights Out", help: "Tap a tile or use arrows + Space/Enter to flip it and its neighbors. Turn the 3×3 board dark to unlock the 5×5 challenge. Fewest moves saves per board. Press C to switch challenge when unlocked. No network is used." },
+    memory: { title: "Memory Cards", help: "Match six pairs in the fewest moves. Tap cards or use arrows + Space/Enter. Fewest moves saves locally. No camera, audio, chat, or network is used." },
+    beat: { title: "Beat Keeper", help: "Tap or press Space/Enter when the ring reaches the target. Twelve visual beats; hits and combo build score. Audio-free and local-only — no camera, chat, or network is used." },
   };
 
   function open(id) {
@@ -1755,7 +2003,8 @@
       active: true, raf: 0, last: performance.now(), paused: false,
       time: 0, game: null, hudText: "",
       echoLit: -1, echoFlash: -1, echoFlashTimer: 0, echoNextTimer: 0, echoShowTimer: 0, echoStep: 0,
-      loCursor: null,
+      loCursor: null, memoryCursor: null,
+      beatFlash: 0,
       camera: null, champCamOn: false, champCamStarting: false, camToken: 0,
     };
     if (id === "jump") {
@@ -1805,6 +2054,11 @@
         onHit: () => react("sadness"),
         onGameOver: (score, best, newRecord) => react(newRecord ? "excitement" : "sadness"),
       });
+    } else if (id === "memory") {
+      ui.game = new MemoryGame();
+      ui.memoryCursor = { r: 0, c: 0 };
+    } else if (id === "beat") {
+      ui.game = new BeatGame();
     } else {
       ui.game = new LightsOutGame();
       resetLightsCursor();
@@ -2112,6 +2366,11 @@
     } else if (ui.id === "lightsout") {
       g.startBoard(g.size);
       resetLightsCursor();
+    } else if (ui.id === "memory") {
+      g.reset();
+      ui.memoryCursor = { r: 0, c: 0 };
+    } else if (ui.id === "beat") {
+      g.reset();
     }
     updateHud();
     ui.last = performance.now();
@@ -2136,6 +2395,10 @@
       text = "Best " + Math.max(g.best, g.score) + " · Lives " + g.lives;
     } else if (ui.id === "lightsout") {
       text = "Moves " + g.moves + " · Fewest " + (g.best ? g.best : "—");
+    } else if (ui.id === "memory") {
+      text = "Pairs " + g.pairsFound + "/6 · Moves " + g.moves + " · Fewest " + (g.best ? g.best : "—");
+    } else if (ui.id === "beat") {
+      text = "Beat " + Math.min(g.beatIndex + (g.over ? 0 : 1), g.beats) + "/" + g.beats + " · Score " + g.score + " · Hits " + g.hits;
     }
     if (text !== ui.hudText) {
       ui.hudText = text;
@@ -2229,7 +2492,34 @@
         ui.loCursor = cell;
         lightsPress(cell.r, cell.c);
       }
+    } else if (ui.id === "memory") {
+      if (g.over) { restartCurrent(); return; }
+      const cell = memoryCellAt(pointerPos(ev));
+      if (cell) { ui.memoryCursor = { r: cell.r, c: cell.c }; memoryFlip(cell.r, cell.c); }
+    } else if (ui.id === "beat") {
+      if (g.over) restartCurrent();
+      else beatTap();
     }
+  }
+
+  function memoryFlip(r, c) {
+    if (!ui || ui.id !== "memory") return;
+    const g = ui.game;
+    const idx = r * g.cols + c;
+    const res = g.flip(idx);
+    if (res.result === "matched") react(res.won ? (res.newRecord ? "excitement" : "happiness") : "happiness");
+    else if (res.result === "mismatch") react("curiosity");
+    updateHud();
+  }
+
+  function beatTap() {
+    if (!ui || ui.id !== "beat") return;
+    const g = ui.game;
+    const res = g.tap();
+    if (res.result === "hit") react("excitement");
+    else if (res.result === "early" || res.result === "miss") react("sadness");
+    if (g.over) react(g.newRecord ? "excitement" : g.won ? "happiness" : "sadness");
+    updateHud();
   }
 
   function onKeyDown(ev) {
@@ -2299,6 +2589,38 @@
         if (ev.repeat) return;
         if (g.over) restartCurrent();
         else { g.switchLane(); react("curiosity"); updateHud(); }
+      }
+      return;
+    }
+    if (ui.id === "memory") {
+      if (ev.repeat) return;
+      if (["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight"].includes(ev.key)) {
+        ev.preventDefault();
+        if (g.over) return;
+        const cur = ui.memoryCursor || { r: 0, c: 0 };
+        if (ev.key === "ArrowUp") cur.r = clamp(cur.r - 1, 0, g.rows - 1);
+        if (ev.key === "ArrowDown") cur.r = clamp(cur.r + 1, 0, g.rows - 1);
+        if (ev.key === "ArrowLeft") cur.c = clamp(cur.c - 1, 0, g.cols - 1);
+        if (ev.key === "ArrowRight") cur.c = clamp(cur.c + 1, 0, g.cols - 1);
+        ui.memoryCursor = cur;
+        return;
+      }
+      if (isSpace || isEnter) {
+        ev.preventDefault();
+        if (g.over) restartCurrent();
+        else {
+          const cur = ui.memoryCursor || { r: 0, c: 0 };
+          memoryFlip(cur.r, cur.c);
+        }
+      }
+      return;
+    }
+    if (ui.id === "beat") {
+      if (isSpace || isEnter) {
+        ev.preventDefault();
+        if (ev.repeat) return;
+        if (g.over) restartCurrent();
+        else beatTap();
       }
       return;
     }
@@ -2387,6 +2709,13 @@
     } else if (ui.id === "gravity") {
       g.update(dt);
       updateHud();
+    } else if (ui.id === "memory" || ui.id === "beat") {
+      g.update(dt);
+      if (ui.id === "beat") {
+        if (g.over && !ui.beatEnded) { ui.beatEnded = true; react(g.newRecord ? "excitement" : g.won ? "happiness" : "sadness"); }
+        if (!g.over) ui.beatEnded = false;
+      }
+      updateHud();
     }
   }
 
@@ -2402,6 +2731,8 @@
     else if (ui.id === "blink") drawBlink(ctx, g, ui);
     else if (ui.id === "codebreaker") drawCodebreaker(ctx, g, ui);
     else if (ui.id === "gravity") drawGravity(ctx, g, ui);
+    else if (ui.id === "memory") drawMemory(ctx, g, ui);
+    else if (ui.id === "beat") drawBeat(ctx, g, ui);
     else drawLightsOut(ctx, g, ui);
   }
 
@@ -2454,6 +2785,8 @@
       if (ui.id === "gravity") {
         return { ...base, lane: g.lane, angle: g.angle, lap: g.lap, score: g.score, lives: g.lives, newRecord: g.newRecord, objects: g.objects.map((o) => ({ ...o })), collected: g.collected, hits: g.hits };
       }
+      if (ui.id === "memory") return { ...base, pairsFound: g.pairsFound, moves: g.moves, matched: g.cards.filter((c) => c.matched).length, cards: g.cards.map((c) => ({ ...c })), won: g.won, newRecord: g.newRecord, cursor: ui.memoryCursor ? { ...ui.memoryCursor } : null };
+      if (ui.id === "beat") return { ...base, ...g.snapshot() };
       return { ...base, size: g.size, board: g.board.map((r) => r.slice()), moves: g.moves, won: g.won, unlocked5: g.unlocked5, unlockedNow: g.unlockedNow, newRecord: g.newRecord, cursor: ui.loCursor ? { ...ui.loCursor } : null };
     },
     JumpGame,
@@ -2464,6 +2797,8 @@
     CodebreakerGame,
     GravityWellGame,
     LightsOutGame,
+    MemoryGame,
+    BeatGame,
     classifyMotion,
     CHAMP_TITLE,
     W,

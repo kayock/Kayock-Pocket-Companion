@@ -123,6 +123,7 @@
           <option value="federation">Federation Computer</option>
           <option value="holographic">Holographic AI</option>
           <option value="pixel_bot">Pixel Bot</option>
+          <option value="badgey">Badgey — cheerful badge companion with optional mischief</option>
           <option value="advanced">Advanced Companion — adaptive, emotionally intelligent, candid</option>
         </select>
       </div>
@@ -185,7 +186,7 @@
       <p class="hint">
         Procedural Eyes Only reactions combine eye shape, gaze, blink speed, breathing, brightness,
         asymmetry, tilt, squash/stretch and timing. Presets scale the overall intensity and idle
-        variety; all seven faces remain available.
+        variety; all eight faces remain available, including the original Badgey badge face.
       </p>
       <div class="field">
         <label for="expressionPreset">Expression preset</label>
@@ -195,6 +196,19 @@
           <option value="normal">Normal</option>
           <option value="lively">Lively</option>
         </select>
+      </div>
+      <div class="field">
+        <label for="emotionPreset">Companion expressiveness (per device)</label>
+        <select id="emotionPreset">
+          <option value="off">Off — no automatic emotional reactions</option>
+          <option value="subtle">Subtle</option>
+          <option value="normal">Normal</option>
+          <option value="lively">Lively</option>
+        </select>
+        <p class="hint">Unified curiosity, energy, arousal, mood and attention state with decay. Never stores camera data.</p>
+      </div>
+      <div class="field">
+        <label><input id="emotionMischievous" type="checkbox" /> Badgey mischievous streak (optional, original playful reactions)</label>
       </div>
       <div id="reactionGallery" class="reaction-gallery" role="group" aria-label="Reaction gallery"></div>
       <p id="reactionHint" class="hint" aria-live="polite">
@@ -402,6 +416,8 @@
         faceIdleFrequency: 1,
         faceScale: 1,
         expressionPreset: "normal",
+        emotionPreset: "normal",
+        emotionMischievous: false,
         faceByMode: { desktop: "", bedside: "", portable: "", starship: "" },
         adminToken: "",
         showSubtitles: true,
@@ -486,6 +502,8 @@
         $("faceScale").value = s.faceScale ?? 1;
         $("scaleVal").textContent = Number($("faceScale").value).toFixed(2);
         $("expressionPreset").value = s.expressionPreset || "normal";
+        $("emotionPreset").value = s.emotionPreset || "normal";
+        $("emotionMischievous").checked = !!s.emotionMischievous;
         $("adminToken").value = s.adminToken || "";
         $("showSubtitles").checked = s.showSubtitles !== false;
         $("showTranscriptDefault").checked = !!s.showTranscriptDefault;
@@ -969,6 +987,8 @@
         s.gazeTracking = $("gazeTracking").checked;
         s.cameraGestures = $("cameraGestures").checked;
         s.expressionPreset = $("expressionPreset").value || "normal";
+        s.emotionPreset = $("emotionPreset").value || "normal";
+        s.emotionMischievous = $("emotionMischievous").checked;
         s.faceRecognition = $("faceRecognition").checked;
         s.colorIris = $("colorIris").value;
         s.colorMouth = $("colorMouth").value;
