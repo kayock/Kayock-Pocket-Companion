@@ -1,10 +1,25 @@
 # Android client (Pocket Companion Ultra 2.1)
 
-Status: **buildable project prepared; not compiled in this environment.**
-Toolchain check on the development machine found no `java`, `javac`, `gradle`,
-`adb`, `sdkmanager`, or Android SDK directory. No APK was produced here. The
-project is a complete Android Studio/Gradle project with a static sanity check
-that was run and passed (see `android/README.md`).
+Status: **built, signed and installed/launched on an Android 14 emulator; not
+installed on any physical device.** A reproducible isolated toolchain under
+`/home/kayock/android-toolchain` (JDK 17, Android SDK 34, build-tools 34.0.0,
+Gradle 8.7) built and signed two APKs on 2026-12-22 (see
+`docs/ANDROID_BUILD_EVIDENCE.md`). On a headless Android 14 x86_64 emulator the
+APKs installed and launched; the app correctly refused the untrusted TLS
+certificate. Live LAN PWA loading, CA trust, permissions and physical testing on
+Eric's tablet and Tim's Android phone are still required.
+
+## Artifacts
+
+| File | Purpose | SHA-256 |
+| --- | --- | --- |
+| `releases/android/pocket-companion-2.1.0-dev1-dev-signed.apk` | Release build signed with the development key (install this one for testing) | `e455b66275f5511cc683ca556930133a0b1a072c77834b5845dc7b1af2678615` |
+| `releases/android/pocket-companion-2.1.0-dev1-debug.apk` | Debug build, Android debug key, app id suffix `.debug` | `1c31f6800e0eb9a93a8d3d6f93213826029cbaff2b4f255fa889b67c89091f52` |
+
+Both are 27–31 KB, minSdk 26 (Android 8.0+), target/compileSdk 34, version
+`2.1.0-dev1` (versionCode 20100). The development key lives at
+`/home/kayock/android-toolchain/dev-keystore.jks` and is **not** in Git. Do not
+ship a release with the development key; build with the owner's own keystore.
 
 ## Scope and design
 
@@ -13,8 +28,9 @@ It does not copy server logic or create a second database:
 
 - The PWA loaded inside the WebView talks to the single authoritative Pocket
   HTTPS app (`https://<STATION_LAN>:7475` by default example
-  `https://10.0.0.202:7475`). Profiles, conversation codes/handoff, reminders,
-  memory, settings and Bridge stay on the server.
+  `https://10.0.0.202:7475`; preview candidate is `https://10.0.0.202:7476`).
+  Profiles, conversation codes/handoff, reminders, memory, settings and Bridge
+  stay on the server.
 - The wrapper preseed the PWA's existing `localStorage["kpc.v1"]` with a stable
   `android-<uuid>` `deviceId` and a user-chosen device label. The existing PWA
   registers that device through `POST /api/devices/register` (it sends
@@ -33,71 +49,99 @@ It does not copy server logic or create a second database:
 - Back navigation uses WebView history first. File imports use the system
   document picker (`ACTION_OPEN_DOCUMENT`) without storage permissions.
 
-## TLS and permissions (never bypassed)
+## LAN server setup
 
-- `AndroidManifest.xml` sets `android:usesCleartextTraffic="false"` and
-  `android:networkSecurityConfig="@xml/network_security_config"`.
-- `network_security_config.xml` sets `cleartextTrafficPermitted="false"` and
-  trusts the system CA store plus user-installed CA certificates. This supports
-  an owner-managed private LAN CA without bypassing TLS. No raw certificates,
-  no certificate pinning overrides, and no `debug-overrides` are bundled.
-- `MainActivity.onReceivedSslError` always calls `handler.cancel()` and shows a
-  TLS error status; it never calls `proceed()`.
-- URL validation (`PocketConfig.normalizeHttpsUrl`) accepts only `https://`
-  base URLs with a host, no userinfo, and no query/fragment. The WebView blocks
-  navigation to non-Pocket origins and disables mixed content and `file://`.
-- Runtime permissions are requested only from `WebChromeClient` permission
-  requests for the configured Pocket HTTPS origin: audio capture maps to
-  `RECORD_AUDIO`, video capture maps to `CAMERA`. Denials are passed back to
-  the page; no broad storage/location/contacts permissions are requested.
-- TLS trust setup for users: install the private LAN CA under Android
-  **Settings → Security → Encryption & credentials → Install a certificate →
-  CA certificate**, then use the HTTPS base URL. Android 7+ apps normally
-  ignore user CAs, but this project's network security config explicitly opts
-  in so the owner can trust their private LAN CA. The Station certificate must
-  validate against that CA; a bare untrusted self-signed leaf will be rejected.
+1. Find the Station LAN address: `hostname -I` or the address shown in the
+   Pocket Companion dashboard (example `10.0.0.202`).
+2. Confirm the server is reachable from the Android device on the same LAN:
+   browse to `https://<STATION_LAN>:7475/` (production) or
+   `https://<STATION_LAN>:7476/` (2.1 preview candidate). Ports 7474/7475/7476
+   must be open on the Station firewall.
+3. Put the Station certificate's issuing CA (`father-fox-lan-ca.crt` /
+   `father-fox-preview-ca.crt` in the Station TLS directory) onto the Android
+   device. Do not use a bare untrusted self-signed leaf certificate.
+4. On the device: **Settings → Security → Encryption & credentials → Install a
+   certificate → CA certificate**, pick the CA file, and confirm the warning.
+   Android shows a notification or security settings entry when a user CA is
+   installed. The app's `network_security_config.xml` explicitly trusts user
+   CAs, so the owner-managed private LAN CA is accepted while public/untrusted
+   certificates are still rejected.
+5. Open Pocket Companion. On first run it loads the default example URL. Press
+   the **Settings** button, enter `https://<STATION_LAN>:7475` (or `:7476` for
+   the preview), set a device label such as `Eric tablet` or `Tim phone`, press
+   **Test connection**, then **Save**. Only `https://` base URLs without
+   credentials, query or fragment are accepted.
+6. If the TLS test fails with a certificate error, confirm the CA was installed
+   as a CA certificate (not a VPN/Wi-Fi certificate), the URL host matches a
+   name in the certificate SAN, and the Station certificate has not expired.
+   The app never bypasses TLS errors.
 
-## Layout, accessibility, compact devices
+## Permissions
 
-- `activity_main.xml` uses a responsive vertical LinearLayout with a compact
-  wrap-friendly status strip and a weight-1 WebView. `activity_settings.xml`
-  is a fill-viewport ScrollView with large touch targets.
-- `minSdk 26`, `compileSdk/targetSdk 34`; orientation changes are handled with
-  `configChanges` plus saved WebView state, so portrait/landscape does not lose
-  the active page. `windowSoftInputMode="adjustResize"` supports text input;
-  `supportsRtl=true`.
-- The PWA's existing mobile/compact CSS, safe-area handling, large-text
-  settings and captions run inside the WebView; the wrapper adds no fixed-size
-  layout that would break older Android tablets or compact phones.
-- Settings screen has labelled fields, status region, Cancel/Save, and a
-  network test. No credential fields are stored by the wrapper.
+- Requested only when the page asks: microphone (`RECORD_AUDIO`) for push to
+  talk / hands-free voice, camera (`CAMERA`) for snapshots and gestures. The
+  app maps only those two WebView permission resources and denies anything
+  else or any non-Pocket origin.
+- If the user denies a permission, the page receives the denial; try again from
+  the page control, or enable the permission in Android **Settings → Apps →
+  Pocket Companion → Permissions**. No broad storage, location or contacts
+  permission is requested. File import uses the system document picker.
+- `INTERNET`, `ACCESS_NETWORK_STATE`, `MODIFY_AUDIO_SETTINGS` and `WAKE_LOCK`
+  complete the manifest. Cleartext HTTP is disabled (`usesCleartextTraffic=false`,
+  `MIXED_CONTENT_NEVER_ALLOW`).
 
-## Android build and test instructions (reproducible)
+## Build and install (reproducible)
 
 Requirements: JDK 17, Android SDK Platform 34, Build-Tools 34.0.0,
-platform-tools; Gradle 8.7 and Android Gradle Plugin 8.5.2 (AGP is declared in
-`build.gradle.kts`). Network access is needed on the build machine to fetch
-Gradle/AGP from official repositories.
+platform-tools; Gradle 8.7 and Android Gradle Plugin 8.5.2. On this Station
+the isolated toolchain is at `/home/kayock/android-toolchain`.
 
 ```bash
-export JAVA_HOME=/path/to/jdk-17
-export ANDROID_HOME=/path/to/Android/Sdk
+export JAVA_HOME=/home/kayock/android-toolchain/jdk-17.0.21.1+2
+export ANDROID_HOME=/home/kayock/android-toolchain/sdk
 export ANDROID_SDK_ROOT="$ANDROID_HOME"
 export PATH="$JAVA_HOME/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
-cd android
+cd ~/Kayock-Pocket-Companion-ultra/android
 chmod +x gradlew
-./gradlew clean assembleDebug lintDebug
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+./gradlew --no-daemon assembleDebug        # app/build/outputs/apk/debug/app-debug.apk
+
+# Development-signed release (keystore stays outside Git)
+export POCKET_KEYSTORE_FILE=/home/kayock/android-toolchain/dev-keystore.jks
+export POCKET_KEYSTORE_ALIAS=pocketdev
+export POCKET_KEYSTORE_PASSWORD=...        # not stored in Git
+export POCKET_KEY_PASSWORD=...
+./gradlew --no-daemon assembleRelease lintDebug
+
+# Install on a connected device (USB debugging enabled)
+adb devices
+adb install -r ../releases/android/pocket-companion-2.1.0-dev1-dev-signed.apk
+adb logcat -s PocketCompanion
 ```
 
-`./gradlew` runs a system Gradle when present; otherwise it downloads Gradle
-8.7 into `android/.gradle-dist/` and runs it. Android Studio can also open
-`android/` directly. A standard `gradle/wrapper/gradle-wrapper.jar` is not
-committed (it is a binary wrapper artifact and no Gradle was installed here);
-run `gradle wrapper --gradle-version 8.7` once locally if you want the classic
-wrapper jar.
+`android/gradlew` downloads Gradle 8.7 into `android/.gradle-dist/` (ignored by
+Git) if no system Gradle exists. A standard `gradle-wrapper.jar` is not
+committed. Without the `POCKET_KEYSTORE_*` variables, `assembleRelease`
+produces an unsigned APK. For a release APK for long-term use, generate your
+own keystore with `keytool -genkeypair`, keep it and its passwords outside the
+repository, and export the same four variables when building. Never commit a
+keystore or password.
 
-Static checks runnable without SDK/JDK (run in this environment):
+### Fresh toolchain install (from scratch, no sudo)
+
+```bash
+mkdir -p ~/android-toolchain && cd ~/android-toolchain
+curl -sSL -o jdk17.tar.gz "https://api.adoptium.net/v3/binary/latest/17/ga/linux/x64/jdk/hotspot/normal/eclipse"
+tar xzf jdk17.tar.gz
+curl -sSL -o cmdline-tools.zip "https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip"
+unzip -q cmdline-tools.zip -d tmp && mkdir -p sdk/cmdline-tools && mv tmp/cmdline-tools sdk/cmdline-tools/latest
+export JAVA_HOME=$(ls -d ~/android-toolchain/jdk-17* | head -1)
+export ANDROID_HOME=~/android-toolchain/sdk
+export PATH="$JAVA_HOME/bin:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH"
+yes | sdkmanager --licenses
+sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+```
+
+Static checks runnable without SDK/JDK:
 
 ```bash
 python3 android/scripts/static_check.py
@@ -110,22 +154,28 @@ flow, same-origin navigation guard, device-id preseed, status bridge, offline
 shell, file chooser, version metadata and absence of analytics/third-party
 runtime dependencies. It does not compile Java or build/run an APK.
 
-## What still requires a build machine and real device
+## What is verified and what still requires a real device
 
-1. Compile the project (`./gradlew assembleDebug`) and fix any Java/AGP/lint
-   findings; this could not be checked without the toolchain.
-2. Build release APK with your own signing config; never commit keystores or
-   passwords.
-3. Install the private LAN CA, verify certificate acceptance and verify an
+Verified here: debug and dev-signed release APK compile, package and verify
+with `apksigner`; lint has 0 errors; static checks pass; manifest permissions and
+SDK/version metadata match; both APKs install and launch on the Android 14
+emulator, where an untrusted certificate is refused (screenshot in
+`releases/android/emulator-launch-tls-reject.png`).
+
+Still requires physical-device testing:
+
+1. Install on Eric's old tablet and Tim's Android phone; check Android version
+   compatibility (minSdk 26), startup, rotation, compact/tablet layouts, font
+   scale and dark theme.
+2. Install the private LAN CA, verify certificate acceptance and verify an
    untrusted certificate is rejected with a clear error.
-4. Test mic/camera permission allow/deny/cancel, Stop release, backgrounding
+3. Test mic/camera permission allow/deny/cancel, Stop release, backgrounding
    audio behavior, conversation-code handoff with desktop/phone/Cardputer,
    model/host indicator accuracy, offline shell/restore, file import picker,
-   rotation, compact phone/tablet layouts, and absence of cleartext requests
-   (Android Studio network monitor or `adb logcat`).
-
-No physical Android device or emulator was available here; no APK, runtime or
-TLS behavior is claimed as physically verified.
+   and absence of cleartext requests (`adb logcat` / network monitor).
+4. Confirm the development-signed APK installs alongside/over the debug build
+   as expected (different application ids: `com.kayock.pocketcompanion` vs
+   `.debug`).
 
 ## Source research and licensing / attribution
 

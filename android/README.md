@@ -5,10 +5,11 @@ PWA. It shares the Pocket server's single authoritative state: profiles,
 conversation codes/handoff, reminders, memory, device registration and Bridge.
 It does not keep a second conversation database or run any background capture.
 
-> **Build status:** Not compiled in this environment. No JDK, Gradle, Android
-> SDK or `adb` is installed here (`java`, `javac`, `gradle`, `sdkmanager` and
-> `adb` were all absent). The project and static checks are complete; build the
-> APK on a machine with Android tooling using the steps below.
+> **Build status:** Built, signed and installed/launched on an Android 14
+> emulator with an isolated JDK 17 / Android SDK 34 / Gradle 8.7 toolchain
+> (`/home/kayock/android-toolchain`). APKs are in `releases/android/`; see
+> `docs/ANDROID_BUILD_EVIDENCE.md`. No physical device test has been done yet.
+> Build steps are below.
 
 ## What the wrapper does
 
