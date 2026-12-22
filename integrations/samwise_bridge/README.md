@@ -1,8 +1,9 @@
 # Pocket Samwise Bridge drop-in
 
 Prepared for the existing private Samwise MCP Bridge (staging contract `0.4.3`).
-No Windows install or restart is performed by this handoff. No new public port
-or credential was added.
+The v2.0.0 production cutover installed and verified this adapter on Windows against
+Pocket `:7475`; no new public port or credential was added. See
+`docs/DEPLOY_ROLLBACK_2.0.0.md` for the migration record.
 
 ## Tools
 
@@ -17,31 +18,31 @@ Schemas reject extra properties, so a URL, token, identity, voice override or
 microphone option cannot be passed through tool arguments. Transcript text is
 Pocket-provided data, not a ChatGPT message or approval.
 
-## Pocket Ultra preview setup (`:7476`)
+## Pocket Ultra production setup (`:7475`)
 
-Set a private bridge token on the preview service:
+Set a private bridge token on the Pocket service (stored in `data/kpc-ultra.env`, mode 600):
 
 ```bash
-KPC_SAMWISE_BRIDGE_TOKEN="$(cat /home/kayock/.local/share/kayock-pocket-companion-preview/secrets/samwise_bridge_token)"
+KPC_SAMWISE_BRIDGE_TOKEN=<private token shared with the Bridge>
 ```
 
-The preview service already runs with that token from
-`/home/kayock/.local/share/kayock-pocket-companion-preview/secrets/samwise_bridge_token`
-(mode 600). Bridge control endpoints fail closed (`503`) when no token is set and
+The production service loads that token from `data/kpc-ultra.env` (mode 600;
+plain `KEY=value` lines for systemd `EnvironmentFile`). Bridge control endpoints fail closed (`503`) when no token is set and
 reject a wrong token (`401`). Do not expose this token in chat, logs or commits.
 
-Open `https://10.0.0.202:7476/`, click **Enable Samwise**, and keep that tab open.
+Open `https://10.0.0.202:7475/`, click **Enable Samwise**, and keep that tab open.
 The tab is listed only after that explicit click, which also unlocks browser audio.
 **Disconnect Samwise** (or closing the tab) removes the pairing and discards its
 pending transcript messages. The tab expires after 12 seconds without a heartbeat.
 
-Preview TLS certificate authority:
-`/home/kayock/.local/share/kayock-pocket-companion-preview/tls/father-fox-lan-ca.crt`.
-The Bridge verifies TLS; do not disable certificate checks.
+Production TLS certificate authority: the Pocket LAN CA certificate
+(for example `certs/father-fox-lan-ca.crt` or the protected Windows copy under
+`%LOCALAPPDATA%\SamwiseBridgePocket`). The Bridge verifies TLS; do not disable
+certificate checks.
 
 ## Talk to Samwise flow
 
-1. In a paired preview tab, hold **Talk to Samwise**. Microphone capture starts
+1. In a paired production tab, hold **Talk to Samwise**. Microphone capture starts
    only while held and uses the existing Portable STT path (`POST /api/stt`, WAV).
 2. Release Talk. The final transcript is shown locally with **Send to Samwise**
    and **Cancel**.
@@ -59,7 +60,7 @@ The Bridge verifies TLS; do not disable certificate checks.
 
 No auto-posting into ChatGPT is done. `pocket_read_transcript` returns data only.
 
-## Apply to the Bridge (later, on a copy first)
+## Apply to the Bridge (on a copy first)
 
 ```bash
 python3 integrations/samwise_bridge/apply_to_bridge.py /path/to/bridge-source-copy
@@ -74,7 +75,7 @@ runtime with approval and transcript flows.
 Bridge environment (Windows or Station copy):
 
 ```bash
-POCKET_SAMWISE_URL=https://10.0.0.202:7476
+POCKET_SAMWISE_URL=https://10.0.0.202:7475
 POCKET_SAMWISE_TOKEN=<same value as KPC_SAMWISE_BRIDGE_TOKEN>
 POCKET_SAMWISE_CA_FILE=<CA cert file above, or CA bundle containing it>
 POCKET_SAMWISE_TIMEOUT_SECONDS=10
@@ -106,9 +107,9 @@ connector's grant flow.
    run the Bridge tests, copy to the live Bridge source, add the
    `pocket_read_transcript` read-only grant, and restart the Bridge. None of that
    was done in this milestone.
-2. Set the Bridge env vars above and install/trust the preview CA (or a proper
-   Fleet CA-signed preview cert) on Windows.
-3. In Station's browser, open the preview tab, click **Enable Samwise**, and
+2. Set the Bridge env vars above and install/trust the Pocket LAN CA (or a proper
+   Fleet CA-signed production cert) on Windows.
+3. In Station's browser, open the production tab, click **Enable Samwise**, and
    confirm `pocket_status` lists it as `ready`.
 4. Hold **Talk to Samwise**, say “Check Pocket”, release, review the transcript,
    and click **Send to Samwise**.

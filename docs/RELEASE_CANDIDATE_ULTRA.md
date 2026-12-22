@@ -1,5 +1,7 @@
 # Pocket Companion Ultra — Release Candidate
 
+> **Historical candidate record:** superseded by the 2026-12-22 production release. Current status, cutover evidence and rollback guidance are in `README.md`, `CHANGELOG.md`, and `docs/DEPLOY_ROLLBACK_2.0.0.md`.
+
 **Candidate tag:** `ultra-rc4-2026-12-22` (keeps earlier `ultra-rc-2026-12-22`, `ultra-rc2-2026-12-22` and `ultra-rc3-2026-12-22` unchanged)
 **Branch:** `feature/pocket-gesture-expressions`  
 **Base before Ultra changes:** `5038feb`  

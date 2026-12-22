@@ -2,7 +2,7 @@
 
 All notable changes to Kayock Pocket Companion are documented here.
 
-## [2.0.0] — 2026-12-21 — LOOI Ultra (isolated branch, pending approval)
+## [2.0.0] — 2026-12-22 — LOOI Ultra (released)
 
 ### Added
 - **Reliable live conversation:** explicit Hands-free session (streaming interim STT over 16 kHz mono WAV, sentence TTS, barge-in, visible Stop), persistent conversation ids and reload-surviving voice/face selection, separate first-text and first-audio latency, long-conversation context with rolling summary + early/relevant turn retention.
@@ -15,6 +15,15 @@ All notable changes to Kayock Pocket Companion are documented here.
 ### Preserved
 - Live push-to-talk, PCM→16 kHz mono WAV capture, duplicate-hold guard, saved voices/faces (incl. J.A.R.V.I.S./Lens Core), active-model warmup, Kayock Voice/Craft pipeline, local Ollama, Memory Core SQLite, Samwise MCP allowlist.
 - Live v1.4.1 service untouched until release approval.
+
+### Verified production release (2026-12-22)
+- Promoted to production HTTPS `:7475` with Portable Bryce ALS Q4_K_M (`als-bryce-q4km`) as default; `remote-lan-only` inference verified and Station inference remained blocked.
+- Live browser/API smoke passed: typed chat, PTT, hands-free voice/STT/stop, settings persistence, camera/gestures, arcade, reminder create/delete, Lab Readiness, and Bridge pair/transcript/speak/stop/recovery.
+- Windows Samwise Bridge Pocket adapter was migrated to production URL `:7475` and verified with its protected token/CA for status, transcript read/drain/replay, speak, duplicate suppression, and mid-playback stop.
+- Existing settings, devices, messages, facts, conversations, certificates and database were preserved; synthetic smoke-test records were removed after verification.
+- Both FOXAI homepage and Command Center now show Ultra as primary, keep a clearly labeled v1.4.1 rollback card, and retain the `:7476` development preview. No unrelated cards were removed.
+- Full pytest and Node suites passed; physical cold-reboot, browser permission-after-reboot, and hands-on device/speaker checks were deferred (not claimed).
+- v1.4.1 remains recoverable via `v1.4.1` tag and `scripts/rollback_looi_ultra.sh`.
 
 ## [1.4.1] — 2026-12-17 — Speech recognition repair
 

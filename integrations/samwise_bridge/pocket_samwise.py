@@ -1,14 +1,14 @@
 """Pocket Samwise Bridge adapter for Samwise MCP Bridge (staging contract 0.4.3).
 
-Private Bridge -> Pocket Ultra preview control adapter. It exposes exactly four
+Private Bridge -> Pocket Ultra production control adapter. It exposes exactly four
 fixed routes on one operator-configured Pocket URL; no arbitrary URL argument is
 accepted and no microphone, camera or chat-model route is called. Transcript
 reads deliver only text that the paired tab explicitly sent after review.
 
 Environment:
-  POCKET_SAMWISE_URL          default https://10.0.0.202:7476 (Pocket Ultra preview)
+  POCKET_SAMWISE_URL          default https://10.0.0.202:7475 (Pocket Ultra production)
   POCKET_SAMWISE_TOKEN        shared bridge token (required; also on Pocket as KPC_SAMWISE_BRIDGE_TOKEN)
-  POCKET_SAMWISE_CA_FILE      optional CA bundle for the preview certificate
+  POCKET_SAMWISE_CA_FILE      optional CA bundle for the Pocket LAN certificate
                               (falls back to SAMWISE_FLEET_CA_FILE via httputil)
   POCKET_SAMWISE_TIMEOUT_SECONDS  default 10
 
@@ -28,7 +28,7 @@ from ..version import VERSION
 from .base import Adapter, AdapterInfo, AdapterKind
 from .httputil import http_exchange
 
-DEFAULT_URL = "https://10.0.0.202:7476"
+DEFAULT_URL = "https://10.0.0.202:7475"
 ENV_URL = "POCKET_SAMWISE_URL"
 ENV_TOKEN = "POCKET_SAMWISE_TOKEN"
 ENV_CA_FILE = "POCKET_SAMWISE_CA_FILE"
@@ -135,7 +135,7 @@ class PocketSamwiseAdapter(Adapter):
             "Stop one request, and read reviewed Talk to Samwise transcript text. "
             "No chat model, microphone, camera or arbitrary URL."
         ),
-        integration_target="Pocket Ultra preview (operator-configured URL; default Station LAN preview :7476)",
+        integration_target="Pocket Ultra production (operator-configured URL; default Station LAN :7475)",
         capabilities=("pocket_status", "pocket_speak", "pocket_stop", "pocket_read_transcript"),
         version=VERSION,
         contact="HTTP to four fixed Pocket Samwise routes; bearer token required",

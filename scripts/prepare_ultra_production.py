@@ -152,12 +152,14 @@ def main() -> int:
         p = Path(args.bridge_token_file).expanduser()
         if p.is_file():
             bridge = p.read_text(encoding="utf-8").strip()
-    lines = [f"export KPC_DATA_DIR={data_dir}"]
+    # systemd EnvironmentFile expects plain KEY=VALUE lines. Lines prefixed
+    # with "export " are ignored by systemd, so do not write them here.
+    lines = [f"KPC_DATA_DIR={data_dir}"]
     if stt:
-        lines.append(f"export KPC_STT_WORKER_TOKEN={stt}")
+        lines.append(f"KPC_STT_WORKER_TOKEN={stt}")
     if bridge:
-        lines.append(f"export KPC_SAMWISE_BRIDGE_TOKEN={bridge}")
-    lines.append(f"export KPC_BRIDGE_POCKET_URL={args.bridge_url}")
+        lines.append(f"KPC_SAMWISE_BRIDGE_TOKEN={bridge}")
+    lines.append(f"KPC_BRIDGE_POCKET_URL={args.bridge_url}")
     env_text = "\n".join(lines) + "\n"
     env_out = Path(args.env_out).expanduser() if args.env_out else data_dir / "kpc-ultra.env"
 

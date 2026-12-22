@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import importlib.util
+import json
 import sqlite3
 from pathlib import Path
 
@@ -205,6 +206,7 @@ def test_homepage_update_makes_ultra_primary_and_keeps_rollback(tmp_path):
     assert "v2.0.0 LOOI Ultra" in new
     assert hp.ROLLBACK_TITLE in new
     assert "rollback_looi_ultra.sh" in new
+    assert hp.PREVIEW_TITLE in new and "https://10.0.0.202:7476/" in new
     assert new.count(hp.MARKER + ":") == 1
     # Idempotent.
     assert hp.update_text(new, "10.0.0.202") == new
@@ -215,7 +217,7 @@ def test_homepage_update_makes_ultra_primary_and_keeps_rollback(tmp_path):
             if isinstance(v, list):
                 flat.extend(v)
     names = [next(iter(item)) for item in flat if isinstance(item, dict)]
-    assert hp.MARKER in names and hp.ROLLBACK_TITLE in names
+    assert hp.MARKER in names and hp.ROLLBACK_TITLE in names and hp.PREVIEW_TITLE in names
     assert "Pocket Companion (HTTPS)" in names
     # Dry run leaves file untouched; apply writes a backup and rollback restores it.
     import subprocess, sys
@@ -282,9 +284,71 @@ def test_prepare_production_config_preserves_secrets_permissions_and_remote_lan(
     assert "stt-fixture-token" not in r.stdout and "bridge-fixture-token" not in r.stdout
     env_out = root / "data" / "kpc-ultra.env"
     assert env_out.stat().st_mode & 0o777 == 0o600
-    assert "KPC_STT_WORKER_TOKEN=stt-fixture-token" in env_out.read_text()
-    assert "KPC_SAMWISE_BRIDGE_TOKEN=bridge-fixture-token" in env_out.read_text()
+    env_text = env_out.read_text()
+    assert "KPC_STT_WORKER_TOKEN=stt-fixture-token" in env_text
+    assert "KPC_SAMWISE_BRIDGE_TOKEN=bridge-fixture-token" in env_text
+    # systemd EnvironmentFile ignores lines that start with "export ".
+    assert "export KPC_" not in env_text
+    assert "KPC_BRIDGE_POCKET_URL=https://10.0.0.202:7475" in env_text
     written = yaml.safe_load(cfg_path.read_text())
     assert written["auth"]["admin_token"] == "KEEP-ADMIN-SECRET"
     assert cfg_path.stat().st_mode & 0o777 == 0o640
     assert list((root / "data").glob("config.yaml.bak-*"))
+
+
+def test_command_center_update_makes_ultra_primary_keeps_preview_and_unrelated(tmp_path):
+    cc = _load_script("update_command_center.py")
+    fixture = tmp_path / "config.json"
+    original = {
+        "version": 1,
+        "apps": [
+            {"id": "aurora", "name": "Aurora Companion", "url": "https://10.0.0.45:8800/"},
+            {
+                "id": "pocket-companion",
+                "name": "Kayock Pocket Companion",
+                "category": "AI & Agents",
+                "host": "Station",
+                "url": "https://10.0.0.202:7475/",
+                "description": "v1.4.0 Voice Personality",
+                "icon": "bot",
+                "repo": "https://github.com/kayock/Kayock-Pocket-Companion",
+                "links": [{"label": "Product", "url": "https://10.0.0.202:7475/product/"}],
+            },
+            {
+                "id": "pocket-companion-ultra-preview",
+                "name": "Pocket Companion Ultra (Preview)",
+                "category": "AI & Agents",
+                "host": "Station",
+                "url": "https://10.0.0.202:7476/",
+                "description": "Pocket Ultra v2.0.0 preview",
+                "icon": "bot",
+                "repo": "https://github.com/kayock/Kayock-Pocket-Companion",
+            },
+            {"id": "drama", "name": "Drama Helper", "url": "https://10.0.0.202:7443"},
+        ],
+    }
+    fixture.write_text(json.dumps(original, indent=2), encoding="utf-8")
+    old = fixture.read_text(encoding="utf-8")
+    import subprocess, sys
+
+    r = subprocess.run([sys.executable, str(ROOT / "scripts" / "update_command_center.py"), "--config", str(fixture)], capture_output=True, text=True)
+    assert r.returncode == 0 and fixture.read_text(encoding="utf-8") == old
+    r = subprocess.run([sys.executable, str(ROOT / "scripts" / "update_command_center.py"), "--config", str(fixture), "--apply"], capture_output=True, text=True)
+    assert r.returncode == 0, r.stderr
+    assert cc.backups(fixture)
+    data = json.loads(fixture.read_text(encoding="utf-8"))
+    apps = data["apps"]
+    by_id = {x["id"]: x for x in apps}
+    assert len(apps) == 5 and len(by_id) == 5
+    assert by_id["pocket-companion"]["name"] == "Pocket Companion Ultra"
+    assert "LOOI Ultra" in by_id["pocket-companion"]["description"]
+    assert by_id["pocket-companion"]["url"] == "https://10.0.0.202:7475/"
+    assert by_id[cc.ROLLBACK_ID]["name"] == cc.ROLLBACK_NAME
+    assert by_id["pocket-companion-ultra-preview"]["url"] == "https://10.0.0.202:7476/"
+    assert by_id["aurora"] == original["apps"][0] and by_id["drama"] == original["apps"][3]
+    # Idempotent.
+    before = json.loads(fixture.read_text(encoding="utf-8"))
+    after, notes = cc.update_config(before, "10.0.0.202")
+    assert after == before and notes == []
+    r = subprocess.run([sys.executable, str(ROOT / "scripts" / "update_command_center.py"), "--config", str(fixture), "--rollback", "--apply"], capture_output=True, text=True)
+    assert r.returncode == 0 and fixture.read_text(encoding="utf-8") == old

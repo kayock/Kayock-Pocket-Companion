@@ -27,6 +27,7 @@ DEFAULT_SERVICES = Path(
 )
 MARKER = "Kayock Pocket Companion"
 ROLLBACK_TITLE = "Pocket Companion v1.4.1 (rollback)"
+PREVIEW_TITLE = "Pocket Companion Ultra (Preview)"
 
 
 def _lan_ip() -> str:
@@ -55,6 +56,12 @@ def render_cards(lan: str) -> dict[str, str]:
         href: https://{lan}:7475/
         description: "Previous stable v1.4.1 — recover with scripts/rollback_looi_ultra.sh <backup>"
         siteMonitor: http://{lan}:7474/api/health
+""",
+        "preview": f"""
+    - {PREVIEW_TITLE}:
+        icon: mdi-cellphone-wireless
+        href: https://{lan}:7476/
+        description: "Development preview v2.0.0 — retained for testing; not production"
 """,
         "family": f"""
     - Pocket Companion (HTTPS):
@@ -98,6 +105,16 @@ def update_text(text: str, lan: str) -> str:
             text = text[: match.end()] + cards["rollback"].lstrip("\n") + text[match.end() :]
         else:
             raise SystemExit("Could not place rollback card")
+
+    # Development preview card: keep it available and clearly labelled.
+    if re.search(r"    - " + re.escape(PREVIEW_TITLE) + r":", text):
+        text = _replace_card(text, PREVIEW_TITLE, cards["preview"])
+    else:
+        match = re.search(r"    - " + re.escape(ROLLBACK_TITLE) + r":\n(?:        .*\n)+", text)
+        if match:
+            text = text[: match.end()] + cards["preview"].lstrip("\n") + text[match.end() :]
+        else:
+            raise SystemExit("Could not place preview card")
 
     # Family Home card: point to Ultra as well.
     if re.search(r"    - Pocket Companion \(HTTPS\):", text):

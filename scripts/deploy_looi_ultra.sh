@@ -71,6 +71,8 @@ if [ "$ROOT" = "$HOME/Kayock-Pocket-Companion" ]; then
   cp -a "$ROOT/deploy/kayock-pocket-companion-tls.service" "$UNIT_DIR/"
   if [ ! -f "$ROOT/data/kpc-ultra.env" ]; then
     echo "WARNING: $ROOT/data/kpc-ultra.env missing; Bridge/STT tokens will not load at boot"
+  elif grep -q '^[[:space:]]*export[[:space:]]' "$ROOT/data/kpc-ultra.env"; then
+    echo "WARNING: $ROOT/data/kpc-ultra.env has export lines; systemd EnvironmentFile ignores them"
   fi
   systemctl --user daemon-reload
   systemctl --user enable kayock-pocket-companion.service kayock-pocket-companion-tls.service

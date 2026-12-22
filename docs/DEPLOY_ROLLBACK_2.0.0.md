@@ -1,8 +1,7 @@
 # Deploy & Rollback — LOOI Ultra v2.0.0
 
-**Do not run the live deploy until Eric approves the release.**
-The live service currently runs v1.4.1 from `~/Kayock-Pocket-Companion` (HTTPS :7475, HTTP :7474).
-The new code is on branch `feature/pocket-gesture-expressions` in `~/Kayock-Pocket-Companion-ultra` (tag `ultra-rc4-2026-12-22`, earlier RC tags preserved).
+**Status: v2.0.0 released to production on 2026-12-22 at HTTPS `:7475` / HTTP `:7474`.**
+The sections below preserve the pre-cutover plan and rehearsal evidence; the final production cutover record is at the end of this document. v1.4.1 remains recoverable from backups and tag `v1.4.1`.
 
 ## Preconditions
 
@@ -250,3 +249,59 @@ These changes were made only on Portable's existing `coderaven-llamacpp.service`
   Portable's Bryce unit. Live cutover still requires Eric's approval and the
   prepared config/env/TLS steps; after cutover, verify `/api/model/status`, one
   warm Bryce chat, and no Station inference before declaring GO.
+
+
+## Production cutover record (2026-12-22)
+
+### Pre-cutover safety
+
+- Verified baseline: DB integrity `ok`; devices 17, messages 168, facts 5, settings_kv 4; existing rows hashed before cutover.
+- Explicit pre-cutover backup created before config/cert/env changes:
+  `~/Kayock-Pocket-Companion/backups/looi-ultra-pre-cutover-20261221-232703/` (code dirs, git HEAD, consistent `data/companion.db`, config, certs, unit copies, `manifest.sha256` with 150 entries).
+- Prepared production config/env/TLS using `scripts/prepare_ultra_production.py --write`; automatic backups of `data/config.yaml` and `certs/server.crt|key` were written with timestamp `20261221-232720`. Certificate verified with Father Fox LAN CA, SAN includes `10.0.0.202`, key/env files mode `600`.
+- `deploy_looi_ultra.sh` created `~/Kayock-Pocket-Companion/backups/looi-ultra-20261221-232725/`.
+
+### Environment file defect fixed
+
+`prepare_ultra_production.py` originally wrote `export KPC_*=` lines, which systemd `EnvironmentFile` ignores. The script now writes plain `KEY=value` lines; `deploy_looi_ultra.sh` warns if `export ` appears; the live `data/kpc-ultra.env` was converted to plain lines (mode 600), units restarted, and process environment confirmed to contain `KPC_STT_WORKER_TOKEN`, `KPC_SAMWISE_BRIDGE_TOKEN`, and `KPC_BRIDGE_POCKET_URL`. Regression coverage is in `tests/test_rc_production_200.py`.
+
+### Deployed services and configuration
+
+- `kayock-pocket-companion.service` (HTTP `:7474`) and `kayock-pocket-companion-tls.service` (HTTPS `:7475`) are enabled and active, v2.0.0, `inference_mode=remote-lan-only`, with `Restart=always`, `StartLimitIntervalSec=0`, and `EnvironmentFile=-.../data/kpc-ultra.env`.
+- `/api/model/status`: selected `als-bryce-q4km`, provider `llama_cpp`, host `Portable`, state `ready`, via `http://10.0.0.45:11435`.
+- Remote providers ollama/llama_cpp/voice/STT healthy; vision Qwen3-VL + tesseract healthy; `/api/config` has no token leakage.
+- Bridge auth verified fail-closed: no token `401`, wrong token `401`, right token `200`.
+- DB migration preserved existing data: integrity `ok`; devices 17, messages 168, facts 5, settings_kv 4, conversations 13 created for legacy messages, 0 unassigned legacy messages; original row hashes unchanged.
+
+### Homepage updates
+
+- FOXAI homepage `/opt/foxai-services/homepage/config/services.yaml`: Ultra primary, `Pocket Companion v1.4.1 (rollback)` entry, `Pocket Companion Ultra (Preview)` at `:7476`, 55 cards total; unrelated cards preserved; backup `services.yaml.bak-20261221-233047`; live `/api/services` reflects changes.
+- Command Center `~/Applications/Kayock-Command-Center-v1.1.0/config.json`: `pocket-companion` updated to Ultra, rollback and preview entries retained, 59 cards total; backup `.bak-20261221-233047`; live `/config.json` reflects changes.
+
+### Windows Samwise Bridge migration
+
+- Supervisor default Pocket URL changed from `:7476` preview to `:7475` production; backups created under `C:\Samwise-MCP-Bridge\backups\pocket-prod-cutover-20261221-232917` and `C:\Users\kayoc\AppData\Local\SamwiseBridgePocket\backup-prod-cutover-20261221-232917`.
+- Token and Father Fox LAN CA were unchanged (hashes already matched preview, now applied to live); permissions and approval grants preserved. Supervisor restarted through normal `stop.request`; `tunnel-client` and Bridge ready (`:8080/readyz` 200, ports 8080/8793 open); watchdog task Ready.
+- Verified from Windows with installed Bridge venv using protected CA/token against `https://10.0.0.202:7475`: health/status 200; missing/wrong token 401; supervisor live URL true and preview URL false.
+- Actual installed Windows Pocket adapter verified end-to-end with a paired live browser: health/status, transcript read/drain/replay, speak and duplicate suppression, completion, mid-playback stop, and no chat/microphone calls.
+
+### Production smoke and regression results
+
+- API smoke: health v2.0.0 `remote-lan-only`; model Bryce on Portable ready; Lab Readiness `chat`/`vision`/`render` read-only, `station_inference_used=false`, `station_inference_blocked=true`; vision healthy; synthetic reminder create/list/delete passed.
+- Browser smoke (fresh synthetic profile): typed chat reply from Bryce on Portable; PTT voice path (STT + Portable TTS); hands-free session with spoken stop; settings persistence; camera/gesture behavior including armed OK → transient vision; arcade games Eye Jump / Glow Pong / Echo Lights with zero network/inference calls.
+- Bridge browser smoke: pair/ready, reviewed transcript send → Bridge read → drain → replay, speak/duplicate/completion, long-line mid-playback stop, local disconnect, re-pair, closed-tab removal and expiry; all fail-closed checks passed. Playback evidence is headless Chromium audio events, not proof a human heard a physical speaker.
+- Windows adapter smoke: installed adapter from `C:\Samwise-MCP-Bridge\installation\src` using Windows-protected token/CA passed the checks above.
+- Cleanup: synthetic smoke devices/messages/conversations/settings/vision keys were removed. Post-cleanup hashes for original devices/messages/facts/settings match the pre-cutover baseline; integrity `ok`; counts restored to devices 17, messages 168, facts 5, settings_kv 4, conversations 13, reminders 0.
+- Regression: pytest suite and four Node JavaScript suites passed after final edits (see release report/run log).
+- **Not performed / deferred:** physical cold reboot, systemd boot ordering after reboot, persistent vision unit starting without a transient instance, Windows interactive logon startup after reboot, browser permission persistence after reboot, physical-device camera/mic/speaker checks, and hands-on physical speaker audibility. No machine was rebooted.
+
+### Rollback after cutover
+
+```bash
+# Code-only rollback (keeps messages/settings created after cutover)
+./scripts/rollback_looi_ultra.sh ~/Kayock-Pocket-Companion/backups/looi-ultra-20261221-232725
+# Full disaster restore including DB/config/env/certs (requires accepting loss of post-cutover data)
+KPC_RESTORE_DATA=1 ./scripts/rollback_looi_ultra.sh ~/Kayock-Pocket-Companion/backups/looi-ultra-pre-cutover-20261221-232703
+```
+
+The pre-cutover backup's code is v1.4.1 and includes `git_head.txt`; the release tag `v1.4.1` identifies the same code in git history. Rollback restores the pre-deploy systemd unit files/drop-ins when present.
