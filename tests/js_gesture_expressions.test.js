@@ -456,10 +456,42 @@ for (const c of ["eyeOpen", "eyeShape", "gazeX", "gazeY", "blinkRate", "breathRa
 ctx.calls.length = 0;
 assert.doesNotThrow(() => host.draw(), "Eyes Only draws with expression engine");
 assert.ok(ctx.calls.some((c) => c[0] === "rotate"), "tilt rotates the Eyes Only render");
-// Wink renders a closed side without throwing; host can detach the engine.
-faceEng.trigger("wink");
-for (let i = 0; i < 8; i++) host.update(0.03);
-assert.doesNotThrow(() => host.draw());
+// Rendered wink frames: before both eyes are full, at peak exactly one eye is
+// a full open eye and the other is a closed playful lid, and after the wink
+// both eyes are open again. This checks draw calls, not only state names.
+host.setEmotion("happiness", true);
+const winkEng = new E.ExpressionEngine({ preset: "normal" });
+winkEng.setSeed(11);
+host.setExpressionEngine(winkEng);
+host.setState("idle");
+host.update(0.03);
+const clipsIn = (list) => list.filter((x) => x[0] === "clip").length;
+const ellipsesIn = (list) => list.filter((x) => x[0] === "ellipse").length;
+ctx.calls.length = 0;
+host.draw();
+const beforeClips = clipsIn(ctx.calls);
+winkEng.trigger("wink");
+for (let i = 0; i < 12; i++) host.update(0.03);
+const wsnap = host.snapshot();
+ctx.calls.length = 0;
+host.draw();
+const peakCalls = ctx.calls.slice();
+const peakClips = clipsIn(peakCalls);
+const peakEllipses = ellipsesIn(peakCalls);
+assert.strictEqual(beforeClips, 2, "before wink both Eyes Only eyes render open");
+assert.ok(wsnap.expression.wink > 0.7, "wink envelope reaches a clear peak: " + wsnap.expression.wink);
+assert.strictEqual(wsnap.expression.winkSide, 1, "wink closes the chosen side");
+assert.strictEqual(wsnap.expression.reaction, "wink");
+assert.strictEqual(wsnap.expression.blink, 0, "natural blink is held during wink");
+assert.strictEqual(peakClips, 1, "rendered wink has exactly one full open eye");
+assert.ok(peakEllipses >= 4, "open eye still renders pupil and catchlights");
+for (let i = 0; i < 65; i++) host.update(0.03);
+const afterSnap = winkEng.snapshot();
+assert.notStrictEqual(afterSnap.reaction, "wink");
+assert.ok(afterSnap.wink < 0.12, "wink returns smoothly to normal: " + afterSnap.wink);
+ctx.calls.length = 0;
+host.draw();
+assert.strictEqual(clipsIn(ctx.calls), 2, "after wink both Eyes Only eyes render open again");
 host.setExpressionEngine(null);
 assert.strictEqual(host.snapshot().expression, null);
 assert.doesNotThrow(() => host.draw());

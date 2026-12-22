@@ -152,6 +152,15 @@
   let lastVisionContextKey = "";
   let keepPreview = false;
   let snapshotArmed = false;
+  let snapshotContinuous = false;
+  let gestureCapture = null;
+  let gestureCaptureSeq = 0;
+  let gestureBusy = false;
+  let gestureShotState = "off";
+  let gestureShotDetail = "";
+  let gestureRetryMode = "";
+  let gestureAudioCtx = null;
+  let shutterTimer = null;
 
   const snapshotBtn = el("button", { type: "button", text: "Snapshot", onclick: () => runLook("object") });
   const labelBtn = el("button", { type: "button", text: "Read label", onclick: () => runLook("label") });
@@ -174,10 +183,67 @@
   const armSnapshotBtn = el("button", {
     type: "button",
     id: "gestureArmBtn",
-    text: "Arm OK-sign snapshot",
+    text: "Arm one-shot OK snapshot",
     "aria-pressed": "false",
-    onclick: () => setSnapshotArmed(!snapshotArmed),
+    onclick: () => setSnapshotMode(snapshotArmed && !snapshotContinuous ? "off" : "one"),
   });
+  const continuousSnapshotBtn = el("button", {
+    type: "button",
+    id: "gestureContinuousBtn",
+    text: "Continuous OK snapshots: off",
+    "aria-pressed": "false",
+    onclick: () => setSnapshotMode(snapshotContinuous ? "off" : "continuous"),
+  });
+  const snapshotBanner = el("div", {
+    id: "gestureSnapshotBanner",
+    class: "ultra-snapshot-banner",
+    "data-mode": "off",
+    "aria-live": "polite",
+    text: "OK-SIGN SNAPSHOT: OFF — an OK sign does nothing.",
+  });
+  const snapshotThumbImg = el("img", {
+    id: "gestureSnapshotThumb",
+    class: "ultra-snapshot-thumb",
+    alt: "Frozen gesture snapshot thumbnail (memory only)",
+    hidden: true,
+  });
+  const snapshotThumbWrap = el("div", { id: "gestureSnapshotThumbWrap", class: "ultra-snapshot-thumb-wrap", hidden: true }, [
+    snapshotThumbImg,
+    el("div", { id: "gestureShutterFlash", class: "ultra-shutter-flash" }),
+  ]);
+  const snapshotStateBadge = el("div", {
+    id: "gestureSnapshotState",
+    class: "ultra-snapshot-state",
+    "data-state": "off",
+    text: "",
+  });
+  const snapshotNotice = el("div", { id: "gestureSnapshotNotice", class: "hint", text: "" });
+  const saveCaptureBtn = el("button", {
+    type: "button",
+    id: "gestureSaveCaptureBtn",
+    text: "Save capture…",
+    hidden: true,
+    onclick: () => saveGestureCapture(),
+  });
+  const retryCaptureBtn = el("button", {
+    type: "button",
+    id: "gestureRetryCaptureBtn",
+    text: "Retake snapshot",
+    hidden: true,
+    onclick: () => retryGestureCapture(),
+  });
+  const discardCaptureBtn = el("button", {
+    type: "button",
+    id: "gestureDiscardCaptureBtn",
+    text: "Discard capture",
+    hidden: true,
+    onclick: () => discardGestureCapture(),
+  });
+  const snapshotFeedback = el("div", { id: "gestureSnapshotFeedback", class: "ultra-snapshot-feedback", hidden: true }, [
+    snapshotThumbWrap,
+    el("div", { class: "ultra-snapshot-meta" }, [snapshotStateBadge, snapshotNotice]),
+    el("div", { class: "ultra-row" }, [saveCaptureBtn, retryCaptureBtn, discardCaptureBtn]),
+  ]);
   const resumeSpeechBtn = el("button", {
     type: "button",
     id: "resumeSpeechBtn",
@@ -214,9 +280,11 @@
   });
   const gestureSection = el("div", { class: "ultra-sub", "aria-label": "Local gestures and attention" }, [
     el("h4", { text: "Local gestures & attention" }),
+    snapshotBanner,
     gestureStatus,
     gestureAttention,
-    el("div", { class: "ultra-row" }, [armSnapshotBtn, resumeSpeechBtn, gesturesToggleBtn]),
+    el("div", { class: "ultra-row" }, [armSnapshotBtn, continuousSnapshotBtn, resumeSpeechBtn, gesturesToggleBtn]),
+    snapshotFeedback,
   ]);
   const keepChk = el("input", { id: "keepPreview", type: "checkbox" });
   keepChk.addEventListener("change", () => {
@@ -236,29 +304,186 @@
   secLook.appendChild(
     el("p", {
       class: "hint",
-      text: "Snapshots are sent to the local Portable vision worker and not stored (frame not saved). Opt-in gesture actions: open-palm wave → wave back; thumbs up → celebrate; thumbs down → disappointed; victory → wink; raised finger → pause speech; OK sign → snapshot only when armed above. Hand positions only. No stranger identification. Never turns the camera on by itself.",
+      text: "Snapshots are sent to the local Portable vision worker and not stored (frame not saved). Opt-in gesture actions: open-palm wave → wave back; thumbs up → celebrate; thumbs down → disappointed; victory → wink; raised finger → pause speech; OK sign → capture the current frame only when one-shot or continuous snapshot mode is armed above. Captures stay transient in memory unless you tap Save capture. Camera off ends both modes. Hand positions only. No stranger identification. Never turns the camera on by itself.",
     })
   );
   secLook.appendChild(buildLookExtras());
 
+  function cameraLiveForSnapshot() {
+    try {
+      return !!(K.settings && K.settings.cameraEnabled && K.presence && K.presence.hasLiveVideo && K.presence.hasLiveVideo());
+    } catch {
+      return false;
+    }
+  }
+  function snapshotModeName() {
+    return snapshotArmed ? (snapshotContinuous ? "continuous" : "one") : "off";
+  }
+  function updateSnapshotControls() {
+    const has = !!gestureCapture;
+    if (snapshotFeedback) snapshotFeedback.hidden = !(gestureShotState !== "off" || has);
+    if (snapshotStateBadge) snapshotStateBadge.dataset.state = gestureShotState;
+    if (snapshotThumbWrap) snapshotThumbWrap.hidden = !has;
+    if (snapshotThumbImg) snapshotThumbImg.hidden = !has;
+    if (saveCaptureBtn) saveCaptureBtn.hidden = !has;
+    if (discardCaptureBtn) discardCaptureBtn.hidden = !has;
+    if (retryCaptureBtn) {
+      const showRetry =
+        has && ((gestureShotState === "completed" && gestureRetryMode === "capture") ||
+          (gestureShotState === "failed" && gestureRetryMode === "upload"));
+      retryCaptureBtn.hidden = !showRetry;
+      retryCaptureBtn.textContent =
+        gestureShotState === "failed" ? "Retry sending captured frame" : "Retake snapshot";
+    }
+  }
+  function setGestureShotState(state, text, notice) {
+    gestureShotState = state || "off";
+    gestureShotDetail = text || "";
+    if (snapshotStateBadge) {
+      snapshotStateBadge.dataset.state = gestureShotState;
+      snapshotStateBadge.textContent = gestureShotDetail;
+    }
+    if (snapshotNotice && notice != null) snapshotNotice.textContent = notice;
+    updateSnapshotControls();
+  }
+  function clearGestureCapture() {
+    gestureCapture = null;
+    gestureRetryMode = "";
+    gestureShotState = "off";
+    gestureShotDetail = "";
+    clearTimeout(shutterTimer);
+    shutterTimer = null;
+    if (snapshotThumbImg) {
+      snapshotThumbImg.removeAttribute("src");
+      snapshotThumbImg.hidden = true;
+    }
+    if (snapshotThumbWrap) {
+      snapshotThumbWrap.hidden = true;
+      snapshotThumbWrap.classList.remove("firing");
+    }
+    if (snapshotStateBadge) {
+      snapshotStateBadge.dataset.state = "off";
+      snapshotStateBadge.textContent = "";
+    }
+    if (snapshotNotice) snapshotNotice.textContent = "";
+    updateSnapshotControls();
+  }
   function updateArmUi() {
-    armSnapshotBtn.textContent = snapshotArmed ? "Disarm OK snapshot" : "Arm OK-sign snapshot";
-    armSnapshotBtn.setAttribute("aria-pressed", snapshotArmed ? "true" : "false");
-    armSnapshotBtn.classList.toggle("danger", snapshotArmed);
+    const mode = snapshotModeName();
+    if (snapshotBanner) {
+      snapshotBanner.dataset.mode = mode;
+      snapshotBanner.classList.toggle("armed", mode !== "off");
+      snapshotBanner.classList.toggle("continuous", mode === "continuous");
+      snapshotBanner.textContent =
+        mode === "continuous"
+          ? "OK-SIGN SNAPSHOT: CONTINUOUS ON — each OK sign after release captures one frame until camera off or toggle off."
+          : mode === "one"
+            ? "OK-SIGN SNAPSHOT: ONE-SHOT ARMED — the next OK sign captures one frame."
+            : "OK-SIGN SNAPSHOT: OFF — an OK sign does nothing.";
+    }
+    if (armSnapshotBtn) {
+      armSnapshotBtn.textContent = mode === "one" ? "Disarm one-shot OK snapshot" : "Arm one-shot OK snapshot";
+      armSnapshotBtn.setAttribute("aria-pressed", mode === "one" ? "true" : "false");
+      armSnapshotBtn.classList.toggle("danger", mode === "one");
+    }
+    if (continuousSnapshotBtn) {
+      continuousSnapshotBtn.textContent = "Continuous OK snapshots: " + (snapshotContinuous ? "on" : "off");
+      continuousSnapshotBtn.setAttribute("aria-pressed", snapshotContinuous ? "true" : "false");
+      continuousSnapshotBtn.classList.toggle("danger", snapshotContinuous);
+    }
+    updateSnapshotControls();
+  }
+  function setSnapshotMode(mode) {
+    const m = mode === "continuous" ? "continuous" : mode === "one" ? "one" : "off";
+    if (m !== "off" && !cameraLiveForSnapshot()) {
+      setLookState("Turn Camera on before arming OK-sign snapshots.");
+      setStatusSafe("Turn Camera on first");
+      return false;
+    }
+    ensureShutterAudio();
+    snapshotArmed = m !== "off";
+    snapshotContinuous = m === "continuous";
+    updateArmUi();
+    if (m === "continuous") {
+      setLookState("Continuous OK snapshots armed for this camera session — show OK, lower your hand, then show OK again. Captures stay transient unless you tap Save capture. Camera off ends this mode.");
+      setStatusSafe("Continuous OK snapshots armed");
+    } else if (m === "one") {
+      setLookState("One-shot OK snapshot armed — show an OK sign to capture the current frame immediately. The frame is transient and saved only if you choose Save capture.");
+      setStatusSafe("One-shot OK snapshot armed");
+    } else {
+      setLookState("OK-sign snapshot off — an OK sign does nothing and takes no capture.");
+      setStatusSafe("OK-sign snapshot off");
+    }
+    return true;
   }
   function setSnapshotArmed(on) {
-    snapshotArmed = !!on;
+    return setSnapshotMode(on ? "one" : "off");
+  }
+  function endGestureSnapshotModes(reason) {
+    const was = snapshotArmed || snapshotContinuous;
+    snapshotArmed = false;
+    snapshotContinuous = false;
+    if (!gestureBusy) clearGestureCapture();
     updateArmUi();
-    if (snapshotArmed) {
-      setLookState("OK-sign snapshot armed — show an OK sign in the camera to send one explicitly requested frame to Portable vision. The frame is not saved.");
-      setStatusSafe("OK-sign snapshot armed");
-    } else {
-      setLookState("OK-sign snapshot disarmed — OK sign will do nothing.");
-      setStatusSafe("OK-sign snapshot disarmed");
+    if (was && reason === "camera_off") {
+      setLookState("Camera off — gesture snapshot modes ended and transient capture cleared.");
+    }
+    return was;
+  }
+  function ensureShutterAudio() {
+    try {
+      if (gestureAudioCtx) {
+        if (gestureAudioCtx.state === "suspended" && gestureAudioCtx.resume) {
+          Promise.resolve(gestureAudioCtx.resume()).catch(() => {});
+        }
+        return gestureAudioCtx;
+      }
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      gestureAudioCtx = new AC();
+      if (gestureAudioCtx.state === "suspended" && gestureAudioCtx.resume) {
+        Promise.resolve(gestureAudioCtx.resume()).catch(() => {});
+      }
+      return gestureAudioCtx;
+    } catch {
+      return null;
+    }
+  }
+  function playShutterCue() {
+    // Audible local shutter cue: two short filtered-style noise clicks, no file or network.
+    const ctx = ensureShutterAudio();
+    if (!ctx) return false;
+    try {
+      const t = ctx.currentTime + 0.005;
+      const dur = 0.055;
+      const buffer = ctx.createBuffer(1, Math.max(1, Math.ceil(ctx.sampleRate * dur)), ctx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < data.length; i++) {
+        const k = i / data.length;
+        data[i] = (Math.random() * 2 - 1) * Math.pow(1 - k, 2.4);
+      }
+      for (const [offset, gainValue, rate] of [[0, 0.22, 1], [0.07, 0.13, 0.78]]) {
+        const src = ctx.createBufferSource();
+        src.buffer = buffer;
+        if (src.playbackRate) src.playbackRate.value = rate;
+        const gain = ctx.createGain();
+        gain.gain.value = gainValue;
+        src.connect(gain);
+        gain.connect(ctx.destination);
+        src.start(t + offset);
+        src.stop(t + offset + dur + 0.02);
+      }
+      return true;
+    } catch {
+      return false;
     }
   }
   function refreshGestureUiState() {
     const g = K.gestures;
+    const camPref = !!(K.settings && K.settings.cameraEnabled);
+    if (!camPref && (snapshotArmed || snapshotContinuous)) {
+      endGestureSnapshotModes("camera_off");
+    }
     if (gestureStatus) {
       gestureStatus.textContent =
         g && g.statusText ? g.statusText() : "Gestures: camera off — gestures wait for explicit Camera on.";
@@ -291,19 +516,271 @@
       }
     }
     if (d.action === "snapshot_focus" || d.gesture === "ok") {
-      if (!d.armedForSnapshot || !snapshotArmed) {
-        setLookState("OK sign recognized — snapshot is not armed. Tap Arm OK-sign snapshot first.");
-        lookResult.textContent = "OK sign recognized. No snapshot was taken because gesture snapshots are not armed.";
+      if (!(d.armedForSnapshot && snapshotArmed)) {
+        setLookState("OK sign recognized — snapshot mode is off. No capture was taken or sent.");
+        lookResult.textContent = "OK sign recognized. No snapshot was captured or sent because gesture snapshots are not armed.";
+        if (snapshotNotice && gestureShotState !== "off") {
+          snapshotNotice.textContent = "New OK sign ignored — snapshot mode is OFF. No new capture was taken.";
+        }
         refreshGestureUiState();
         return;
       }
-      snapshotArmed = false;
-      updateArmUi();
+      if (gestureBusy) {
+        setLookState("Portable is busy with the captured frame — no duplicate capture or upload was taken. Release your hand and wait for completion.");
+        setStatusSafe("Snapshot busy — captured frame already in progress");
+        refreshGestureUiState();
+        return;
+      }
       if (!lookQuestion.value.trim()) lookQuestion.value = "Gesture-requested snapshot: what is this?";
-      setLookState("OK sign accepted — taking one explicitly requested snapshot (frame is not saved)…");
-      runLook("object", { holdCamera: true, gestureSnapshot: true });
+      captureGestureShot({ oneShot: !snapshotContinuous, simulated: !!d.simulated });
     }
     refreshGestureUiState();
+  }
+
+  // Freeze the current camera frame synchronously at the gesture moment.
+  // The same canvas supplies the thumbnail, optional explicit download, and the
+  // single upload blob, so lowering the hand cannot change what is analyzed.
+  function freezeCameraFrame() {
+    const cam = document.getElementById("camera");
+    if (!cam || !cam.videoWidth || !cam.videoHeight || (typeof cam.readyState === "number" && cam.readyState < 2)) return null;
+    try {
+      const canvas = document.createElement("canvas");
+      const maxW = 1024;
+      const scale = Math.min(1, maxW / Math.max(cam.videoWidth, cam.videoHeight));
+      canvas.width = Math.max(1, Math.round(cam.videoWidth * scale));
+      canvas.height = Math.max(1, Math.round(cam.videoHeight * scale));
+      const ctx = canvas.getContext("2d");
+      ctx.drawImage(cam, 0, 0, canvas.width, canvas.height);
+      const dataUrl = canvas.toDataURL("image/jpeg", 0.72);
+      const blobPromise = new Promise((resolve) => {
+        try { canvas.toBlob(resolve, "image/jpeg", 0.86); } catch { resolve(null); }
+      });
+      return {
+        id: ++gestureCaptureSeq,
+        capturedAt: Date.now(),
+        width: canvas.width,
+        height: canvas.height,
+        dataUrl,
+        blobPromise,
+      };
+    } catch {
+      return null;
+    }
+  }
+  function showCaptureThumb(frozen) {
+    if (snapshotThumbImg) {
+      snapshotThumbImg.src = frozen.dataUrl;
+      snapshotThumbImg.hidden = false;
+    }
+    if (snapshotThumbWrap) {
+      snapshotThumbWrap.hidden = false;
+      snapshotThumbWrap.classList.remove("firing");
+      void snapshotThumbWrap.offsetWidth;
+      snapshotThumbWrap.classList.add("firing");
+      clearTimeout(shutterTimer);
+      shutterTimer = setTimeout(() => {
+        try { snapshotThumbWrap.classList.remove("firing"); } catch {}
+      }, 300);
+    }
+  }
+  function captureGestureShot(opts = {}) {
+    if (gestureBusy) return false;
+    const frozen = freezeCameraFrame();
+    if (!frozen) {
+      setGestureShotState("failed", "FAILED — camera frame not ready; no capture was taken.", "No frame was captured or sent.");
+      setLookState("Camera frame not ready — no snapshot was captured.");
+      setStatusSafe("Gesture snapshot not captured");
+      return false;
+    }
+    gestureCapture = frozen;
+    gestureRetryMode = "";
+    showCaptureThumb(frozen);
+    const cue = playShutterCue();
+    setGestureShotState(
+      "captured",
+      "CAPTURED — frame frozen in memory",
+      "Current frame captured before the hand lowers. Portable vision next."
+    );
+    if (opts.oneShot) {
+      snapshotArmed = false;
+      snapshotContinuous = false;
+      updateArmUi();
+    } else {
+      updateSnapshotControls();
+    }
+    setLookState("Captured your clear frame — frozen in memory while Portable processes it.");
+    setStatusSafe("Gesture snapshot captured");
+    try {
+      window.dispatchEvent(new CustomEvent("kpc-gesture-shutter", {
+        detail: {
+          captureId: frozen.id,
+          capturedAt: frozen.capturedAt,
+          width: frozen.width,
+          height: frozen.height,
+          hasThumbnail: !!frozen.dataUrl,
+          audibleCue: !!cue,
+          simulated: !!opts.simulated,
+        },
+      }));
+    } catch {}
+    submitGestureCapture(frozen, opts);
+    return true;
+  }
+  async function visionWorkerBusy() {
+    try {
+      const st = await uapi("/api/vision/status");
+      const max = Math.max(1, Number(st && st.max_concurrent) || 1);
+      const active = Number(st && st.active_jobs) || 0;
+      return active >= max;
+    } catch {
+      return false;
+    }
+  }
+  async function submitGestureCapture(frozen, opts = {}) {
+    if (!frozen || gestureBusy) return;
+    gestureBusy = true;
+    updateSnapshotControls();
+    const simulated = !!(opts && opts.simulated);
+    try {
+      const blob = await frozen.blobPromise;
+      if (!blob) throw new Error("Could not encode the captured frame.");
+      const q = lookQuestion.value.trim() || "Gesture-requested snapshot: what is this?";
+      // Wait without submitting duplicates if Portable is already busy.
+      let waited = 0;
+      while (waited < 90) {
+        if (!(await visionWorkerBusy())) break;
+        setGestureShotState(
+          "waiting",
+          "WAITING FOR PORTABLE — frame held in memory; no duplicate sent.",
+          "Another vision job is running. Your captured frame is preserved; it will be sent once Portable is free."
+        );
+        setLookState("Portable is busy — captured frame held in memory. Waiting without sending duplicates…");
+        await sleep(900);
+        waited += 0.9;
+      }
+      if (gestureCapture !== frozen) return;
+      setGestureShotState(
+        "analyzing",
+        "ANALYZING — Portable vision is reading the captured frame",
+        "One request sent with this exact frozen frame."
+      );
+      setLookState("Analyzing your captured frame on Portable…");
+      let r = null;
+      let busyRetries = 0;
+      while (true) {
+        try {
+          r = await sendFrame(blob, { question: q, mode: "object", source: "camera" });
+          break;
+        } catch (e) {
+          const busy = !!(e && (e.status === 429 || (e.body && e.body.error === "vision_busy")));
+          if (busy && busyRetries < 3) {
+            busyRetries++;
+            setGestureShotState(
+              "waiting",
+              "WAITING FOR PORTABLE — frame held in memory; retrying the same frame.",
+              "Portable reported busy. No duplicate was sent; retrying the same captured frame after a short wait."
+            );
+            await sleep(1200);
+            continue;
+          }
+          throw e;
+        }
+      }
+      renderVisionResult(r);
+      setGestureShotState(
+        "completed",
+        r.blurry ? "COMPLETED — analyzed, but the captured frame looks blurry" : "COMPLETED — description ready",
+        r.blurry
+          ? "The captured frame looks blurry or dim. Tap Retake snapshot for a clearer capture."
+          : "Description ready and spoken. Frame stays transient unless you tap Save capture."
+      );
+      gestureRetryMode = r.blurry ? "capture" : "";
+      try { speak(r.answer); } catch {}
+      setLookState(
+        r.blurry
+          ? "Captured frame analyzed — image looks blurry. Retake for a clearer read."
+          : "Captured frame analyzed — description ready and spoken."
+      );
+      setStatusSafe(r.blurry ? "Gesture snapshot completed — blurry; retake available" : "Gesture snapshot completed");
+      updateSnapshotControls();
+      try {
+        window.dispatchEvent(new CustomEvent("kpc-gesture-snapshot", {
+          detail: { state: "completed", blurry: !!r.blurry, simulated },
+        }));
+      } catch {}
+    } catch (e) {
+      const detail = e && e.body && e.body.detail;
+      const msg =
+        (detail && typeof detail === "object" ? detail.detail || detail.error : detail) ||
+        (e && e.message) || String(e);
+      lookResult.textContent =
+        "Gesture snapshot failed: " + msg +
+        "\nThe captured frame is still held in memory. Tap Retry sending captured frame, or discard it.";
+      setGestureShotState(
+        "failed",
+        "FAILED — snapshot could not be analyzed",
+        msg + " The captured frame is preserved for retry; no duplicate was sent automatically."
+      );
+      gestureRetryMode = gestureCapture ? "upload" : "";
+      setLookState("Snapshot failed — captured frame held for retry.");
+      try { K.face.setEmotion("sadness"); } catch {}
+      setStatusSafe("Gesture snapshot failed");
+      updateSnapshotControls();
+      try {
+        window.dispatchEvent(new CustomEvent("kpc-gesture-snapshot", {
+          detail: { state: "failed", error: String(msg), simulated },
+        }));
+      } catch {}
+    } finally {
+      gestureBusy = false;
+      updateSnapshotControls();
+    }
+  }
+  function retryGestureCapture() {
+    if (gestureBusy) {
+      setLookState("Portable is still working — wait for this captured frame to finish.");
+      return;
+    }
+    if (gestureRetryMode === "upload" && gestureCapture) {
+      gestureRetryMode = "";
+      setGestureShotState("waiting", "WAITING FOR PORTABLE — retrying the same captured frame", "Retrying the preserved captured frame; no new frame was captured.");
+      submitGestureCapture(gestureCapture, {});
+      return;
+    }
+    if (gestureRetryMode === "capture") {
+      if (!cameraLiveForSnapshot()) {
+        setLookState("Turn Camera on to retake the snapshot.");
+        return;
+      }
+      captureGestureShot({ oneShot: false });
+      return;
+    }
+    setLookState("No retry is pending for the current snapshot.");
+  }
+  function saveGestureCapture() {
+    if (!gestureCapture || !gestureCapture.dataUrl) return;
+    try {
+      const a = document.createElement("a");
+      const stamp = new Date(gestureCapture.capturedAt).toISOString().replace(/[:.]/g, "-");
+      a.href = gestureCapture.dataUrl;
+      a.download = "pocket-snapshot-" + stamp + ".jpg";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setLookState("Capture saved by your explicit choice (download). No server copy was made.");
+      setStatusSafe("Capture saved");
+    } catch (e) {
+      setLookState("Could not save capture: " + (e.message || e));
+    }
+  }
+  function discardGestureCapture() {
+    if (gestureBusy) {
+      setLookState("Wait for Portable to finish before discarding this capture.");
+      return;
+    }
+    clearGestureCapture();
+    setLookState("Transient capture discarded from memory.");
+    setStatusSafe("Capture discarded");
   }
   window.addEventListener("kpc-gesture-status", (ev) => {
     if (gestureStatus && ev && ev.detail && ev.detail.text) gestureStatus.textContent = ev.detail.text;
@@ -387,10 +864,7 @@
     camPreview.srcObject = null;
     camPreview.hidden = true;
     stopGestureWatcher();
-    if (snapshotArmed) {
-      snapshotArmed = false;
-      updateArmUi();
-    }
+    endGestureSnapshotModes("camera_off");
     refreshGestureUiState();
     setLookState(screenStream ? "Screen sharing (camera off)." : "Camera off. Voice and text still work.");
   }
@@ -1526,10 +2000,7 @@
       // hardware and resumes gesture sampling on visibilitychange.
       if (screenStream) stopScreenShareOnly();
       if (K.gestures && K.gestures.stats && K.gestures.stats().wantActive) K.gestures.pause("tab_hidden");
-      if (snapshotArmed) {
-        snapshotArmed = false;
-        updateArmUi();
-      }
+      endGestureSnapshotModes("tab_hidden");
       if (cameraOn && !liveMode) {
         camPreview.srcObject = null;
         camPreview.hidden = true;
@@ -1549,7 +2020,21 @@
     startGameUi,
     startWaveGame,
     snapshotArmed: () => snapshotArmed,
+    snapshotContinuous: () => snapshotContinuous,
+    snapshotMode: snapshotModeName,
+    setSnapshotMode,
     setSnapshotArmed,
+    endSnapshotModes: endGestureSnapshotModes,
+    snapshotState: () => ({
+      mode: snapshotModeName(),
+      armed: snapshotArmed,
+      continuous: snapshotContinuous,
+      busy: gestureBusy,
+      state: gestureShotState,
+      detail: gestureShotDetail,
+      hasCapture: !!gestureCapture,
+      retryMode: gestureRetryMode,
+    }),
     version: "2.0.0",
   };
 })();

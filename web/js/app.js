@@ -661,8 +661,8 @@
       } else status = "Raised finger — shh (no speech playing).";
     } else if (action === "snapshot_focus") {
       status = armedForSnapshot
-        ? "OK sign — taking the requested snapshot (frame is not saved)."
-        : "OK sign — snapshot is not armed. Arm OK-sign snapshot in Look first.";
+        ? "OK sign — snapshot requested (capture happens in Look, frame is not saved)."
+        : "OK sign — snapshot mode is off; no capture was taken.";
     } else if (action === "wave_back") status = "Open-palm wave — waving back.";
     else if (action === "celebrate") status = "Thumbs up — celebrating.";
     else if (action === "disappointed") status = "Thumbs down — looking disappointed.";
@@ -1428,6 +1428,11 @@
         updateDiag({ refreshStt: false });
       });
     } else {
+      try {
+        if (window.KPCUltra && typeof window.KPCUltra.endSnapshotModes === "function") {
+          window.KPCUltra.endSnapshotModes("camera_off");
+        }
+      } catch {}
       if (gestureController) gestureController.stop("camera_off");
       if (expressions) expressions.clearHandAttention();
       presence.stop();

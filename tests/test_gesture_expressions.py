@@ -20,10 +20,10 @@ def test_new_modules_exist_and_are_wired_in_cache_busted_pages():
     settings = _read("web/settings.html")
     for src in ("expression-engine.js", "gesture-engine.js"):
         assert (ROOT / "web" / "js" / src).exists()
-        assert f'src="/js/{src}?v=2.0.0-gestures2"' in index
+        assert f'src="/js/{src}?v=2.0.0-gestures3"' in index
     assert index.index("expression-engine.js") < index.index("app.js")
     assert index.index("gesture-engine.js") < index.index("app.js")
-    assert 'src="/js/expression-engine.js?v=2.0.0-gestures2"' in settings
+    assert 'src="/js/expression-engine.js?v=2.0.0-gestures3"' in settings
     # Service-worker cache prefix contract stays intact for existing tests.
     assert 'CACHE = "kpc-shell-v2.0.0"' in _read("web/sw.js")
 
@@ -108,14 +108,36 @@ def test_ui_wiring_for_look_gallery_attention_and_snapshot_arming():
     # Old cover/wave heuristic watcher is retired (no accidental snapshots).
     assert "look closer — taking a snapshot" not in ultra
     assert "hold your hand close" not in ultra
-    assert "snapshotArmed" in ultra
-    assert "Arm OK-sign snapshot" in ultra and "Disarm OK snapshot" in ultra
+    assert "snapshotArmed" in ultra and "snapshotContinuous" in ultra
+    assert "Arm one-shot OK snapshot" in ultra and "Continuous OK snapshots" in ultra
     assert "Resume speech" in ultra
     assert "handVisible" in ultra and "position only, no identity" in ultra
-    # OK must be armed before snapshot; disarms after one use.
-    assert "armedForSnapshot" in ultra and "snapshotArmed = false" in ultra
-    assert "runLook(\"object\", { holdCamera: true, gestureSnapshot: true })" in ultra
+    # OK is armed in one-shot or continuous mode with visible feedback states.
+    for token in (
+        "armedForSnapshot",
+        "freezeCameraFrame",
+        "blobPromise",
+        "playShutterCue",
+        "kpc-gesture-shutter",
+        "CAPTURED — frame frozen in memory",
+        "WAITING FOR PORTABLE",
+        "ANALYZING — Portable vision",
+        "COMPLETED — description ready",
+        "FAILED — snapshot could not be analyzed",
+        "Retake snapshot",
+        "Retry sending captured frame",
+        "Save capture",
+        "Discard capture",
+        "gestureSnapshotBanner",
+        "setSnapshotMode",
+        "endGestureSnapshotModes",
+    ):
+        assert token in ultra, token
+    # The capture happens at the gesture event, not after an async runLook.
+    assert "runLook(\"object\", { holdCamera: true, gestureSnapshot: true })" not in ultra
+    assert "submitGestureCapture(frozen" in ultra
     assert "KPCUltra" in ultra and "snapshotArmed: () => snapshotArmed" in ultra
+    assert "KPCUltra.endSnapshotModes" in app
     # Settings preset controls + reaction gallery + cameraGestures toggle.
     for option in ('value="off"', 'value="subtle"', 'value="normal"', 'value="lively"'):
         assert option in settings

@@ -778,6 +778,27 @@ a.back {
 }
 .ultra-drawer button[data-on="1"], #controls button[data-on="1"] { border-color: var(--accent-2); color: var(--accent-2); }
 .ultra-state { padding: 8px 10px; border-radius: 8px; background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.1); margin-bottom: 6px; font-size: 12px; }
+.ultra-snapshot-banner { padding: 10px 11px; border-radius: 9px; margin: 6px 0; font-size: 12px; font-weight: 700; line-height: 1.35; letter-spacing: 0.015em; background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.16); color: #b9c8dc; }
+.ultra-snapshot-banner.armed { background: rgba(255, 196, 107, 0.16); border-color: rgba(255, 196, 107, 0.8); color: #ffe6bd; box-shadow: inset 0 0 0 1px rgba(255, 196, 107, 0.18); }
+.ultra-snapshot-banner.continuous { background: rgba(107, 230, 221, 0.14); border-color: rgba(107, 230, 221, 0.75); color: #d9fffb; }
+.ultra-snapshot-feedback { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-start; margin: 8px 0; padding: 8px; border-radius: 10px; background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.12); }
+.ultra-snapshot-feedback[hidden] { display: none; }
+.ultra-snapshot-thumb-wrap { position: relative; width: 132px; height: 99px; flex: 0 0 auto; border-radius: 8px; overflow: hidden; background: #000; border: 1px solid rgba(255, 255, 255, 0.25); }
+.ultra-snapshot-thumb-wrap[hidden] { display: none; }
+.ultra-snapshot-thumb { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ultra-snapshot-thumb[hidden] { display: none; }
+.ultra-shutter-flash { position: absolute; inset: 0; background: #fff; opacity: 0; pointer-events: none; }
+.ultra-snapshot-thumb-wrap.firing { animation: kpcShutterPulse 0.3s ease-out; }
+.ultra-snapshot-thumb-wrap.firing .ultra-shutter-flash { animation: kpcShutterFlash 0.3s ease-out; }
+@keyframes kpcShutterFlash { 0% { opacity: 0.85; } 35% { opacity: 0.25; } 100% { opacity: 0; } }
+@keyframes kpcShutterPulse { 0% { transform: scale(0.96); box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.75); } 100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(255, 255, 255, 0); } }
+.ultra-snapshot-meta { flex: 1 1 160px; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.ultra-snapshot-state { font-size: 12px; font-weight: 700; padding: 6px 8px; border-radius: 7px; background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.14); color: #dff4ff; }
+.ultra-snapshot-state[data-state="captured"] { border-color: rgba(255, 255, 255, 0.55); background: rgba(255, 255, 255, 0.12); color: #fff; }
+.ultra-snapshot-state[data-state="waiting"] { border-color: rgba(255, 196, 107, 0.7); background: rgba(255, 196, 107, 0.15); color: #ffe6bd; }
+.ultra-snapshot-state[data-state="analyzing"] { border-color: rgba(107, 230, 221, 0.7); background: rgba(107, 230, 221, 0.14); color: #d9fffb; }
+.ultra-snapshot-state[data-state="completed"] { border-color: rgba(141, 255, 181, 0.65); background: rgba(141, 255, 181, 0.12); color: #dcffe8; }
+.ultra-snapshot-state[data-state="failed"] { border-color: rgba(255, 110, 130, 0.7); background: rgba(255, 110, 130, 0.14); color: #ffd7dd; }
 .ultra-result { white-space: pre-wrap; word-break: break-word; background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(255, 255, 255, 0.1); border-radius: 8px; padding: 8px 10px; margin: 6px 0; font-size: 12px; line-height: 1.45; }
 .ultra-result:empty { display: none; }
 .ultra-previews { display: flex; gap: 6px; flex-wrap: wrap; }

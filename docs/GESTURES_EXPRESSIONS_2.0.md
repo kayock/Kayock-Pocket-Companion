@@ -67,6 +67,84 @@ provider's engine profile from its `/voices` list (for example
 Live routes that accept the voice directly are untouched; live was not
 restarted or modified.
 
+## Update — real wink and instant OK snapshot
+
+Eric's physical camera test confirmed OK was recognized, but found the
+snapshot experience confusing and reported the victory sign looked like a
+blink instead of a wink. This update addresses both.
+
+### Real wink
+
+- Victory now triggers a longer, playful wink (1.5 s with a 150 ms rise and
+  smooth 430 ms return). During the wink, natural blinks and happy-arc
+  substitution are suppressed so the other eye stays open with its pupil and
+  catchlights visible. The closed eye renders as a bright upturned lid with a
+  lash tick, plus a slight joyful tilt and sparkles.
+- Verified from rendered output, not state names only: Node draw-call checks
+  confirm two full eyes before, exactly one full eye plus one closed lid at
+  peak, and two full eyes after. Browser pixel checks on the real Eyes Only
+  canvas showed the right eye dropping from 58,564 to 13,554 bright pixels at
+  peak while the left stayed at 68,034; both returned above 68,800 after.
+  The captured peak frame is in `/tmp/kpc-wink-peak-browser.png` during checks.
+
+### Instant OK snapshot
+
+- The current camera frame is frozen synchronously when an armed OK is
+  recognized, before the hand lowers. That same canvas supplies the frozen
+  thumbnail, optional explicit download, and the upload blob used for the one
+  Portable request.
+- Feedback states are visible and distinct: `CAPTURED`, `WAITING FOR
+  PORTABLE`, `ANALYZING`, `COMPLETED`, and `FAILED`. A shutter flash/pulse and
+  a local WebAudio shutter click fire only on a real capture. An unarmed OK
+  never shows a capture, plays the shutter, makes a thumbnail, or calls vision.
+- Look now has a conspicuous armed banner, a one-shot arm/disarm button, and
+  an explicitly enabled continuous mode for the current camera session.
+  One-shot disarms after one capture. Continuous stays armed after each
+  capture; the gesture gate still requires hand release before the next
+  trigger. Camera off (including hidden-tab release) ends both modes and
+  clears transient capture memory.
+- If `/api/vision/status` reports Portable busy, the UI shows waiting and does
+  not send a duplicate request. A second OK while a capture is in progress is
+  ignored with a no-duplicate message. Busy 429 responses retry the same frozen
+  frame, never a new capture.
+- The captured frame is used for the vision request, not a later live frame.
+  A delayed-worker browser fixture proved this: the camera was changed from
+  red to blue immediately after the simulated OK, yet the uploaded blob and
+  frozen thumbnail averaged red. A retry-upload after failure also reused the
+  preserved cyan frame after the camera changed to magenta.
+- Blurry results show `COMPLETED` with a warning and a clear `Retake snapshot`
+  button that captures a fresh frame. Failed uploads show `FAILED` and `Retry
+  sending captured frame` using the preserved frame. `Save capture…` is the
+  only explicit save path (browser download); otherwise captures stay in
+  memory and `Discard capture` clears them.
+
+### Update verification
+
+- Full pytest: **137 passed**; all four Node test files passed, including the
+  rendered wink draw-call checks.
+- Dedicated preview browser harness passed with zero errors. It covered:
+  rendered wink pixels, unarmed OK, one-shot delayed-worker exact frame,
+  frozen thumbnail, shutter events/audio starts, explicit save, discard,
+  blurry retake, failed retry on the same frame, busy waiting without
+  duplicates, continuous mode two captures, camera off ending both modes and
+  clearing memory, desktop and phone layouts with no overflow.
+- Existing gesture preview harness passed again against real Portable vision,
+  covering all six gesture actions, repeat/release gating, false positives,
+  low light, missing/shutoff camera, speech pause/resume, attention, hidden
+  tab, settings gallery, and layouts.
+- Spoken Stop, hands-free, Pocket bridge and Look preview rechecks passed.
+
+### Real camera vs simulated gestures on this update
+
+- **Eric's physical test (reported):** real hand gestures were recognized,
+  including OK; OK itself worked, but the snapshot UX was confusing and the
+  peace sign appeared as a blink. Those findings drove this update.
+- **Real camera smoke on this update:** the NexiGo webcam session opened one\n  live track at 7.1 fps, correctly waited in low light with zero gesture\n  triggers and zero uploads, and clicking Cam off ended the track and kept\n  snapshot mode off. No physical hand gesture was performed in this smoke run.\n- **Simulated/fixture tests:** all six gesture triggers, the delayed vision
+  worker, controlled camera color changes, busy worker, blurry capture, failed
+  upload, continuous mode, and wink pixel frames were driven by fixtures and
+  browser simulation. A fresh physical hand-gesture pass by Eric is still the
+  right final check for the new wink and instant snapshot feel.
+
 ## Verification — preview only
 
 All checks ran against `https://10.0.0.202:7476/` with the preview service
@@ -170,13 +248,21 @@ physical hand gesture; use the checklist below with Eric's hand in good light.
    - Open-palm wave → Pocket waves back
    - Thumbs up → celebrates
    - Thumbs down → looks disappointed
-   - Victory sign → winks
+   - Victory sign → one eye closes in a clear playful wink while the other stays open, then returns smoothly
    - Raised finger while Pocket is speaking → speech pauses; open **Look** and
      tap **Resume speech**
    - OK sign without arming → status only, no vision request
-5. Open **Look**, tap **Arm OK-sign snapshot**, then show OK. Confirm one
-   snapshot is sent to Portable vision, the result appears, and the arm button
-   resets to unarmed. The frame is not saved.
+5. Open **Look** and check the large snapshot banner. Tap **Arm one-shot OK
+   snapshot**, then show OK. Confirm the current clear frame freezes at once
+   with a shutter flash, shutter sound, and frozen thumbnail; states move
+   CAPTURED → ANALYZING → COMPLETED and the description is spoken. One-shot
+   resets to OFF; tap **Save capture…** only if you want a file. If the result
+   says blurry, use **Retake snapshot**.
+6. Tap **Continuous OK snapshots** to turn it on. Show OK, lower your hand,
+   then show OK again: each release-and-sign captures one frame. While Portable
+   is busy the status should say WAITING FOR PORTABLE and a second OK should
+   not create a duplicate. Click **Cam** off and confirm both snapshot modes
+   end and the thumbnail clears.
 6. Turn your head or move a hand side to side; eyes follow position and glance
    toward the hand. **Attention** text should say position only, no identity.
 7. Hold thumbs up for several seconds: only one reaction should fire until you

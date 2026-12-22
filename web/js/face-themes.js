@@ -502,8 +502,9 @@
         const exTilt = ex ? ex.tilt || 0 : 0;
         const exSquash = ex ? ex.squash || 0 : 0;
         const exStretch = ex ? ex.stretch || 0 : 0;
-        const exWink = ex ? ex.wink || 0 : 0;
+        const exWink = ex ? clamp(ex.wink || 0, 0, 1) : 0;
         const exWinkSide = ex && ex.winkSide ? ex.winkSide : 1;
+        const winkActive = !!(ex && exWink > 0.05 && exWinkSide);
         const exBreath = ex ? ex.breath || 0 : 0;
 
         // Soft ambient halo behind the eyes only.
@@ -523,7 +524,10 @@
         const listening = snap.state === "listening";
         const speakLevel = speaking ? clamp(snap.audioLevel || 0, 0, 1) : 0;
         const blink = sleepy ? 1 : clamp(Math.max(snap.blink || 0, ex ? ex.blink || 0 : 0), 0, 1);
-        const open = sleepy ? 0 : clamp((1 - (p.lid || 0) - blink * 0.9) * exEyeOpen, 0, 1.35);
+        // A gesture wink closes exactly one eye; block blinks and happy-arc
+        // substitution on the other eye for the whole wink envelope.
+        const eyeBlink = winkActive ? 0 : blink;
+        const open = sleepy ? 0 : clamp((1 - (p.lid || 0) - eyeBlink * 0.9) * exEyeOpen, 0, 1.35);
         const lookX = clamp((snap.gaze.x || 0) + (ex ? (ex.gazeX || 0) * 0.7 : 0), -1.2, 1.2);
         const lookY = clamp((snap.gaze.y || 0) + (ex ? (ex.gazeY || 0) * 0.55 : 0), -1.2, 1.2);
         const exprStretchX = exStretch - exSquash * 0.7;
@@ -534,9 +538,10 @@
         const eyeY =
           cy - R * 0.02 + (thinking ? -R * 0.05 : 0) + lookY * R * 0.035 - speakLevel * R * 0.03 +
           exBreath * R * 0.014;
-        const happyArc =
+        const happyArcRaw =
           clamp(((p.mouth || 0) - 0.43) / 0.24, 0, 1) *
           (snap.emotion === "happiness" || snap.emotion === "greeting" || snap.emotion === "excitement" ? 1 : 0);
+        const happyArc = winkActive ? 0 : happyArcRaw;
 
         ctx.save();
         if (ex && Math.abs(exTilt) > 0.0005) {
@@ -549,12 +554,16 @@
           const sideAsym = clamp(exAsym * side, -0.65, 0.65);
           let sideOpen = clamp(open * (1 + sideAsym * 0.42), 0, 1.35);
           const winkAmount = ex && exWink > 0.01 && side === exWinkSide ? clamp(exWink, 0, 1) : 0;
-          sideOpen = clamp(sideOpen * (1 - winkAmount * 0.94), 0, 1.35);
+          sideOpen = clamp(sideOpen * (1 - winkAmount), 0, 1.35);
           const sideW = eyeW * (1 - Math.max(0, sideAsym) * 0.08);
-          drawEyesOnlyEye(ctx, cx + side * sep + lookX * R * 0.04, eyeY, sideW, eyeH, side, snap, p, dpr, {
+          // The open eye gets a tiny playful lift during the wink; the wink
+          // side closes to a bright curved lid instead of a full eye or blink.
+          const openLift = winkActive && side !== exWinkSide ? 1.06 : 1;
+          drawEyesOnlyEye(ctx, cx + side * sep + lookX * R * 0.04, eyeY, sideW * openLift, eyeH, side, snap, p, dpr, {
             open: sideOpen, happy, sad, sleepy, happyArc, speaking, thinking, listening,
             gazeX: lookX, gazeY: lookY, accent, iris, irisInner, glow: rgb, speakLevel,
             brightness: exBright, eyeTilt: side * exAsym * 0.22,
+            wink: winkAmount > 0.55, openLift,
           });
         }
 
@@ -604,6 +613,36 @@
     ctx.globalAlpha = clamp(opt.brightness != null ? opt.brightness : 1, 0.45, 1.15);
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
+
+    // Gesture wink: a clear, happy upturned closed eye with a small lash tick.
+    if (opt.wink && !sleepy) {
+      ctx.beginPath();
+      ctx.moveTo(x - ew * 0.94, y + eh * 0.16);
+      ctx.quadraticCurveTo(x - ew * 0.08, y - eh * 0.62, x + ew * 0.96, y + eh * 0.04);
+      ctx.strokeStyle = iris;
+      ctx.lineWidth = Math.max(5 * dpr, ew * 0.23);
+      ctx.shadowColor = accent;
+      ctx.shadowBlur = bloom;
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = "rgba(255,255,255,0.62)";
+      ctx.lineWidth = Math.max(1.6 * dpr, ew * 0.06);
+      ctx.beginPath();
+      ctx.moveTo(x - ew * 0.5, y + eh * 0.05);
+      ctx.quadraticCurveTo(x - ew * 0.06, y - eh * 0.38, x + ew * 0.46, y - eh * 0.02);
+      ctx.stroke();
+      // Two short outer lash ticks make the playful wink read clearly.
+      ctx.strokeStyle = iris;
+      ctx.lineWidth = Math.max(2 * dpr, ew * 0.07);
+      const lashX = side > 0 ? x + ew * 0.98 : x - ew * 0.98;
+      const lashDir = side > 0 ? 1 : -1;
+      ctx.beginPath();
+      ctx.moveTo(lashX, y + eh * (side > 0 ? 0.02 : 0.18));
+      ctx.lineTo(lashX + lashDir * ew * 0.2, y - eh * 0.22);
+      ctx.stroke();
+      ctx.restore();
+      return;
+    }
 
     // Sleep or blink: a single smooth glowing lid line.
     if (sleepy || open < 0.16) {

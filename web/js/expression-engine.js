@@ -144,11 +144,13 @@
     label: "Wink",
     group: "gesture",
     gesture: "victory",
-    blurb: "One-eye wink with a playful head tilt.",
-    duration: 950,
+    blurb: "A clear playful wink — one eye closes, the other stays open.",
+    duration: 1500,
+    riseMs: 150,
+    fallMs: 430,
     priority: 5,
-    channels: { wink: 1, winkSide: 1, tilt: 0.1, brightness: 0.08, eyeShape: 0.05, asymmetry: 0.15 },
-    oscillators: [{ channel: "tilt", amp: 0.04, freq: 3, phase: 0 }],
+    channels: { wink: 1, winkSide: 1, tilt: 0.14, brightness: 0.1, eyeShape: 0.08, asymmetry: 0.18, eyeOpen: -0.06 },
+    oscillators: [{ channel: "tilt", amp: 0.055, freq: 3.2, phase: 0 }],
   });
   reaction("pause_speech", {
     label: "Pause speech",
@@ -647,8 +649,14 @@
       next.attention = { ...this.attention };
 
       // Blink timer with speed driven by the blinkRate channel.
+      // Hold natural blinks during a wink so the open eye never looks shut.
+      const winkHold = reactionId === "wink" && env > 0.1;
       const blinkSpeed = clamp(next.blinkRate, 0.35, 2.6) * (this.reducedMotion ? 0.75 : 1);
-      if (this._blinkElapsed >= 0) {
+      if (winkHold) {
+        this._blinkElapsed = -1;
+        this._blink = 0;
+        this._blinkTimer = Math.max(this._blinkTimer, 0.45);
+      } else if (this._blinkElapsed >= 0) {
         this._blinkElapsed += step * 6.5 * blinkSpeed;
         if (this._blinkElapsed >= 1) {
           this._blinkElapsed = -1;
@@ -665,7 +673,7 @@
           this._blink = 0;
         }
       }
-      next.blink = clamp(this._blink, 0, 1);
+      next.blink = winkHold ? 0 : clamp(this._blink, 0, 1);
 
       // Breath phase/value computed from breathRate and breathAmp.
       this._breathPhase += step * clamp(next.breathRate, 0.3, 2.2) * 1.35;
