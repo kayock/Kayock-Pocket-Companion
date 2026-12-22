@@ -16,6 +16,13 @@ done
 if [ -d "$ROOT/.git" ]; then
   git -C "$ROOT" rev-parse HEAD > "$BACKUP/git_head.txt" 2>/dev/null || true
 fi
+if [ "$REHEARSAL" != "1" ]; then
+  mkdir -p "$BACKUP/systemd-user"
+  for u in kayock-pocket-companion.service kayock-pocket-companion-tls.service; do
+    [ -f "$HOME/.config/systemd/user/$u" ] && cp -a "$HOME/.config/systemd/user/$u" "$BACKUP/systemd-user/" || true
+    [ -d "$HOME/.config/systemd/user/$u.d" ] && cp -a "$HOME/.config/systemd/user/$u.d" "$BACKUP/systemd-user/" || true
+  done
+fi
 # Consistent data/config/certs backup (read-only; preserves permissions/secrets).
 mkdir -p "$BACKUP/data" "$BACKUP/certs"
 if [ -f "$ROOT/data/companion.db" ]; then
@@ -53,6 +60,26 @@ p = sys.argv[1] + "/server/__init__.py"
 print("deployed version:", re.search(r'__version__ = "([^"]+)"', open(p).read()).group(1))
 PY
   exit 0
+fi
+
+# Preserve boot persistence: install unit files with optional env file and retry
+# settings, then enable them before restart. Rehearsal never reaches this block.
+if [ "$ROOT" = "$HOME/Kayock-Pocket-Companion" ]; then
+  UNIT_DIR="$HOME/.config/systemd/user"
+  mkdir -p "$UNIT_DIR"
+  cp -a "$ROOT/deploy/kayock-pocket-companion.service" "$UNIT_DIR/"
+  cp -a "$ROOT/deploy/kayock-pocket-companion-tls.service" "$UNIT_DIR/"
+  if [ ! -f "$ROOT/data/kpc-ultra.env" ]; then
+    echo "WARNING: $ROOT/data/kpc-ultra.env missing; Bridge/STT tokens will not load at boot"
+  fi
+  systemctl --user daemon-reload
+  systemctl --user enable kayock-pocket-companion.service kayock-pocket-companion-tls.service
+  LINGER="$(loginctl show-user "$USER" -p Linger --value 2>/dev/null || true)"
+  if [ "$LINGER" != "yes" ]; then
+    echo "WARNING: user linger is not enabled; enable it before reboot for user services"
+  fi
+else
+  echo "WARNING: custom KPC_ROOT; skipped systemd unit install and enable"
 fi
 
 systemctl --user restart kayock-pocket-companion.service kayock-pocket-companion-tls.service

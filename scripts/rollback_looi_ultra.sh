@@ -47,6 +47,17 @@ print("rolled back version:", re.search(r'__version__ = "([^"]+)"', open(p).read
 PY
   exit 0
 fi
+# Restore the pre-deploy unit files/environment drop-ins when the backup has them.
+if [ -d "$BACKUP/systemd-user" ]; then
+  UNIT_DIR="$HOME/.config/systemd/user"
+  mkdir -p "$UNIT_DIR"
+  for u in kayock-pocket-companion.service kayock-pocket-companion-tls.service; do
+    if [ -f "$BACKUP/systemd-user/$u" ]; then cp -a "$BACKUP/systemd-user/$u" "$UNIT_DIR/"; fi
+    if [ -d "$BACKUP/systemd-user/$u.d" ]; then rm -rf "$UNIT_DIR/$u.d"; cp -a "$BACKUP/systemd-user/$u.d" "$UNIT_DIR/"; fi
+  done
+  systemctl --user daemon-reload
+  systemctl --user enable kayock-pocket-companion.service kayock-pocket-companion-tls.service
+fi
 systemctl --user start kayock-pocket-companion.service kayock-pocket-companion-tls.service
 sleep 2
 echo "HTTP health:"; curl -sf -m 5 http://127.0.0.1:7474/api/health; echo

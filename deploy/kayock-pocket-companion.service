@@ -1,4 +1,5 @@
 [Unit]
+StartLimitIntervalSec=0
 Description=Kayock Pocket Companion (HTTP)
 After=network-online.target
 Wants=network-online.target
@@ -8,8 +9,9 @@ Type=simple
 WorkingDirectory=%h/Kayock-Pocket-Companion
 Environment=KPC_DATA_DIR=%h/Kayock-Pocket-Companion/data
 Environment=KPC_CERT_DIR=%h/Kayock-Pocket-Companion/certs
+EnvironmentFile=-%h/Kayock-Pocket-Companion/data/kpc-ultra.env
 ExecStart=%h/Kayock-Pocket-Companion/.venv/bin/python %h/Kayock-Pocket-Companion/run.py
-Restart=on-failure
+Restart=always
 RestartSec=3
 Nice=5
 

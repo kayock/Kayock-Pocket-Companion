@@ -1,16 +1,43 @@
 # Pocket Companion Ultra — Release Candidate
 
-**Candidate tag:** `ultra-rc3-2026-12-22` (keeps earlier `ultra-rc-2026-12-22` and `ultra-rc2-2026-12-22` unchanged)
+**Candidate tag:** `ultra-rc4-2026-12-22` (keeps earlier `ultra-rc-2026-12-22`, `ultra-rc2-2026-12-22` and `ultra-rc3-2026-12-22` unchanged)
 **Branch:** `feature/pocket-gesture-expressions`  
 **Base before Ultra changes:** `5038feb`  
 **Do not deploy until Eric approves.** Live Pocket stays on v1.4.1 at `:7475`; preview `:7476` serves the candidate.
 
 The candidate commit is the commit pointed to by the annotated tag
-`ultra-rc3-2026-12-22`. Resolve it with:
+`ultra-rc4-2026-12-22`. Resolve it with:
 
 ```bash
-git -C ~/Kayock-Pocket-Companion-ultra rev-parse ultra-rc3-2026-12-22^{commit}
+git -C ~/Kayock-Pocket-Companion-ultra rev-parse ultra-rc4-2026-12-22^{commit}
 ```
+
+## RC4 boot persistence pass (2026-12-22)
+
+RC4 adds boot persistence verification and fixes for the full Pocket Companion
+Ultra system. See `docs/BOOT_PERSISTENCE_2.0.0.md` for the full dependency map,
+evidence and recovery procedure.
+
+- Station preview unit now has `StartLimitIntervalSec=0`, `Restart=always` and
+  a verified enabled state with linger. Preview config, DB, TLS certs, Bridge
+  token and homepage preview link were verified persistent across a preview
+  stop/start.
+- Production unit templates now load optional
+  `data/kpc-ultra.env` and keep `Restart=always` plus no start-limit cutoff.
+  Deploy backs up, installs and enables units/drop-ins; rollback restores them.
+- Portable Bryce now requires the model mount and retries before the blob
+  check; a persistent vision backend unit was added so `:8011` recovers at
+  boot without creating a duplicate when the existing transient backend is
+  healthy. Voice worker ordering and STT retry drop-ins were added.
+- Live preview recovery passed: DB/settings/certs/token unchanged, indicator
+  auto offline -> ready, post-restart Bryce chat passed, Bridge re-paired
+  normally. Isolated delayed-worker, deploy/rollback and systemd retry
+  rehearsals passed. Windows Startup shortcut, watchdog task, tunnel/bridge
+  readiness and Pocket adapter files persist; Windows still requires `kayoc`
+  interactive logon because `AutoAdminLogon` is not set.
+- Pytest: **151 passed**; four Node suites passed.
+- No physical reboot was done; live `:7475` stayed v1.4.1. Go/no-go and
+  reboot-only checks are in `docs/BOOT_PERSISTENCE_2.0.0.md`.
 
 ## What is in the candidate
 
@@ -35,7 +62,7 @@ new one:
 
 ```bash
 CAND=~/Kayock-Pocket-Companion-ultra
-TAG=ultra-rc3-2026-12-22
+TAG=ultra-rc4-2026-12-22
 REBUILD=/tmp/kpc-ultra-rebuild
 
 rm -rf "$REBUILD"

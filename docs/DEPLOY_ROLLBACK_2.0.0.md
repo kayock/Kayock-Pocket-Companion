@@ -2,11 +2,11 @@
 
 **Do not run the live deploy until Eric approves the release.**
 The live service currently runs v1.4.1 from `~/Kayock-Pocket-Companion` (HTTPS :7475, HTTP :7474).
-The new code is on branch `feature/pocket-gesture-expressions` in `~/Kayock-Pocket-Companion-ultra` (tag `ultra-rc3-2026-12-22`).
+The new code is on branch `feature/pocket-gesture-expressions` in `~/Kayock-Pocket-Companion-ultra` (tag `ultra-rc4-2026-12-22`, earlier RC tags preserved).
 
 ## Preconditions
 
-- Worktree tests pass: `KPC_DATA_DIR=/tmp/kpc-pytest-data ~/Kayock-Pocket-Companion/.venv/bin/python -m pytest -q` (149 passed at RC3 checkpoint).
+- Worktree tests pass: `KPC_DATA_DIR=/tmp/kpc-pytest-data ~/Kayock-Pocket-Companion/.venv/bin/python -m pytest -q` (151 passed at RC4 checkpoint).
 - Portable Bryce service is active and ready before cutover: `systemctl --user is-active coderaven-llamacpp.service` on Portable; `GET http://10.0.0.45:11435/v1/models` must list `als-bryce-q4km` and `GET /health` must return `{"status":"ok"}`. Do not install a duplicate model or service, and do not route Ultra inference to Station.
 - Portable worker installed (already done for lab): `scp deploy/portable_vision_worker.py kayock@10.0.0.45:~/pocket-vision-worker.py`. It opens no port; Station calls it over SSH stdin/stdout.
 - No credentials change. `data/config.yaml`, `data/companion.db`, `certs/*`, `.venv` are preserved by both scripts.
@@ -19,10 +19,11 @@ cd ~/Kayock-Pocket-Companion-ultra
 ./scripts/deploy_looi_ultra.sh
 ```
 The script:
-1. Creates `~/Kayock-Pocket-Companion/backups/looi-ultra-<timestamp>/` containing current `server/`, `web/`, `deploy/`, `tests/`, `scripts/`, `docs/` and the current git HEAD.
+1. Creates `~/Kayock-Pocket-Companion/backups/looi-ultra-<timestamp>/` containing current `server/`, `web/`, `deploy/`, `tests/`, `scripts/`, `docs/`, current git HEAD, a consistent SQLite DB snapshot, config/env, certs, and `systemd-user/` unit/drop-in backups.
 2. Copies the new versioned files into `~/Kayock-Pocket-Companion` (never touches `data/`, `certs/`, `.venv`, `.git`, `backups/`, `releases/`).
-3. Restarts `kayock-pocket-companion.service` and `kayock-pocket-companion-tls.service` (user units).
-4. Checks `/api/health` on :7474 and :7475 and prints versions. No new public port is opened.
+3. Installs both `deploy/` user unit templates (with optional `data/kpc-ultra.env`, `Restart=always`, `StartLimitIntervalSec=0`), runs `daemon-reload`, and enables both units. Warns if `data/kpc-ultra.env` or user linger is missing.
+4. Restarts `kayock-pocket-companion.service` and `kayock-pocket-companion-tls.service` (user units).
+5. Checks `/api/health` on :7474 and :7475 and prints versions. No new public port is opened.
 
 Post-deploy smoke: open `https://10.0.0.202:7475/`, hard-refresh (service worker cache is `kpc-shell-v2.0.0`), then run `scripts/ultra_acceptance.py --base https://10.0.0.202:7475` (add `--insecure` for self-signed cert).
 
@@ -36,7 +37,8 @@ The script:
 1. Verifies the backup has `server/main.py` and `web/index.html`.
 2. Stops the two Pocket units.
 3. Replaces only `server/`, `web/`, `deploy/`, `tests/`, `scripts/`, `docs/` from the backup (leaves `data/`, `certs/`, `.venv` intact).
-4. Restarts both units and checks health. Expected version after rollback: `1.4.1`.
+4. Restores pre-deploy unit files and `*.d` drop-ins from `backup/systemd-user/`, runs `daemon-reload`, and enables both units.
+5. Starts both units and checks health. Expected version after rollback: `1.4.1`.
 Alternative: restore the release tarball per `docs/ROLLBACK.md`.
 
 ## Rehearsal record (2026-12-21, isolated /tmp copy — live untouched)
@@ -149,6 +151,47 @@ or missing token is 401/503 fail-closed.
   config and cert byte-identical.
 - Production fixture: CA-verified HTTPS 200, Bridge auth 401/401/200, remote
   providers all healthy on Portable, env file mode 600, no token in `/api/config`.
+
+## RC4 addendum (2026-12-22) — boot persistence, restart recovery, unit preservation
+
+See `docs/BOOT_PERSISTENCE_2.0.0.md` for the complete dependency map, evidence
+and recovery procedure.
+
+- Station preview `kayock-pocket-companion-preview.service` is enabled with
+  linger `yes`, `Restart=always`, `StartLimitIntervalSec=0`; preview config, DB,
+  TLS certs, Bridge token and homepage preview link stayed intact across a
+  live preview stop/start. Live `:7475` stayed on v1.4.1 with unchanged PIDs.
+- Production unit templates now include optional
+  `EnvironmentFile=-%h/Kayock-Pocket-Companion/data/kpc-ultra.env`,
+  `Restart=always` and `StartLimitIntervalSec=0`. Deploy backs up, installs,
+  enables and restarts units; rollback restores units/drop-ins before enable
+  and start. Both paths were rehearsed with isolated temp HOME/tree and shimmed
+  systemctl/loginctl/curl.
+- Portable: `coderaven-llamacpp.service` now has
+  `RequiresMountsFor=/srv/coderaven-models`, preflight checks and
+  `StartLimitIntervalSec=0`; new enabled `kayock-vision-llama.service` brings
+  up `:8011` at boot, skips when healthy to avoid duplicates, and matches the
+  existing Qwen3-VL command; voice worker ordering and Craft STT retry drop-ins
+  were added. Existing active processes were not interrupted.
+- Windows Samwise Bridge Startup shortcut, 2-minute interactive watchdog task,
+  tunnel profile (`http://127.0.0.1:8793/mcp`), bridge readiness (`:8080/readyz`
+  200), Pocket CA/token files and approval-gated `pocket_samwise.py` adapter
+  persist. `AutoAdminLogon` is not set, so a reboot needs an interactive
+  `kayoc` logon before Bridge startup. No Windows config or access rules were
+  changed.
+- Recovery rehearsals passed: live preview stop/start (DB, 23 saved
+  voice/face rows, reminder, certs, token unchanged; model indicator auto
+  offline -> ready; post-restart Bryce reply `BOOT-RECOVERY-OK`; Bridge
+  re-paired via normal Enable click); isolated delayed-worker test (offline ->
+  ready -> chat -> restart -> offline -> ready); systemd retry probe passed;
+  browser fake-media check showed no permission request at load, camera opt-in
+  and clean track end, mic request only on PTT gesture. No Station inference.
+- Regression: pytest **151 passed**, four Node suites passed, `bash -n` and
+  `py_compile` passed.
+- Reboot-only items: cold-boot systemd/mount ordering, persistent vision unit
+  starting when no transient exists, Windows interactive logon startup, real
+  browser permission persistence, and live cutover. Coordinated reboot: GO;
+  production cutover: HOLD until Eric approves and post-reboot checks pass.
 
 ## RC3 addendum (2026-12-22) — Bryce ALS Q4_K_M default, preview-only validation
 
