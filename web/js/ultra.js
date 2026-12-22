@@ -133,6 +133,12 @@
   const screenPreview = el("video", { id: "ultraScreenPreview", class: "ultra-preview", playsinline: true, muted: true, hidden: true });
   const lookQuestion = el("input", { id: "lookQuestion", type: "text", placeholder: "Ask about this object or screen…", autocomplete: "off" });
   const lookResult = el("div", { id: "lookResult", class: "ultra-result", "aria-live": "polite" });
+  const cableCard = el("div", { id: "cableCard", class: "ultra-result cable-card", hidden: true });
+  const cableTestInput = el("input", { id: "cableTestInput", type: "text", placeholder: "Your test result, e.g. video worked with my travel monitor", autocomplete: "off" });
+  let lastCableInfo = null;
+  let cableDraft = null;
+  let cableMatchedNote = null;
+  let cableSavedNote = null;
   const liveLabel = el("span", { id: "liveLabel", text: "Live: off" });
   const shareLabel = el("span", { id: "shareLabel", text: "Screen: not shared" });
   let cameraOn = false;
@@ -145,6 +151,7 @@
 
   const snapshotBtn = el("button", { type: "button", text: "Snapshot", onclick: () => runLook("object") });
   const labelBtn = el("button", { type: "button", text: "Read label", onclick: () => runLook("label") });
+  const cableBtn = el("button", { type: "button", text: "Look at this cable", onclick: () => runCableDemo() });
   const liveBtn = el("button", { type: "button", text: "Start live", onclick: () => toggleLive() });
   const shareBtn = el("button", { type: "button", text: "Share screen", onclick: () => startScreenShare() });
   const stopLookBtn = el("button", { type: "button", class: "danger", text: "Stop camera & screen", onclick: () => stopLookAll(true) });
@@ -156,11 +163,13 @@
   });
   secLook.appendChild(lookState);
   secLook.appendChild(el("div", { class: "ultra-row" }, [snapshotBtn, labelBtn, liveBtn, shareBtn]));
+  secLook.appendChild(el("div", { class: "ultra-row" }, [cableBtn, el("span", { class: "hint", text: "Cable demo: hold up a cable and check video evidence." })]));
   secLook.appendChild(el("div", { class: "ultra-row" }, [liveLabel, shareLabel, stopLookBtn]));
   secLook.appendChild(el("div", { class: "ultra-previews" }, [camPreview, screenPreview]));
   secLook.appendChild(el("div", { class: "ultra-row" }, [el("label", { class: "ultra-check" }, [keepChk, " Keep camera preview on after snapshot"])]));
   secLook.appendChild(el("div", { class: "ultra-row" }, [lookQuestion, askBtn]));
   secLook.appendChild(lookResult);
+  secLook.appendChild(cableCard);
   secLook.appendChild(
     el("p", {
       class: "hint",
@@ -265,7 +274,12 @@
     if (!blob) throw new Error("No frame available. Start the camera or share a screen first.");
     const fd = new FormData();
     fd.append("file", blob, source === "screen" ? "screen.jpg" : "snapshot.jpg");
-    fd.append("question", question || (mode === "label" ? "What object is this and what does the label say?" : "What is this?"));
+    const fallbackQ = mode === "label"
+      ? "What object is this and what does the label say?"
+      : mode === "cable"
+        ? "Does this cable carry video?"
+        : "What is this?";
+    fd.append("question", question || fallbackQ);
     fd.append("mode", mode || "object");
     fd.append("source", source || "camera");
     fd.append("conversation_id", K.getConversationId());
@@ -274,7 +288,186 @@
     return await uapi("/api/vision/analyze", { method: "POST", body: fd });
   }
 
+  function cableEvidenceBlock(title, lines) {
+    const wrap = el("div", { class: "cable-block" });
+    wrap.appendChild(el("div", { class: "cable-block-title", text: title }));
+    for (const line of lines || []) {
+      wrap.appendChild(el("div", { class: "cable-line", text: "• " + line }));
+    }
+    return wrap;
+  }
+
+  function paintCableCard(message) {
+    const info = lastCableInfo;
+    if (!info) {
+      cableCard.hidden = true;
+      return;
+    }
+    cableCard.hidden = false;
+    cableCard.textContent = "";
+    cableCard.appendChild(el("div", { class: "cable-title", text: "Cable check — evidence" }));
+    cableCard.appendChild(cableEvidenceBlock("What Pocket can see", info.seen || []));
+    cableCard.appendChild(cableEvidenceBlock("What you tested", info.tested || []));
+    cableCard.appendChild(cableEvidenceBlock("Still unknown", info.unknown || []));
+    const answerEl = el("div", { class: "cable-answer", text: info.answer || "" });
+    cableCard.appendChild(answerEl);
+    if (message) cableCard.appendChild(el("div", { class: "cable-message", text: message }));
+    if (info.scope_note) cableCard.appendChild(el("div", { class: "hint", text: info.scope_note }));
+
+    const note = cableMatchedNote || cableSavedNote;
+    if (note) {
+      const noteBox = el("div", { class: "cable-note-box" });
+      noteBox.appendChild(el("div", { class: "cable-block-title", text: cableSavedNote ? "Saved cable note" : "Saved test note used" }));
+      noteBox.appendChild(el("div", { class: "cable-line", text: note.content }));
+      noteBox.appendChild(
+        el("div", { class: "ultra-row" }, [
+          el("button", { type: "button", text: "Correct", onclick: () => correctCableNote(note) }),
+          el("button", { type: "button", class: "danger", text: "Forget", onclick: () => forgetCableNote(note) }),
+        ])
+      );
+      cableCard.appendChild(noteBox);
+    }
+
+    if (cableDraft) {
+      const draftBox = el("div", { class: "cable-draft-box" });
+      draftBox.appendChild(el("div", { class: "cable-block-title", text: "Save this note?" }));
+      draftBox.appendChild(el("div", { class: "cable-draft-text", text: "“" + cableDraft.content + "”" }));
+      draftBox.appendChild(
+        el("div", { class: "hint", text: cableDraft.scope_note || "This is your test result for that cable and setup, not every identical-looking cable." })
+      );
+      draftBox.appendChild(
+        el("div", { class: "ultra-row" }, [
+          el("button", { type: "button", text: "Save note", onclick: saveCableDraft }),
+          el("button", { type: "button", text: "Cancel", onclick: () => { cableDraft = null; paintCableCard("Note not saved. Nothing was stored."); } }),
+        ])
+      );
+      cableCard.appendChild(draftBox);
+    } else {
+      const testRow = el("div", { class: "cable-test-row" });
+      testRow.appendChild(el("div", { class: "cable-block-title", text: "Add your own test result (asks before saving)" }));
+      testRow.appendChild(
+        el("div", { class: "ultra-row" }, [
+          cableTestInput,
+          el("button", { type: "button", text: "Prepare note", onclick: () => prepareCableDraft() }),
+        ])
+      );
+      cableCard.appendChild(testRow);
+    }
+  }
+
+  function renderCableResult(r) {
+    const info = r && r.cable ? r.cable : null;
+    if (!info) return;
+    lastCableInfo = info;
+    cableDraft = info.draft || null;
+    cableMatchedNote = info.matched_note || null;
+    cableSavedNote = null;
+    if (!info.answer) info.answer = r.answer || "";
+    if (cableDraft && !cableTestInput.value) cableTestInput.value = "";
+    paintCableCard();
+  }
+
+  async function prepareCableDraft(testTextOverride) {
+    const q = lookQuestion.value.trim();
+    const testText = (testTextOverride != null ? testTextOverride : cableTestInput.value).trim() || q;
+    if (!testText) {
+      paintCableCard("Tell me what you tested, for example: video worked with my travel monitor.");
+      return;
+    }
+    try {
+      const r = await uapi("/api/cable/draft", {
+        method: "POST",
+        body: JSON.stringify({
+          test_text: testText,
+          question: q,
+          descriptor_hint: lastCableInfo ? lastCableInfo.descriptor || "" : "",
+          profile_id: profileId(),
+        }),
+      });
+      cableDraft = r.draft;
+      cableSavedNote = null;
+      paintCableCard();
+    } catch (e) {
+      paintCableCard("Could not prepare the note: " + (e.message || e));
+    }
+  }
+
+  async function saveCableDraft() {
+    if (!cableDraft) return;
+    try {
+      const r = await uapi("/api/cable/notes", {
+        method: "POST",
+        body: JSON.stringify({
+          confirmed: true,
+          content: cableDraft.content,
+          descriptor: cableDraft.descriptor,
+          setup: cableDraft.setup,
+          result: cableDraft.result,
+          profile_id: profileId(),
+        }),
+      });
+      cableSavedNote = r.note;
+      cableMatchedNote = r.note;
+      cableDraft = null;
+      if (lastCableInfo) {
+        lastCableInfo.draft = null;
+        lastCableInfo.matched_note = r.note;
+      }
+      cableTestInput.value = "";
+      paintCableCard("Saved: " + r.note.content + " This is your test result for that cable and setup, not every identical-looking cable.");
+      loadMemory();
+    } catch (e) {
+      paintCableCard("Note was not saved: " + (e.message || e));
+    }
+  }
+
+  async function correctCableNote(note) {
+    const next = prompt("Correct this cable note:", note.content);
+    if (next == null) return;
+    try {
+      const r = await uapi("/api/cable/notes/" + encodeURIComponent(note.id), {
+        method: "PATCH",
+        body: JSON.stringify({ content: next, profile_id: profileId() }),
+      });
+      cableMatchedNote = r.note;
+      if (cableSavedNote) cableSavedNote = r.note;
+      if (lastCableInfo) lastCableInfo.matched_note = r.note;
+      paintCableCard("Cable note corrected.");
+      loadMemory();
+    } catch (e) {
+      paintCableCard("Correction failed: " + (e.message || e));
+    }
+  }
+
+  async function forgetCableNote(note) {
+    try {
+      await uapi("/api/cable/notes/" + encodeURIComponent(note.id), { method: "DELETE" });
+      cableMatchedNote = null;
+      cableSavedNote = null;
+      if (lastCableInfo) lastCableInfo.matched_note = null;
+      paintCableCard("Cable note forgotten. I will not use it again.");
+      loadMemory();
+    } catch (e) {
+      paintCableCard("Forget failed: " + (e.message || e));
+    }
+  }
+
+  async function runCableDemo() {
+    lookQuestion.value = "Does this cable carry video?";
+    await runLook("cable");
+  }
+
   function renderVisionResult(r) {
+    if (r && r.cable) {
+      renderCableResult(r);
+      const info = r.cable;
+      lookResult.textContent = (info.answer || r.answer || "") + "\nFrame not saved.";
+      const label = r.source_label || "Cable check (Portable vision + OCR)";
+      sourceBubble(info.answer || r.answer || "", label, r.source || "camera");
+      if (info.blurry || r.blurry) K.face.setEmotion("confusion");
+      else K.face.setEmotion("happiness");
+      return;
+    }
     const bits = [];
     if (r.blurry) bits.push("⚠ The image looks blurry or dim. Move closer and hold steady for a better read.");
     if (r.uncertain) bits.push("⚠ The answer is uncertain — I may be missing details.");
@@ -291,6 +484,7 @@
 
   async function runLook(mode) {
     try {
+      cableCard.hidden = true;
       setLookState("Waiting on Portable vision…");
       lookResult.textContent = "Waiting on Portable vision… (LAN vision; first run can take up to ~1 minute)";
       let blob = null;
@@ -310,9 +504,11 @@
         blob = await captureFrame(cam);
       }
       setLookState("Waiting on Portable vision…");
+      const q = lookQuestion.value.trim();
+      const wantsCable = mode === "cable" || (source !== "screen" && /\bcable\b/i.test(q));
       const r = await sendFrame(blob, {
-        question: lookQuestion.value.trim(),
-        mode: source === "screen" ? "screen" : mode,
+        question: q,
+        mode: source === "screen" ? "screen" : wantsCable ? "cable" : mode,
         source,
       });
       renderVisionResult(r);
@@ -321,9 +517,12 @@
       else if (keepPreview && cameraOn) setLookState("Camera on — local preview. Nothing is sent until you tap Snapshot, Read label, or Ask.");
       else if (!liveMode) stopCamera();
     } catch (e) {
-      const msg = String(e.message || e);
+      const detail = e && e.body && e.body.detail;
+      const cableMsg = detail && typeof detail === "object" ? detail.cable_message : "";
+      const msg = cableMsg || String(e.message || e);
       lookResult.textContent =
-        "Vision unavailable: " + msg + "\nVoice chat and text still work. Check Tools → availability.";
+        (cableMsg ? msg : "Vision unavailable: " + msg) +
+        "\nVoice chat and text still work. Check Tools → availability.";
       K.face.setEmotion("sadness");
       setLookState("Vision worker unavailable — voice/text still work.");
     }
@@ -376,8 +575,9 @@
         }),
       });
       const reply = r.reply || r.answer || "";
+      if (r.cable) renderCableResult(r);
       lookResult.textContent = reply || "(no reply)";
-      sourceBubble(reply, "Follow-up (local memory of object)", "local");
+      sourceBubble(reply, r.source_label || "Follow-up (local memory of object)", "local");
       speak(reply);
     } catch (e) {
       lookResult.textContent = "Follow-up failed: " + (e.message || e) + "\nTry a snapshot first, or use text chat.";
@@ -514,6 +714,7 @@
     loadMemory();
   });
   const memList = el("div", { id: "memList", class: "ultra-list" });
+  const cableList = el("div", { id: "cableList", class: "ultra-list" });
   const convCode = el("input", { id: "convCode", type: "text", readonly: true });
   const convJoin = el("input", { id: "convJoin", type: "text", placeholder: "Conversation code from another device" });
   const memNote = el("div", { class: "ultra-result", id: "memNote" });
@@ -531,6 +732,9 @@
     memNote,
     el("h4", { text: "Remembered facts" }),
     memList,
+    el("h4", { text: "Cable test notes" }),
+    el("p", { class: "hint", text: "Your test results for a described cable and setup. Not a claim about every identical-looking cable. Camera frames are never saved." }),
+    cableList,
     el("div", { class: "ultra-row" }, [el("button", { type: "button", text: "Refresh", onclick: loadMemory })]),
     el("h4", { text: "Conversation (continues across reloads and devices)" }),
     el("div", { class: "ultra-row" }, [convCode, el("button", { type: "button", text: "Copy code", onclick: () => { convCode.select(); navigator.clipboard && navigator.clipboard.writeText(convCode.value).catch(() => {}); } })]),
@@ -540,7 +744,7 @@
   async function loadMemory() {
     try {
       const q = "?profile_id=" + encodeURIComponent(profileId());
-      const [st, facts] = await Promise.all([uapi("/api/memory/status" + q), uapi("/api/memory/facts" + q)]);
+      const [st, facts, cnotes] = await Promise.all([uapi("/api/memory/status" + q), uapi("/api/memory/facts" + q), uapi("/api/cable/notes" + q)]);
       memToggle.checked = !!st.enabled;
       memNote.textContent = st.enabled
         ? `Memory on · ${facts.facts.length} total facts · ${st.note}`
@@ -566,6 +770,21 @@
           ]),
         ]);
         memList.appendChild(row);
+      }
+      cableList.textContent = "";
+      const notes = cnotes.notes || [];
+      if (!notes.length) cableList.appendChild(el("p", { class: "hint", text: "No saved cable test notes yet. Use Look → Look at this cable." }));
+      for (const n of notes) {
+        cableList.appendChild(
+          el("div", { class: "ultra-item" }, [
+            el("div", { class: "ultra-item-text", text: n.content }),
+            el("div", { class: "hint", text: `source: ${n.source || "user-test"} · profile: ${n.profile_id || "default"} · ${new Date((n.updated_at || n.created_at) * 1000).toLocaleString()}` }),
+            el("div", { class: "ultra-row" }, [
+              el("button", { type: "button", text: "Correct", onclick: () => correctCableNote(n) }),
+              el("button", { type: "button", class: "danger", text: "Forget", onclick: () => forgetCableNote(n) }),
+            ]),
+          ])
+        );
       }
     } catch (e) {
       memNote.textContent = "Memory unavailable: " + e.message;
@@ -607,6 +826,11 @@
   const remList = el("div", { id: "remList", class: "ultra-list" });
   const gameBox = el("div", { id: "gameBox", class: "ultra-result" });
   const gameAnswer = el("input", { id: "gameAnswer", type: "text", placeholder: "Your answer", autocomplete: "off" });
+  const labJob = el("select", { id: "labJob", "aria-label": "Lab readiness job type" });
+  for (const [v, t] of [["chat", "Chat / model inference"], ["vision", "Vision / OCR"], ["render", "Comic / audio rendering"]]) {
+    labJob.appendChild(el("option", { value: v, text: t }));
+  }
+  const labOut = el("div", { id: "labOut", class: "ultra-result lab-card", "aria-live": "polite" });
   let activeGameId = null;
 
   netChk.addEventListener("change", () => {
@@ -625,6 +849,10 @@
     el("div", { class: "ultra-row" }, [remText, el("span", { text: "in" }), remMins, el("span", { text: "min" }), el("button", { type: "button", text: "Add reminder", onclick: addReminder })]),
     el("div", { class: "ultra-row" }, [el("button", { type: "button", text: "Enable notifications", onclick: enableNotifications }), el("button", { type: "button", text: "Refresh", onclick: loadReminders })]),
     remList,
+    el("h4", { text: "Lab readiness — Which machine should I run this on?" }),
+    el("div", { class: "ultra-row" }, [labJob, el("button", { type: "button", text: "Check lab", onclick: () => loadLabReadiness() })]),
+    el("p", { class: "hint", text: "Read-only: checks configured Fleet Monitor hosts only. No start, stop, model load, or job move. No Station model inference. Station is checked for non-inference jobs." }),
+    labOut,
     el("h4", { text: "Play" }),
     el("div", { class: "ultra-row" }, [
       el("button", { type: "button", text: "Trivia", onclick: () => startGameUi("trivia") }),
@@ -660,6 +888,38 @@
   function syncToolsSettings() {
     netChk.checked = !!S.internetLookup;
     if (!weatherLoc.value) weatherLoc.value = S.weatherLocation || "";
+  }
+
+  async function loadLabReadiness() {
+    labOut.textContent = "Checking configured Fleet Monitor hosts (read-only)…";
+    try {
+      const r = await uapi("/api/lab/readiness?job=" + encodeURIComponent(labJob.value));
+      const job = (r.jobs || [])[0];
+      labOut.textContent = "";
+      if (!job) {
+        labOut.textContent = r.detail || "Lab readiness is not available.";
+        return;
+      }
+      const rec = job.recommended;
+      labOut.appendChild(el("div", { class: "lab-summary", text: job.answer || "" }));
+      if (rec) {
+        labOut.appendChild(el("div", { class: "hint", text: "Recommended: " + rec.name + (job.fallback ? " · Fallback: " + job.fallback.name : " · Fallback: none verified") }));
+      } else {
+        labOut.appendChild(el("div", { class: "hint", text: "No machine verified for this job." }));
+      }
+      for (const e of job.machines || []) {
+        labOut.appendChild(el("div", { class: "lab-line", text: "• " + e.name + " — " + e.status + ": " + (e.reason || "") }));
+        if (job.id === "render") {
+          const ra = e.render_activity || {};
+          const wk = e.worker || {};
+          labOut.appendChild(el("div", { class: "lab-fact", text: "  Render activity: " + (ra.label || ra.state || "unknown") + " — " + (ra.detail || "") }));
+          labOut.appendChild(el("div", { class: "lab-fact", text: "  Worker for this render: " + (wk.status || "unknown") + " — " + (wk.detail || "") }));
+        }
+      }
+      labOut.appendChild(el("div", { class: "hint", text: "Read-only view from Fleet Monitor. Station is checked for non-inference jobs; Ultra inference never runs on Station." }));
+    } catch (e) {
+      labOut.textContent = "Lab readiness unavailable: " + (e.message || e);
+    }
   }
   async function runWeather() {
     const loc = weatherLoc.value.trim();

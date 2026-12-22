@@ -898,3 +898,21 @@ a.back {
 #samwiseTalkSendBtn { border-color: rgba(107, 230, 221, 0.65); color: #c9fbf6; font-weight: 600; }
 #samwiseTalkCancelBtn { border-color: rgba(255, 130, 130, 0.55); color: #ffd4d4; }
 @media (max-width: 520px) { .samwise-talk-review { bottom: calc(150px + var(--safe-bottom)); } }
+
+/* Cable demo evidence card (Look at this cable) */
+.cable-card { border-color: rgba(120, 200, 255, 0.35); background: rgba(40, 90, 140, 0.12); }
+.cable-title { font-weight: 600; margin-bottom: 6px; }
+.cable-block { margin: 6px 0; }
+.cable-block-title { font-size: 11px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); margin-bottom: 2px; }
+.cable-line { margin: 1px 0; }
+.cable-answer { margin-top: 8px; padding-top: 6px; border-top: 1px solid rgba(255, 255, 255, 0.12); font-weight: 600; }
+.cable-message { margin-top: 6px; color: #9fe3b0; }
+.cable-note-box, .cable-draft-box, .cable-test-row { margin-top: 8px; padding-top: 6px; border-top: 1px solid rgba(255, 255, 255, 0.1); }
+.cable-draft-text { margin: 4px 0; font-weight: 600; }
+.cable-test-row input { flex: 1 1 220px; min-width: 160px; }
+
+/* Lab readiness view */
+.lab-card { border-color: rgba(170, 140, 255, 0.35); background: rgba(90, 60, 160, 0.12); }
+.lab-summary { font-weight: 600; margin-bottom: 4px; }
+.lab-line { margin: 2px 0; }
+.lab-fact { margin: 1px 0 1px 12px; font-size: 11px; color: var(--muted); }

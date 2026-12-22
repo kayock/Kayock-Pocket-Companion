@@ -26,6 +26,8 @@ from . import intelligence as intel
 from . import personality as persona
 from . import providers as prov
 from . import samwise
+from . import cable as cable_mod
+from . import lab as lab_mod
 from . import vision as vis
 from . import tools as tools_mod
 
@@ -1185,6 +1187,30 @@ class VisionAskIn(BaseModel):
     allow_internet: bool = False
 
 
+class CableDraftIn(BaseModel):
+    question: str = ""
+    test_text: str = ""
+    descriptor_hint: str = ""
+    profile_id: str | None = None
+
+
+class CableNoteIn(BaseModel):
+    confirmed: bool = False
+    content: str | None = None
+    descriptor: str | None = None
+    setup: str | None = None
+    result: str | None = None
+    test_text: str = ""
+    profile_id: str | None = None
+
+
+class CableNoteUpdate(BaseModel):
+    content: str | None = None
+    descriptor: str | None = None
+    setup: str | None = None
+    result: str | None = None
+
+
 class PcTaskIn(BaseModel):
     tool: str
     arguments: dict[str, Any] = Field(default_factory=dict)
@@ -1403,6 +1429,44 @@ async def chat(
         extra = {"sources": res.get("sources") or [], "internet_used": ok}
         _record_turns(conv_id, text, reply, device_id, profile_id, source, meta=extra)
         return _static_chat_response(reply, source=source, conv_id=conv_id, stream=body.stream, source_label=label, extra=extra)
+
+    # --- cable test notes / video questions without a camera frame ---
+    cable_res = cable_mod.handle_chat(
+        text, profile_id=profile_id, conversation_id=conv_id
+    )
+    if cable_res:
+        reply = cable_res.get("reply") or ""
+        extra = cable_res.get("extra") or {}
+        _record_turns(
+            conv_id, text, reply, device_id, profile_id, cable_res.get("source") or "cable", meta=extra
+        )
+        return _static_chat_response(
+            reply,
+            source=cable_res.get("source") or "cable",
+            conv_id=conv_id,
+            stream=body.stream,
+            source_label=cable_res.get("source_label") or "Cable note",
+            extra=extra,
+        )
+
+    # --- lab readiness question: deterministic Fleet Monitor read, no model inference ---
+    if lab_mod.is_machine_question(text) and (c.get("lab") or {}).get("enabled", True):
+        readiness = await _lab_readiness(c)
+        lab_res = lab_mod.chat_reply(text, readiness)
+        reply = lab_res.get("reply") or ""
+        extra = lab_res.get("extra") or {}
+        _record_turns(
+            conv_id, text, reply, device_id, profile_id, "lab",
+            meta={"read_only": True, "job_id": lab_res.get("job_id"), "source": "fleet-monitor"},
+        )
+        return _static_chat_response(
+            reply,
+            source="lab",
+            conv_id=conv_id,
+            stream=body.stream,
+            source_label=lab_res.get("source_label") or "Lab readiness (Fleet Monitor, read-only)",
+            extra=extra,
+        )
 
     # --- LAN LLM path with bounded long-conversation context + summaries/facts ---
     intel_profile = intel.resolve_profile(c, body.profile)
@@ -1800,6 +1864,84 @@ async def fact_update(fact_id: str, body: FactUpdate) -> dict[str, Any]:
     return {"ok": True, "fact": updated}
 
 
+# ---------- cable demo notes (explicit user-confirmed test results) ----------
+
+
+@app.get("/api/cable/notes")
+async def cable_notes_list(profile_id: str | None = None) -> dict[str, Any]:
+    return {
+        "notes": mem.list_cable_notes(profile_id=profile_id),
+        "note": "These are your saved test results for the described cable and setup. Camera frames are not saved.",
+    }
+
+
+@app.post("/api/cable/draft")
+async def cable_note_draft(body: CableDraftIn) -> dict[str, Any]:
+    test_text = (body.test_text or body.question or "").strip()
+    hint = body.descriptor_hint or (body.question if not test_text else "")
+    draft = cable_mod.make_draft(test_text, descriptor_hint=hint)
+    return {"ok": True, "draft": draft, "saved": False}
+
+
+@app.post("/api/cable/notes")
+async def cable_note_save(body: CableNoteIn) -> dict[str, Any]:
+    if not body.confirmed:
+        raise HTTPException(400, "Explicit confirmation required before saving a cable note.")
+    content = (body.content or "").strip()
+    descriptor = (body.descriptor or "").strip()
+    setup = (body.setup or "").strip()
+    result = (body.result or "").strip()
+    if not content:
+        draft = cable_mod.make_draft(body.test_text, descriptor_hint=descriptor)
+        content = draft["content"]
+        descriptor = descriptor or draft["descriptor"]
+        setup = setup or draft["setup"]
+        result = result or draft["result"]
+    if not descriptor:
+        descriptor = cable_mod.descriptor_from_content(content) or "unmarked"
+    if not result:
+        result = "video worked"
+    note = mem.add_cable_note(
+        content=content,
+        descriptor=descriptor,
+        setup=setup,
+        result=result,
+        profile_id=body.profile_id or "default",
+        source="user-test",
+    )
+    return {
+        "ok": True,
+        "saved": True,
+        "note": note,
+        "scope_note": "This is your test result for that cable and setup, not every identical-looking cable.",
+        "frame_retained": False,
+    }
+
+
+@app.patch("/api/cable/notes/{note_id}")
+async def cable_note_update(note_id: str, body: CableNoteUpdate) -> dict[str, Any]:
+    descriptor = body.descriptor
+    if descriptor is None and body.content:
+        descriptor = cable_mod.descriptor_from_content(body.content)
+    updated = mem.update_cable_note(
+        note_id,
+        content=body.content,
+        descriptor=descriptor,
+        setup=body.setup,
+        result=body.result,
+    )
+    if not updated:
+        raise HTTPException(404, "cable note not found")
+    return {"ok": True, "note": updated, "frame_retained": False}
+
+
+@app.delete("/api/cable/notes/{note_id}")
+async def cable_note_delete(note_id: str) -> dict[str, Any]:
+    if not mem.delete_cable_note(note_id):
+        raise HTTPException(404, "cable note not found")
+    return {"ok": True, "deleted": True}
+
+
 # ---------- vision / camera / screen ----------
 
 
@@ -1824,9 +1966,12 @@ async def vision_analyze(
     """Analyze one explicit camera snapshot or shared screen frame. Frames are not stored."""
     raw = await file.read()
     c = cfg()
-    m = mode if mode in ("object", "label", "screen") else "object"
+    m = mode if mode in ("object", "label", "screen", "cable") else "object"
     if source == "screen":
         m = "screen"
+    cable_mode = source != "screen" and (
+        m == "cable" or cable_mod.is_cable_video_question(question)
+    )
     conv_id = conversation_id.strip()
     context = str(mem.get_kv(f"vision:{conv_id}", "") or "") if conv_id else ""
     if conv_id and mem.get_conversation(conv_id):
@@ -1834,21 +1979,40 @@ async def vision_analyze(
         if (conv.get("profile_id") or "default") != (profile_id or "default"):
             raise HTTPException(409, "conversation belongs to another profile")
     try:
-        res = await vis.analyze(c, raw, question=question, mode=m, context=context)
+        # The Portable worker already handles label mode with OCR and a no-invented-text
+        # prompt. Cable checks reuse that worker path; no model runs on Station.
+        worker_mode = "label" if cable_mode else m
+        res = await vis.analyze(c, raw, question=question, mode=worker_mode, context=context)
     except vis.VisionBusy as e:
-        raise HTTPException(429, {"error": "vision_busy", "detail": str(e), "voice_still_works": True}) from e
+        detail: dict[str, Any] = {"error": "vision_busy", "detail": str(e), "voice_still_works": True}
+        if cable_mode:
+            detail["cable_message"] = (
+                "Portable vision is busy. I cannot check the cable right now and will not guess."
+            )
+        raise HTTPException(429, detail) from e
     except vis.VisionUnavailable as e:
-        raise HTTPException(
-            503,
-            {
-                "error": "vision_unavailable",
-                "detail": str(e),
-                "voice_still_works": True,
-                "note": "Voice and text chat stay available.",
-            },
-        ) from e
-    answer = res.get("answer") or ""
-    label = "Shared screen (LAN vision · Portable)" if source == "screen" else "Camera (LAN vision · Portable)"
+        detail = {
+            "error": "vision_unavailable",
+            "detail": str(e),
+            "voice_still_works": True,
+            "note": "Voice and text chat stay available.",
+        }
+        if cable_mode:
+            detail["cable_message"] = (
+                "Portable vision is unavailable. I cannot check the cable without it. "
+                "No model was loaded on Station, and I did not guess."
+            )
+        raise HTTPException(503, detail) from e
+    cable_info: dict[str, Any] | None = None
+    if cable_mode:
+        cable_info = cable_mod.analyze_frame(
+            question, res, profile_id=profile_id or "default"
+        )
+        answer = cable_info["answer"]
+        label = "Cable check (Portable vision + OCR · frame not saved)"
+    else:
+        answer = res.get("answer") or ""
+        label = "Shared screen (LAN vision · Portable)" if source == "screen" else "Camera (LAN vision · Portable)"
     if res.get("blurry"):
         label += " — image looks blurry"
     if conv_id:
@@ -1864,10 +2028,10 @@ async def vision_analyze(
             answer,
             device_id or None,
             profile_id=profile_id or "default",
-            meta={"source": source, "blurry": res.get("blurry"), "uncertain": res.get("uncertain")},
+            meta={"source": source, "blurry": res.get("blurry"), "uncertain": res.get("uncertain"), "cable": bool(cable_info)},
             source_kind=source,
         )
-    return {
+    out: dict[str, Any] = {
         "ok": True,
         "answer": answer,
         "ocr_text": res.get("ocr_text") or "",
@@ -1884,6 +2048,9 @@ async def vision_analyze(
         "conversation_id": conv_id or None,
         "frame_retained": False,
     }
+    if cable_info is not None:
+        out["cable"] = cable_info
+    return out
 
 
 @app.post("/api/vision/ask")
@@ -2027,6 +2194,29 @@ async def tools_weather(body: LookupIn) -> dict[str, Any]:
 @app.post("/api/tools/lookup")
 async def tools_lookup(body: LookupIn) -> dict[str, Any]:
     return await tools_mod.lookup(body.query, cfg(), body.allow_internet)
+
+
+async def _lab_readiness(c: dict[str, Any]) -> dict[str, Any]:
+    vision_worker = None
+    if lab_mod.wants_vision_worker(c):
+        vision_worker = await lab_mod.probe_portable_vision(c)
+    return await lab_mod.gather_readiness(c, vision_worker=vision_worker)
+
+
+@app.get("/api/lab/readiness")
+async def lab_readiness(job: str | None = None) -> dict[str, Any]:
+    """Read-only machine recommendation view from configured Fleet Monitor hosts."""
+    if not (cfg().get("lab") or {}).get("enabled", True):
+        return {"ok": True, "enabled": False, "read_only": True, "detail": "Lab readiness is disabled in config."}
+    result = dict(await _lab_readiness(cfg()))
+    if job:
+        wanted = job.strip().lower()
+        selected = [j for j in result.get("jobs") or [] if j.get("id") == wanted]
+        if not selected:
+            raise HTTPException(400, "unknown job type; use chat, vision, or render")
+        result["selected_job"] = wanted
+        result["jobs"] = selected
+    return result
 
 
 @app.get("/api/tools/config")

@@ -110,6 +110,17 @@ def init_db() -> None:
                     created_at REAL NOT NULL,
                     updated_at REAL NOT NULL
                 );
+                CREATE TABLE IF NOT EXISTS cable_notes (
+                    id TEXT PRIMARY KEY,
+                    profile_id TEXT NOT NULL DEFAULT 'default',
+                    descriptor TEXT NOT NULL,
+                    setup TEXT NOT NULL DEFAULT '',
+                    result TEXT NOT NULL DEFAULT 'video worked',
+                    content TEXT NOT NULL,
+                    source TEXT NOT NULL DEFAULT 'user-test',
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL
+                );
                 """
             )
             # Lightweight migrations for databases created by <= v1.4.1.
@@ -903,6 +914,117 @@ def save_game(game_id: str, game: str, state: dict, device_id: str | None = None
             )
             conn.commit()
             return {"id": game_id, "game": game, "state": state, "device_id": device_id}
+        finally:
+            conn.close()
+
+
+# ---------- cable test notes (explicit user results, never camera frames) ----------
+
+
+def add_cable_note(
+    *,
+    content: str,
+    descriptor: str = "unmarked",
+    setup: str = "",
+    result: str = "video worked",
+    profile_id: str = "default",
+    source: str = "user-test",
+) -> dict:
+    nid = str(uuid.uuid4())
+    now = time.time()
+    with _lock:
+        conn = _connect()
+        try:
+            conn.execute(
+                """INSERT INTO cable_notes(id,profile_id,descriptor,setup,result,content,source,created_at,updated_at)
+                   VALUES(?,?,?,?,?,?,?,?,?)""",
+                (
+                    nid,
+                    profile_id or "default",
+                    descriptor or "unmarked",
+                    setup or "",
+                    result or "video worked",
+                    content.strip(),
+                    source or "user-test",
+                    now,
+                    now,
+                ),
+            )
+            conn.commit()
+            return get_cable_note(nid) or {}
+        finally:
+            conn.close()
+
+
+def get_cable_note(note_id: str) -> dict | None:
+    with _lock:
+        conn = _connect()
+        try:
+            row = conn.execute("SELECT * FROM cable_notes WHERE id=?", (note_id,)).fetchone()
+            return dict(row) if row else None
+        finally:
+            conn.close()
+
+
+def list_cable_notes(profile_id: str | None = None, limit: int = 50) -> list[dict]:
+    with _lock:
+        conn = _connect()
+        try:
+            if profile_id:
+                rows = conn.execute(
+                    "SELECT * FROM cable_notes WHERE profile_id=? ORDER BY updated_at DESC LIMIT ?",
+                    (profile_id, limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT * FROM cable_notes ORDER BY updated_at DESC LIMIT ?", (limit,)
+                ).fetchall()
+            return [dict(r) for r in rows]
+        finally:
+            conn.close()
+
+
+def update_cable_note(
+    note_id: str,
+    *,
+    content: str | None = None,
+    descriptor: str | None = None,
+    setup: str | None = None,
+    result: str | None = None,
+) -> dict | None:
+    current = get_cable_note(note_id)
+    if not current:
+        return None
+    content = current["content"] if content is None else content.strip()
+    if not content:
+        return None
+    with _lock:
+        conn = _connect()
+        try:
+            conn.execute(
+                "UPDATE cable_notes SET content=?, descriptor=?, setup=?, result=?, updated_at=? WHERE id=?",
+                (
+                    content,
+                    current["descriptor"] if descriptor is None else descriptor,
+                    current["setup"] if setup is None else setup,
+                    current["result"] if result is None else result,
+                    time.time(),
+                    note_id,
+                ),
+            )
+            conn.commit()
+            return get_cable_note(note_id)
+        finally:
+            conn.close()
+
+
+def delete_cable_note(note_id: str) -> bool:
+    with _lock:
+        conn = _connect()
+        try:
+            cur = conn.execute("DELETE FROM cable_notes WHERE id=?", (note_id,))
+            conn.commit()
+            return cur.rowcount > 0
         finally:
             conn.close()
 

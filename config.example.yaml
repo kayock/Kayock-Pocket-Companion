@@ -20,6 +20,26 @@ intelligence:
   profile: "smart"
   profiles: {}
 
+lab:
+  # Read-only lab readiness. Uses these configured Fleet Monitor hosts only
+  # (GET /metrics); no network scan, model load, or job change.
+  enabled: true
+  timeout_sec: 4.0
+  stale_after_seconds: 30.0
+  busy_cpu_percent: 85.0
+  busy_gpu_percent: 85.0
+  busy_memory_percent: 90.0
+  check_vision_worker: true
+  # All four machines use the same readiness checks. Station is blocked only for
+  # Ultra inference jobs; non-inference jobs need a verified worker and capacity.
+  # Optional read-only Comic Reader job status URL per machine. Use only an
+  # existing route that lists tracked jobs (stale/missing status stays unknown).
+  # Portable defaults to the live Comic Reader endpoint on port 8781:
+  # http://10.0.0.45:8781/api/jobs/status (also reachable from Station via
+  # http://192.168.50.2:8781/api/jobs/status). It reads observed_at and
+  # max_age_seconds; worker readiness stays separate from tracked activity.
+  # machines: []
+
 providers:
   ollama:
     # Remote Portable Ollama (CPU-only chat; no Station model loads)

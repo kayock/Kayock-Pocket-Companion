@@ -111,6 +111,16 @@ DEFAULTS: dict[str, Any] = {
         "profile": "smart",
         "profiles": {},
     },
+    "lab": {
+        # Read-only lab readiness. Uses configured Fleet Monitor hosts only.
+        "enabled": True,
+        "timeout_sec": 4.0,
+        "stale_after_seconds": 30.0,
+        "busy_cpu_percent": 85.0,
+        "busy_gpu_percent": 85.0,
+        "busy_memory_percent": 90.0,
+        "check_vision_worker": True,
+    },
     "vision": {
         # Portable is the lab baseline. Calls go over the existing SSH key
         # (stdin/stdout); no new network port is opened on Station or Portable.
