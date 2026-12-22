@@ -1313,6 +1313,10 @@
       this._armedSession = 0;
       this._stopSession = 0;
       this._stopPromise = null;
+      this._startPromise = null;
+      this._cancelEpoch = 0;
+      this._maxTimer = null;
+      this._abort = null;
     }
 
     available() {
@@ -1423,22 +1427,50 @@
         this.onStatus("Local STT unavailable — use Classic recognition");
         return false;
       }
+      // Double-start / delayed-permission guard: one start in progress at a time.
+      if (this._startPromise) return this._startPromise;
+      const p = this._startPTTOnce();
+      this._startPromise = p;
+      try {
+        return await p;
+      } finally {
+        if (this._startPromise === p) this._startPromise = null;
+      }
+    }
+
+    async _startPTTOnce() {
       if (!MicLock.take("local_stt")) {
         MicLock.forceRelease();
         MicLock.take("local_stt");
       }
       this._captureSession += 1;
-      this._armedSession = this._captureSession;
+      const mySession = this._captureSession;
+      this._armedSession = mySession;
       this._pttMode = true;
       this._shouldRun = true;
       this._peakLevel = 0;
-      pttTrace({ kind: "start", engine: "local", session: this._captureSession || 0, event: "ptt_start" });
+      const epoch = this._cancelEpoch;
+      pttTrace({ kind: "start", engine: "local", session: mySession || 0, event: "ptt_start" });
       this.chunks = [];
       this.lastBytes = 0;
       this.recorder = null;
       this.pcmRecorder = null;
       try {
+        this._startPcmLevelPoll && 0;
+      } catch {}
+      try {
         const stream = await this._openStream();
+        // Quick release / Stop / camera-off while permission dialog was open:
+        // do not keep an orphaned capture after the user released.
+        if (epoch !== this._cancelEpoch || !this._pttMode || this._stopSession === mySession) {
+          try { stream.getTracks().forEach((t) => t.stop()); } catch {}
+          if (this.stream === stream) this.stream = null;
+          this.running = false;
+          this._pttMode = false;
+          MicLock.release("local_stt");
+          this._diag({ event: "ptt_cancelled_before_start" });
+          return false;
+        }
         if (preferPcmWavCapture()) {
           // iPhone / mobile Safari: PCM → 16 kHz mono WAV (avoids incomplete audio/mp4)
           this.captureMode = "pcm_wav";
@@ -1451,6 +1483,7 @@
           this._startPcmLevelPoll();
           this.onStatus("Listening… (Kayock Local STT / WAV)");
           this._diag({ event: "ptt_start", captureMode: "pcm_wav" });
+          this._armMaxUtterance();
           return true;
         }
         // Debug-only MediaRecorder path (opt-in). Prefer a single final blob — no timeslice —
@@ -1471,8 +1504,17 @@
         this._startLevelMeter(stream);
         this.onStatus("Listening… (Kayock Local STT / MediaRecorder)");
         this._diag({ event: "ptt_start", captureMode: "mediarecorder", mime: this._mime });
+        this._armMaxUtterance();
         return true;
       } catch (e) {
+        // Partial acquisition failure: release anything acquired.
+        try {
+          if (this.stream) this.stream.getTracks().forEach((t) => t.stop());
+        } catch {}
+        this.stream = null;
+        this.running = false;
+        this._pttMode = false;
+        this._stopLevelMeter();
         this.lastError = String(e && e.message ? e.message : e);
         MicLock.release("local_stt");
         this.onError(this.lastError);
@@ -1480,6 +1522,54 @@
         this._diag({ event: "ptt_fail" });
         return false;
       }
+    }
+
+    _armMaxUtterance() {
+      clearTimeout(this._maxTimer);
+      // Bound long utterances: auto-release after 30s and transcribe what was captured.
+      this._maxTimer = setTimeout(() => {
+        if (this._pttMode) {
+          try { this.stopPTTAndTranscribe(); } catch {}
+        }
+      }, 30000);
+    }
+
+    cancelCapture() {
+      // Cancel active capture and any pending STT upload; keep configured Listen preference.
+      this._cancelEpoch += 1;
+      clearTimeout(this._maxTimer);
+      this._maxTimer = null;
+      try {
+        if (this._abort) this._abort.abort();
+      } catch {}
+      this._abort = null;
+      const wasContinuous = this.continuousListen;
+      this._stopSession = this._armedSession;
+      clearTimeout(this._restartTimer);
+      this._shouldRun = false;
+      this._pttMode = false;
+      try {
+        if (this.recorder && this.recorder.state !== "inactive") this.recorder.stop();
+      } catch {}
+      if (this.pcmRecorder) {
+        try {
+          this.pcmRecorder.running = false;
+          this.pcmRecorder.stop();
+        } catch {}
+        this.pcmRecorder = null;
+      }
+      this.running = false;
+      this._stopLevelMeter();
+      if (this.stream) {
+        try { this.stream.getTracks().forEach((t) => t.stop()); } catch {}
+        this.stream = null;
+      }
+      this.recorder = null;
+      this.chunks = [];
+      this.onListening(false);
+      this.onLevel(0);
+      MicLock.release("local_stt");
+      this.continuousListen = wasContinuous;
     }
 
     async stopPTTAndTranscribe() {
@@ -1498,13 +1588,17 @@
 
     async _stopPTTAndTranscribeOnce(session) {
       pttTrace({ kind: "stop", engine: "local", session: session || this._armedSession || this._captureSession || 0, event: "ptt_stop" });
+      const stopEpoch = this._cancelEpoch;
       const ptt = this._pttMode;
+      clearTimeout(this._maxTimer);
+      this._maxTimer = null;
       let blob = null;
       let filename = "pocket-ptt.webm";
       let captureExtra = {};
 
       if (this.captureMode === "pcm_wav" && this.pcmRecorder) {
         const result = await this.pcmRecorder.stop();
+        if (stopEpoch !== this._cancelEpoch) return "";
         blob = result.blob;
         this._mime = result.mime;
         filename = result.filename;
@@ -1518,6 +1612,7 @@
         this.pcmRecorder = null;
       } else if (this.recorder && this.recorder.state !== "inactive") {
         blob = await stopMediaRecorderToBlob(this.recorder, this.chunks, this._mime);
+        if (stopEpoch !== this._cancelEpoch) return "";
         const mime = this._mime || blob.type || "";
         const ext = mime.includes("mp4") || mime.includes("m4a") || mime.includes("aac")
           ? "m4a"
@@ -1602,8 +1697,10 @@
         const hdrs = { "X-KPC-Stt-Id": corr_id };
         if (h["X-KPC-Token"]) hdrs["X-KPC-Token"] = h["X-KPC-Token"];
         pttTrace({ kind: "stt_request", engine: "local", session: this._armedSession || this._captureSession || 0 });
-        const res = await fetch(this.sttUrl + "?language=en", { method: "POST", headers: hdrs, body: fd });
+        this._abort = new AbortController();
+        const res = await fetch(this.sttUrl + "?language=en", { method: "POST", headers: hdrs, body: fd, signal: this._abort.signal });
         const rawText = await res.text();
+        if (stopEpoch !== this._cancelEpoch) return "";
         let body = {};
         try {
           body = JSON.parse(rawText);
@@ -1683,6 +1780,10 @@
         }
         return text;
       } catch (e) {
+        if (stopEpoch !== this._cancelEpoch || (e && e.name === "AbortError")) {
+          MicLock.release("local_stt");
+          return "";
+        }
         let msg = String(e && e.message ? e.message : e);
         if (/failed to fetch|networkerror|load failed/i.test(msg)) {
           msg =
@@ -1728,6 +1829,11 @@
 
     stopSession() {
       clearTimeout(this._restartTimer);
+      clearTimeout(this._maxTimer);
+      this._maxTimer = null;
+      this._cancelEpoch += 1;
+      try { if (this._abort) this._abort.abort(); } catch {}
+      this._abort = null;
       this._shouldRun = false;
       try {
         if (this.recorder && this.recorder.state !== "inactive") this.recorder.stop();
@@ -2167,11 +2273,21 @@
 
     async start() {
       if (this.running) return true;
+      if (this._starting) return false;
+      this._starting = true;
+      this._startToken = (this._startToken || 0) + 1;
+      const myToken = this._startToken;
       try {
-        this.stream = await navigator.mediaDevices.getUserMedia({
+        const stream = await navigator.mediaDevices.getUserMedia({
           audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
           video: false,
         });
+        // Stop called while permission prompt was pending: release and abort.
+        if (myToken !== this._startToken) {
+          try { stream.getTracks().forEach((t) => t.stop()); } catch {}
+          return false;
+        }
+        this.stream = stream;
         this.ctx = new (window.AudioContext || window.webkitAudioContext)();
         this.inputRate = this.ctx.sampleRate || 48000;
         if (this.ctx.state === "suspended") await this.ctx.resume();
@@ -2197,6 +2313,8 @@
         this.speaking = false;
         this.finalInFlight = false;
         this.partialInFlight = false;
+        this.pendingFinal = false;
+        this._abort = new AbortController();
         this.loudMs = 0;
         this.lastPartialAt = 0;
         this.silenceMs = 0;
@@ -2205,8 +2323,19 @@
         this.onState("listening");
         return true;
       } catch (e) {
+        try {
+          if (this.stream) this.stream.getTracks().forEach((t) => t.stop());
+        } catch {}
+        this.stream = null;
+        try { if (this.ctx) await this.ctx.close(); } catch {}
+        this.ctx = null;
+        this.node = null;
+        this.source = null;
+        this.running = false;
         this.onState("error", String(e && e.message ? e.message : e));
         return false;
+      } finally {
+        this._starting = false;
       }
     }
 
@@ -2261,6 +2390,14 @@
         this.speaking = true;
         this.speechChunks.push(c);
         this.speechSamples += c.length;
+        // Bound long utterances: cap retained audio at ~20s, then finish/upload.
+        if (this.speechSamples > this.inputRate * 20) {
+          const keep = Math.floor(this.inputRate * 20);
+          while (this.speechSamples > keep && this.speechChunks.length > 1) {
+            this.speechSamples -= this.speechChunks.shift().length;
+          }
+          if (!this.finalInFlight) this._finishUtterance();
+        }
         this._speechWasActive = true;
         // Streaming partial every ~1.4s while speech continues.
         if (!this.partialInFlight && now - this.lastPartialAt > 1400 && this.speechSamples > this.inputRate * 0.9) {
@@ -2296,11 +2433,20 @@
       this.partialInFlight = true;
       const session = this.session;
       try {
-        const blob = encodeWavMono16(this.speechChunks.slice(), this.inputRate, 16000);
-        const text = await this._postStt(blob);
-        if (session === this.session && text && !this.isSpeaking()) this.onPartial(text);
+        // Incremental partials upload only a bounded recent window (<=6s),
+        // not the repeatedly growing whole utterance prefix.
+        const maxSamples = Math.floor(this.inputRate * 6);
+        const recent = [];
+        let count = 0;
+        for (let i = this.speechChunks.length - 1; i >= 0 && count < maxSamples; i--) {
+          recent.unshift(this.speechChunks[i]);
+          count += this.speechChunks[i].length;
+        }
+        const blob = encodeWavMono16(recent, this.inputRate, 16000);
+        const text = await this._postStt(blob, session);
+        if (session === this.session && this.running && text && !this.isSpeaking()) this.onPartial(text);
       } catch (e) {
-        /* partials are best effort */
+        /* partials are best effort (including abort) */
       } finally {
         this.partialInFlight = false;
       }
@@ -2309,28 +2455,36 @@
     async _finishUtterance() {
       const session = this.session;
       // Do not clear the audio chunks while the previous final upload is still
-      // in flight; keep them so the next utterance is not silently lost.
-      if (this.finalInFlight) return;
+      // in flight; keep them and retry the final once the in-flight one ends.
+      if (this.finalInFlight) {
+        this.pendingFinal = true;
+        return;
+      }
       const blob = this._takeSpeechWav();
       if (!blob) return;
       this.finalInFlight = true;
       this.onState("transcribing");
       try {
-        const text = await this._postStt(blob);
+        const text = await this._postStt(blob, session);
         if (session === this.session && this.running) {
           if (text) this.onFinal(text);
           this.onState("listening");
         }
       } catch (e) {
+        if (e && e.name === "AbortError") return;
         if (session === this.session && this.running) {
           this.onState("error", String(e && e.message ? e.message : e));
         }
       } finally {
         this.finalInFlight = false;
+        if (this.pendingFinal && this.running) {
+          this.pendingFinal = false;
+          setTimeout(() => { if (this.running) this._finishUtterance(); }, 120);
+        }
       }
     }
 
-    async _postStt(blob) {
+    async _postStt(blob, session) {
       const fd = new FormData();
       fd.append("file", new Blob([blob], { type: "audio/wav" }), "hands-free.wav");
       const h = this.headers() || {};
@@ -2340,6 +2494,7 @@
         method: "POST",
         headers: hdrs,
         body: fd,
+        signal: this._abort ? this._abort.signal : undefined,
       });
       const raw = await res.text();
       let body = {};
@@ -2358,6 +2513,9 @@
     async stop() {
       this.running = false;
       this.session += 1;
+      this._startToken = (this._startToken || 0) + 1;
+      try { if (this._abort) this._abort.abort(); } catch {}
+      this._abort = null;
       try {
         if (this.node) this.node.disconnect();
       } catch {}
@@ -2385,6 +2543,7 @@
       this.speaking = false;
       this.finalInFlight = false;
       this.partialInFlight = false;
+      this.pendingFinal = false;
       this.loudMs = 0;
       this.silenceMs = 0;
       this._ttsWas = false;

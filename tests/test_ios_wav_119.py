@@ -35,10 +35,10 @@ def test_probe_uses_pcm_on_ios():
 
 
 def test_sw_and_cache_119():
-    assert 'CACHE = "kpc-shell-v2.0.0-gestures4"' in SW
-    assert 'version: "2.0.0"' in APP
-    assert "sw.js?v=2.0.0" in APP
-    assert "voice.js?v=2.0.0" in INDEX
+    assert 'CACHE = "kpc-shell-v2.0.1-gestures4"' in SW
+    assert 'version: "2.0.1"' in APP
+    assert "sw.js?v=2.0.1" in APP
+    assert "voice.js?v=2.0.1" in INDEX
     assert "preferPcmWavCapture" in VOICE
     assert "return true;" in VOICE  # Local STT PCM default (v1.4.1)
 

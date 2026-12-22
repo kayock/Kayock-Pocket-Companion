@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Update the Kayock Command Center homepage Pocket cards for Ultra v2.0.0.
+"""Update the Kayock Command Center homepage Pocket cards for Ultra v2.0.1.
 
-Makes the existing live Pocket card the v2.0.0 Ultra primary card, adds a
+Makes the existing live Pocket card the v2.0.1 Ultra primary card, adds a
 plainly labelled v1.4.1 rollback card, keeps the development preview card and
 preserves every unrelated card. Dry run by default; writes a timestamped backup
 with --apply; supports --rollback and --list-backups.
@@ -36,7 +36,7 @@ def _primary_card(lan: str, old: dict | None = None) -> dict:
             "host": "Station",
             "url": f"https://{lan}:7475/",
             "health": f"http://{lan}:7474/api/health",
-            "description": "v2.0.0 LOOI Ultra — Bryce ALS Q4_K_M on Portable, gestures, expressions and Pocket Arcade. Product /product/",
+            "description": "v2.0.1 LOOI Ultra — Bryce ALS Q4_K_M on Portable, gestures, expressions and Pocket Arcade. Product /product/",
         }
     )
     return card
@@ -67,7 +67,7 @@ def _preview_card(lan: str) -> dict:
         "category": "AI & Agents",
         "host": "Station",
         "url": f"https://{lan}:7476/",
-        "description": "Development preview v2.0.0 — retained for testing; not production",
+        "description": "Development preview v2.0.1 — retained for testing; not production",
         "icon": "bot",
         "repo": "https://github.com/kayock/Kayock-Pocket-Companion",
     }
@@ -89,7 +89,7 @@ def update_config(data: dict, lan: str) -> tuple[dict, list[str]]:
         new = _primary_card(lan, old)
         if new != old:
             apps[primary_idx] = new
-            notes.append("updated primary card to Ultra v2.0.0")
+            notes.append("updated primary card to Ultra v2.0.1")
     preview_idx = next((i for i, c in enumerate(apps) if isinstance(c, dict) and (c.get("id") == PREVIEW_ID or c.get("name") == "Pocket Companion Ultra (Preview)")), None)
     if preview_idx is None:
         apps.insert(primary_idx + 1, _preview_card(lan))

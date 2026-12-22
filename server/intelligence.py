@@ -144,10 +144,19 @@ async def ensure_qdrant_collection(cfg: dict[str, Any], vector_size: int = 768) 
 
 
 async def embed_ollama(cfg: dict[str, Any], text: str, model: str | None = None) -> list[float]:
+    """Optional embeddings: remote LAN only. Never falls back to Station/localhost."""
+    from . import providers as prov
+
     oc = (cfg.get("providers") or {}).get("ollama") or {}
-    base = (oc.get("base_url") or "http://127.0.0.1:11434").rstrip("/")
+    base = (oc.get("base_url") or "").rstrip("/")
+    if not base:
+        raise RuntimeError("No remote LAN Ollama endpoint configured for embeddings (Station inference disabled).")
+    prov.assert_remote_inference_url(base, cfg, "embeddings")
     model = model or oc.get("embed_model") or "nomic-embed-text:v1.5"
-    async with httpx.AsyncClient(timeout=60.0) as client:
+    verify = oc.get("verify_tls")
+    if verify is None:
+        verify = (cfg.get("tls") or {}).get("verify", False)
+    async with httpx.AsyncClient(timeout=60.0, verify=bool(verify)) as client:
         r = await client.post(
             f"{base}/api/embeddings",
             json={"model": model, "prompt": text},

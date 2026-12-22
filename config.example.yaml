@@ -79,7 +79,15 @@ providers:
     first_token_timeout_sec: 45
     stream_inactivity_timeout_sec: 45
     total_timeout_sec: 120
+    max_context_chars: 6000
+    max_history_messages: 6
+    max_tokens: 260
+    temperature: 0.6
+    max_concurrent: 1
+    max_queue: 2
+    queue_timeout_sec: 20
   als:
+    # Disabled: no Station/local inference. Remote-only embeddings never infer on Station.
     base_url: ""
     enabled: false
     token: ""
@@ -104,6 +112,7 @@ providers:
     transcribe_path: "/v1/audio/transcriptions"
     health_path: "/health"
     timeout_sec: 60
+    max_upload_bytes: 26214400
     token_env: "KPC_STT_WORKER_TOKEN"
   samwise_mcp:
     # Enable only when Windows/Station MCP bridge is verified live
@@ -111,8 +120,21 @@ providers:
     enabled: false
     bearer_token: ""
     allow_memory_writes: false
+  # Optional embeddings / semantic recall: remote LAN only. Never falls back to
+  # Station/localhost inference. Disabled by default.
+  samwise_memory:
+    base_url: ""
+    enabled: false
+  qdrant:
+    base_url: "http://10.0.0.45:6333"
+    enabled: false
+    collection: "pocket_companion_memory"
+    inject_on_chat: true
+    vector_size: 768
 
 # Private Bridge -> Pocket Samwise controls. Set token via KPC_SAMWISE_BRIDGE_TOKEN.
+# Private Bridge -> Pocket Samwise controls. Set token via KPC_SAMWISE_BRIDGE_TOKEN
+# (environment-only secrets are never written to config.yaml).
 samwise_bridge:
   token: ""
   token_env: "KPC_SAMWISE_BRIDGE_TOKEN"
@@ -120,18 +142,27 @@ samwise_bridge:
   max_text_chars: 2000
   # Final transcript text sent by a paired tab expires after this many seconds.
   message_ttl_seconds: 120.0
-  samwise_memory:
-    base_url: ""
-    enabled: false
-  qdrant:
-    base_url: "http://127.0.0.1:6333"
-    enabled: false
-    collection: "pocket_companion_memory"
-    inject_on_chat: true
-    vector_size: 768
+vision:
+  enabled: true
+  transport: portable_ssh
+  ssh_host: "kayock@10.0.0.45"
+  worker_path: "~/pocket-vision-worker.py"
+  max_concurrent: 1
+  max_queue: 2
+  queue_timeout_sec: 45
+  timeout_sec: 165
+  max_image_bytes: 8388608
+  observation_ttl_sec: 1800
+
+# Same-origin by default. Add explicit origins only if you intentionally allow
+# cross-origin browser access; wildcard plus unauthenticated admin is not implicit.
+cors:
+  allow_origins: []
 
 companion:
   name: "Pocket"
+  # IANA timezone used for reminders, date/time context and DST handling.
+  timezone: "America/Denver"
   personality: "warm, curious, concise, playful without being childish"
   device_sync: true
   morning_briefing_hour: 7

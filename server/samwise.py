@@ -386,6 +386,13 @@ class SamwiseBridgeState:
             if existing is not None:
                 if existing.get("tab_id") != tab_id:
                     raise SamwiseError(409, "request_id_conflict", "That request_id was already used for another tab.", request_id=request_id)
+                if (existing.get("text") or "") != literal:
+                    raise SamwiseError(
+                        409,
+                        "request_id_conflict",
+                        "That request_id was already used with different text. Use a new request_id for a changed payload.",
+                        request_id=request_id,
+                    )
                 return {
                     "ok": True,
                     "tab_id": tab_id,
@@ -592,6 +599,12 @@ class SamwiseBridgeState:
                     None,
                 )
                 if existing is not None:
+                    if (existing.get("text") or "") != literal:
+                        raise SamwiseError(
+                            409,
+                            "client_message_id_conflict",
+                            "That client_message_id was already used with different text. Use a new client_message_id for a changed payload.",
+                        )
                     return {
                         "ok": True,
                         "tab_id": tab_id,

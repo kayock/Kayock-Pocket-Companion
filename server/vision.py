@@ -37,9 +37,11 @@ def _settings(cfg: dict[str, Any]) -> dict[str, Any]:
         "ssh_host": v.get("ssh_host") or "kayock@10.0.0.45",
         "worker_path": v.get("worker_path") or "~/pocket-vision-worker.py",
         "max_concurrent": max(1, int(v.get("max_concurrent") or 1)),
+        "max_queue": max(0, int(v.get("max_queue") if v.get("max_queue") is not None else 2)),
         "queue_timeout_sec": float(v.get("queue_timeout_sec") or 45),
         "timeout_sec": float(v.get("timeout_sec") or 165),
         "max_image_bytes": int(v.get("max_image_bytes") or 8 * 1024 * 1024),
+        "observation_ttl_sec": float(v.get("observation_ttl_sec") or 1800),
     }
 
 
@@ -65,6 +67,29 @@ def _ssh_cmd(vs: dict[str, Any], remote_args: str = "") -> list[str]:
     ]
 
 
+async def _reap(proc: asyncio.subprocess.Process | None) -> None:
+    """Kill and reap a child process so timed out/cancelled SSH jobs do not leak."""
+    if proc is None:
+        return
+    try:
+        if proc.returncode is None:
+            try:
+                proc.kill()
+            except ProcessLookupError:
+                pass
+        try:
+            await asyncio.wait_for(proc.wait(), timeout=3.0)
+        except Exception:
+            pass
+    finally:
+        for stream in (proc.stdin, proc.stdout, proc.stderr):
+            try:
+                if stream is not None:
+                    stream.close()
+            except Exception:
+                pass
+
+
 async def _run_ssh(cfg: dict[str, Any], payload: dict[str, Any] | None, timeout: float) -> dict[str, Any]:
     vs = _settings(cfg)
     proc = await asyncio.create_subprocess_exec(
@@ -76,14 +101,16 @@ async def _run_ssh(cfg: dict[str, Any], payload: dict[str, Any] | None, timeout:
     raw_in = json.dumps(payload or {}).encode("utf-8")
     try:
         out, err = await asyncio.wait_for(proc.communicate(raw_in), timeout=timeout)
-    except asyncio.TimeoutError:
-        try:
-            proc.kill()
-        except Exception:
-            pass
-        raise VisionUnavailable(f"vision worker timed out after {int(timeout)}s")
+    except asyncio.TimeoutError as exc:
+        await _reap(proc)
+        raise VisionUnavailable(f"vision worker timed out after {int(timeout)}s") from exc
+    except BaseException:
+        # Covers task cancellation (client disconnect / server shutdown).
+        await _reap(proc)
+        raise
     text = (out or b"").decode("utf-8", "replace").strip()
     err_text = (err or b"").decode("utf-8", "replace").strip()
+    await _reap(proc)
     if not text:
         raise VisionUnavailable(f"vision worker returned no output: {err_text[:300] or 'ssh error'}")
     # Last line is JSON (ssh warnings may precede it).
@@ -98,7 +125,7 @@ async def status(cfg: dict[str, Any], *, max_age: float = 15.0) -> dict[str, Any
     vs = _settings(cfg)
     now = time.time()
     if _state["status"] is not None and now - _state["status_at"] < max_age:
-        return {**_state["status"], "cached": True, "active_jobs": _state["active"]}
+        return {**_state["status"], "cached": True, "active_jobs": _state["active"], "queued": _state["queued"]}
     out: dict[str, Any] = {
         "ok": False,
         "enabled": vs["enabled"],
@@ -119,7 +146,14 @@ async def status(cfg: dict[str, Any], *, max_age: float = 15.0) -> dict[str, Any
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
-            so, se = await asyncio.wait_for(proc.communicate(), timeout=10.0)
+            try:
+                so, se = await asyncio.wait_for(proc.communicate(), timeout=10.0)
+            except (asyncio.TimeoutError, asyncio.CancelledError) as exc:
+                await _reap(proc)
+                if isinstance(exc, asyncio.CancelledError):
+                    raise
+                raise VisionUnavailable("vision status timed out after 10s") from exc
+            await _reap(proc)
             txt = (so or b"").decode("utf-8", "replace").strip()
             line = txt.splitlines()[-1] if txt else ""
             data = json.loads(line) if line else {}
@@ -143,6 +177,9 @@ async def status(cfg: dict[str, Any], *, max_age: float = 15.0) -> dict[str, Any
                 f"Portable vision worker unreachable: {type(e).__name__}: {e}"
                 + (f" ({detail})" if detail else "")
             )
+            await _reap(proc)
+    out["queued"] = _state["queued"]
+    out["active_jobs"] = _state["active"]
     _state["status"] = out
     _state["status_at"] = now
     return {**out, "cached": False}
@@ -169,10 +206,28 @@ async def analyze(
 
     sem = _sem(vs["max_concurrent"])
     t0 = time.time()
+    if sem.locked() and _state["queued"] >= vs["max_queue"]:
+        raise VisionBusy(
+            f"Vision queue is full ({_state['active']} active, {_state['queued']} queued). Try again shortly."
+        )
+    queued_here = False
+    if sem.locked():
+        _state["queued"] += 1
+        queued_here = True
     try:
         await asyncio.wait_for(sem.acquire(), timeout=vs["queue_timeout_sec"])
     except asyncio.TimeoutError as e:
-        raise VisionBusy("Vision queue is full (another vision job is running). Try again shortly.") from e
+        if queued_here:
+            _state["queued"] = max(0, _state["queued"] - 1)
+        raise VisionBusy(
+            f"Vision queue is full (waited {int(vs['queue_timeout_sec'])}s). Try again shortly."
+        ) from e
+    except BaseException:
+        if queued_here:
+            _state["queued"] = max(0, _state["queued"] - 1)
+        raise
+    if queued_here:
+        _state["queued"] = max(0, _state["queued"] - 1)
     t_run = time.time()
     _state["active"] += 1
     try:

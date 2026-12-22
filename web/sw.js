@@ -1,12 +1,40 @@
 /* Kayock Pocket Companion — offline application shell */
-const CACHE = "kpc-shell-v2.0.0-gestures4";
+const CACHE = "kpc-shell-v2.0.1-gestures4";
+
+// Required app-shell assets. Cache each independently so one missing icon cannot
+// break offline use of the core UI.
+const SHELL_ASSETS = [
+  "/",
+  "/settings",
+  "/manifest.webmanifest",
+  "/css/app.css",
+  "/js/kayock-vocab.js",
+  "/js/kayock-voice-providers.js",
+  "/js/face-sdk.js",
+  "/js/face-themes.js",
+  "/js/expression-engine.js",
+  "/js/gesture-engine.js",
+  "/js/face.js",
+  "/js/voice.js",
+  "/js/presence.js",
+  "/js/latency.js",
+  "/js/app.js",
+  "/js/arcade.js",
+  "/js/ultra.js",
+  "/js/samwise.js",
+  "/icons/icon-192.png",
+];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
     caches
       .open(CACHE)
       .then((cache) =>
-        cache.addAll(["/", "/settings", "/manifest.webmanifest", "/icons/icon-192.png"]).catch(() => {})
+        Promise.allSettled(
+          SHELL_ASSETS.map((url) =>
+            cache.add(new Request(url, { cache: "reload" })).catch(() => {})
+          )
+        )
       )
       .then(() => self.skipWaiting())
   );
@@ -50,30 +78,26 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // App shell assets: network-first
-  if (
-    url.pathname.startsWith("/js/") ||
-    url.pathname.startsWith("/css/") ||
-    url.pathname === "/" ||
-    url.pathname === "/settings" ||
-    url.pathname === "/sw.js"
-  ) {
+  // App shell / static assets: network-first with cache update, offline fallback.
+  if (method === "GET" || method === "HEAD") {
     event.respondWith(
-      fetch(event.request).catch(() => caches.match(event.request).then((c) => c || fetch(event.request)))
-    );
-    return;
-  }
-
-  event.respondWith(
-    caches.match(event.request).then((cached) => {
-      const net = fetch(event.request)
+      fetch(event.request)
         .then((res) => {
-          const copy = res.clone();
-          caches.open(CACHE).then((c) => c.put(event.request, copy));
+          if (res && res.ok && url.origin === self.location.origin) {
+            const copy = res.clone();
+            caches.open(CACHE).then((c) => c.put(event.request, copy)).catch(() => {});
+          }
           return res;
         })
-        .catch(() => cached);
-      return cached || net;
-    })
-  );
+        .catch(async () => {
+          const cached = await caches.match(event.request, { ignoreSearch: true });
+          if (cached) return cached;
+          if (event.request.mode === "navigate" || url.pathname === "/") {
+            const shell = await caches.match("/");
+            if (shell) return shell;
+          }
+          return new Response("Offline", { status: 503, headers: { "Content-Type": "text/plain" } });
+        })
+    );
+  }
 });

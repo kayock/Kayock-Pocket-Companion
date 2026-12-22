@@ -4,10 +4,13 @@ from __future__ import annotations
 
 import copy
 import os
+import tempfile
 from pathlib import Path
 from typing import Any
 
 import yaml
+
+from . import __version__
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA_DIR = Path(os.environ.get("KPC_DATA_DIR", ROOT / "data"))
@@ -15,6 +18,21 @@ CERT_DIR = Path(os.environ.get("KPC_CERT_DIR", ROOT / "certs"))
 WEB_DIR = ROOT / "web"
 EXAMPLE_CONFIG = ROOT / "config.example.yaml"
 RUNTIME_CONFIG = DATA_DIR / "config.yaml"
+LAST_KNOWN_GOOD = DATA_DIR / "config.yaml.lkg"
+
+# Env override map: env var -> dotted config path. These values are applied at
+# load time only and are never persisted by save_config().
+_ENV_OVERRIDES: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("KPC_HOST", ("host",)),
+    ("KPC_PORT", ("port",)),
+    ("KPC_TLS_PORT", ("tls_port",)),
+    ("KPC_ADMIN_TOKEN", ("auth", "admin_token")),
+    ("KPC_OLLAMA_URL", ("providers", "ollama", "base_url")),
+    ("KPC_VOICE_URL", ("providers", "kayock_voice", "base_url")),
+    ("KPC_STT_URL", ("providers", "stt", "base_url")),
+)
+
+_config_state: dict[str, Any] = {"recovered": False, "source": "ok", "error": ""}
 
 DEFAULTS: dict[str, Any] = {
     "host": "0.0.0.0",
@@ -74,6 +92,9 @@ DEFAULTS: dict[str, Any] = {
             "first_token_timeout_sec": 45,
             "stream_inactivity_timeout_sec": 45,
             "total_timeout_sec": 120,
+            "max_concurrent": 1,
+            "max_queue": 2,
+            "queue_timeout_sec": 20,
         },
         "als": {"base_url": "", "enabled": False, "token": ""},
         "kayock_voice": {
@@ -141,9 +162,11 @@ DEFAULTS: dict[str, Any] = {
         "ssh_host": "kayock@10.0.0.45",
         "worker_path": "~/pocket-vision-worker.py",
         "max_concurrent": 1,
+        "max_queue": 2,
         "queue_timeout_sec": 45,
         "timeout_sec": 165,
         "max_image_bytes": 8388608,
+        "observation_ttl_sec": 1800,
     },
     "tools": {
         # Internet lookup is opt-in: browser toggle sends allow_internet=true.
@@ -161,8 +184,15 @@ DEFAULTS: dict[str, Any] = {
         "quiet_hours_end": 7,
         "wake_phrase": "Hey Samwise",
         "location": "",
+        "timezone": "",
         "presence_greetings": True,
         "show_subtitles_default": True,
+    },
+    "cors": {
+        # Same-origin only by default. Add explicit origins only if a separate
+        # browser app must call Pocket cross-origin; server-side clients such as
+        # the Windows Samwise Bridge are not affected by CORS.
+        "allow_origins": [],
     },
     "animation": {
         "default_quality": "high",
@@ -174,6 +204,11 @@ DEFAULTS: dict[str, Any] = {
         "camera_local_only": True,
         "face_recognition_default": False,
         "continuous_listen_default": False,
+        "save_mic_audio": False,
+        "save_camera_frames": False,
+        "save_screen_frames": False,
+        "save_ocr_text": False,
+        "retention_days": 30,
     },
 }
 
@@ -201,35 +236,173 @@ def ensure_runtime_config() -> Path:
     return RUNTIME_CONFIG
 
 
-def load_config() -> dict[str, Any]:
-    ensure_runtime_config()
-    raw: dict[str, Any] = {}
+def _parse_file(path: Path) -> dict[str, Any]:
+    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if data is None:
+        return {}
+    if not isinstance(data, dict):
+        raise ValueError("config root must be a mapping")
+    return data
+
+
+def _validate_config(cfg: dict[str, Any]) -> None:
+    if not isinstance(cfg, dict):
+        raise ValueError("config must be a mapping")
+    for section in ("providers", "vision", "companion", "auth", "privacy", "lab", "tools"):
+        val = cfg.get(section)
+        if section in cfg and val is not None and not isinstance(val, dict):
+            raise ValueError(f"config.{section} must be a mapping")
+    for key in ("port", "tls_port"):
+        try:
+            port = int(cfg.get(key))
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"config.{key} must be an integer") from exc
+        if not (1 <= port <= 65535):
+            raise ValueError(f"config.{key} out of range")
+    providers = cfg.get("providers") if isinstance(cfg.get("providers"), dict) else {}
+    for pname in ("ollama", "llama_cpp", "kayock_voice", "stt", "samwise_mcp"):
+        p = providers.get(pname)
+        if p is not None and not isinstance(p, dict):
+            raise ValueError(f"config.providers.{pname} must be a mapping")
+    origins = (cfg.get("cors") or {}).get("allow_origins") if isinstance(cfg.get("cors"), dict) else None
+    if origins is not None and not isinstance(origins, list):
+        raise ValueError("config.cors.allow_origins must be a list")
+
+
+def config_status() -> dict[str, Any]:
+    return dict(_config_state)
+
+
+def _write_atomic(path: Path, text: str, mode: int | None = None) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=str(path.parent))
+    tmp = Path(tmp_name)
     try:
-        raw = yaml.safe_load(RUNTIME_CONFIG.read_text(encoding="utf-8")) or {}
-    except Exception:
-        raw = {}
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+        if mode is not None:
+            os.chmod(tmp, mode)
+        os.replace(tmp, path)
+        try:
+            dir_fd = os.open(str(path.parent), os.O_DIRECTORY)
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
+        except OSError:
+            pass
+    finally:
+        if tmp.exists():
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+
+
+def load_file_config() -> dict[str, Any]:
+    """Load merged defaults + config file WITHOUT environment overrides.
+
+    Corrupt/invalid files recover from the last-known-good snapshot (or the
+    example config) and record a visible notice instead of silently falling
+    back to defaults.
+    """
+    ensure_runtime_config()
+    _config_state.update({"recovered": False, "source": "file", "error": ""})
+    raw: dict[str, Any] | None = None
+    error = ""
+    try:
+        raw = _parse_file(RUNTIME_CONFIG)
+        candidate = _deep_merge(DEFAULTS, raw)
+        _validate_config(candidate)
+    except Exception as exc:
+        error = f"{type(exc).__name__}: {exc}"
+        raw = None
+    if raw is None:
+        # Recover last-known-good snapshot, then example config, then defaults.
+        for fallback_path, label in ((LAST_KNOWN_GOOD, "last-known-good"), (EXAMPLE_CONFIG, "example")):
+            try:
+                if fallback_path.exists():
+                    fb = _parse_file(fallback_path)
+                    candidate = _deep_merge(DEFAULTS, fb)
+                    _validate_config(candidate)
+                    raw = fb
+                    _config_state.update({"recovered": True, "source": label, "error": error})
+                    break
+            except Exception:
+                continue
+        if raw is None:
+            raw = {}
+            _config_state.update({"recovered": True, "source": "defaults", "error": error})
     cfg = _deep_merge(DEFAULTS, raw)
-    # Environment overrides for deployment
-    if os.environ.get("KPC_HOST"):
-        cfg["host"] = os.environ["KPC_HOST"]
-    if os.environ.get("KPC_PORT"):
-        cfg["port"] = int(os.environ["KPC_PORT"])
-    if os.environ.get("KPC_TLS_PORT"):
-        cfg["tls_port"] = int(os.environ["KPC_TLS_PORT"])
-    if os.environ.get("KPC_ADMIN_TOKEN") is not None:
-        cfg["auth"]["admin_token"] = os.environ["KPC_ADMIN_TOKEN"]
-    if os.environ.get("KPC_OLLAMA_URL"):
-        cfg["providers"]["ollama"]["base_url"] = os.environ["KPC_OLLAMA_URL"]
-    if os.environ.get("KPC_VOICE_URL"):
-        cfg["providers"]["kayock_voice"]["base_url"] = os.environ["KPC_VOICE_URL"]
-    if os.environ.get("KPC_STT_URL"):
-        cfg["providers"]["stt"]["base_url"] = os.environ["KPC_STT_URL"]
+    if _config_state["source"] == "file" and not LAST_KNOWN_GOOD.exists():
+        try:
+            _write_atomic(LAST_KNOWN_GOOD, yaml.safe_dump(raw, sort_keys=False), 0o600)
+        except OSError:
+            pass
+    return cfg
+
+
+def load_config() -> dict[str, Any]:
+    cfg = load_file_config()
+    # Environment overrides for deployment (never persisted by save_config).
+    for env_name, keys in _ENV_OVERRIDES:
+        val = os.environ.get(env_name)
+        if val is None:
+            continue
+        if env_name == "KPC_ADMIN_TOKEN" and val == "":
+            continue
+        if not val and env_name != "KPC_ADMIN_TOKEN":
+            continue
+        target = cfg
+        for k in keys[:-1]:
+            if not isinstance(target.get(k), dict):
+                target[k] = {}
+            target = target[k]
+        try:
+            target[keys[-1]] = int(val) if env_name in ("KPC_PORT", "KPC_TLS_PORT") else val
+        except ValueError:
+            pass
     return cfg
 
 
 def save_config(cfg: dict[str, Any]) -> None:
+    """Validate and atomically write config, never persisting env-only values."""
     ensure_runtime_config()
-    RUNTIME_CONFIG.write_text(yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+    to_save = copy.deepcopy(cfg)
+    # Strip values that came only from the environment; the config file must
+    # not capture environment-only secrets or deployment overrides.
+    for env_name, keys in _ENV_OVERRIDES:
+        val = os.environ.get(env_name)
+        if val is None:
+            continue
+        try:
+            current = load_file_config()
+            for k in keys[:-1]:
+                current = current.get(k, {}) if isinstance(current, dict) else {}
+            file_val = current.get(keys[-1]) if isinstance(current, dict) else None
+            target = to_save
+            for k in keys[:-1]:
+                target = target.get(k, {}) if isinstance(target, dict) else {}
+            if isinstance(target, dict):
+                if file_val is None:
+                    target.pop(keys[-1], None)
+                else:
+                    target[keys[-1]] = file_val
+        except Exception:
+            pass
+    _validate_config(to_save)
+    mode = None
+    try:
+        mode = RUNTIME_CONFIG.stat().st_mode & 0o777
+    except OSError:
+        mode = 0o600
+    _write_atomic(RUNTIME_CONFIG, yaml.safe_dump(to_save, sort_keys=False), mode)
+    try:
+        _write_atomic(LAST_KNOWN_GOOD, yaml.safe_dump(to_save, sort_keys=False), 0o600)
+    except OSError:
+        pass
 
 
 def public_config(cfg: dict[str, Any]) -> dict[str, Any]:
@@ -282,6 +455,10 @@ def public_config(cfg: dict[str, Any]) -> dict[str, Any]:
             ),
             "paired_tab_ttl_seconds": float((cfg.get("samwise_bridge") or {}).get("tab_ttl_seconds") or 12.0),
         },
-        "version": "1.1.4",
-        "edition": "Responsiveness",
+        "version": __version__,
+        "edition": "LOOI Ultra",
+        "config_status": config_status(),
+        "cors": {
+            "same_origin_only": not bool((cfg.get("cors") or {}).get("allow_origins")),
+        },
     }

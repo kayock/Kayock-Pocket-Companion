@@ -203,7 +203,7 @@ def test_homepage_update_makes_ultra_primary_and_keeps_rollback(tmp_path):
     )
     old = fixture.read_text(encoding="utf-8")
     new = hp.update_text(old, "10.0.0.202")
-    assert "v2.0.0 LOOI Ultra" in new
+    assert "v2.0.1 LOOI Ultra" in new
     assert hp.ROLLBACK_TITLE in new
     assert "rollback_looi_ultra.sh" in new
     assert hp.PREVIEW_TITLE in new and "https://10.0.0.202:7476/" in new
@@ -320,7 +320,7 @@ def test_command_center_update_makes_ultra_primary_keeps_preview_and_unrelated(t
                 "category": "AI & Agents",
                 "host": "Station",
                 "url": "https://10.0.0.202:7476/",
-                "description": "Pocket Ultra v2.0.0 preview",
+                "description": "Pocket Ultra v2.0.1 preview",
                 "icon": "bot",
                 "repo": "https://github.com/kayock/Kayock-Pocket-Companion",
             },

@@ -45,7 +45,7 @@ def main() -> int:
     def assets():
         html = client.get("/").text
         js = client.get("/js/ultra.js").text
-        return "ultra.js?v=2.0.0" in html and "HandsFreeSession" in client.get("/js/voice.js").text and "stopLookAll" in js, "index + ultra.js served"
+        return "ultra.js?v=2.0.1" in html and "HandsFreeSession" in client.get("/js/voice.js").text and "stopLookAll" in js, "index + ultra.js served"
 
     def memory_flow():
         r = client.post("/api/chat", json={"message": "remember that acceptance likes green tea", "device_id": dev, "profile_id": "eric", "stream": False})
@@ -133,7 +133,7 @@ def main() -> int:
         return r.status_code == 200 and bool((j.get("text") or "").strip()), f"text={j.get('text')!r} worker={j.get('worker')}"
 
     check("health", health)
-    check("assets v2.0.0", assets)
+    check("assets v2.0.1", assets)
     check("memory provenance/edit/forget/off", memory_flow)
     check("reminder fires + ack", reminder_flow)
     check("game completes", game_flow)

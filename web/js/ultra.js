@@ -1,5 +1,5 @@
 /**
- * Pocket Companion LOOI Ultra client (v2.0.0)
+ * Pocket Companion LOOI Ultra client (v2.0.1)
  * - Hands-free session with streaming transcription, barge-in and visible Stop
  * - Look at this (camera snapshot, read label, live mode, gestures)
  * - Look at my screen (native picker, explicit sharing state, instant stop)
@@ -187,6 +187,8 @@
   let gestureCapture = null;
   let gestureCaptureSeq = 0;
   let gestureBusy = false;
+  let gestureEpoch = 0;
+  let gestureActive = null;
   let gestureShotState = "off";
   let gestureShotDetail = "";
   let gestureRetryMode = "";
@@ -403,6 +405,7 @@
     updateSnapshotControls();
   }
   function clearGestureCapture() {
+    gestureEpoch += 1;
     gestureCapture = null;
     gestureRetryMode = "";
     gestureShotState = "off";
@@ -481,7 +484,11 @@
     const was = snapshotArmed || snapshotContinuous;
     snapshotArmed = false;
     snapshotContinuous = false;
-    if (!gestureBusy) clearGestureCapture();
+    // Camera-off / stop / hidden-tab cancels any queued or delayed snapshot work.
+    gestureEpoch += 1;
+    gestureBusy = false;
+    gestureActive = null;
+    clearGestureCapture();
     updateArmUi();
     if (was && reason === "camera_off") {
       setLookState("Camera off — gesture snapshot modes ended and transient capture cleared.");
@@ -697,16 +704,22 @@
   async function submitGestureCapture(frozen, opts = {}) {
     if (!frozen || gestureBusy) return;
     gestureBusy = true;
+    gestureActive = frozen;
+    const epoch = gestureEpoch;
+    const stillCurrent = () => gestureCapture === frozen && gestureActive === frozen && epoch === gestureEpoch;
     updateSnapshotControls();
     const simulated = !!(opts && opts.simulated);
     try {
       const blob = await frozen.blobPromise;
       if (!blob) throw new Error("Could not encode the captured frame.");
+      if (!stillCurrent()) return;
       const q = lookQuestion.value.trim() || "Gesture-requested snapshot: what is this?";
       // Wait without submitting duplicates if Portable is already busy.
       let waited = 0;
       while (waited < 90) {
+        if (!stillCurrent()) return;
         if (!(await visionWorkerBusy())) break;
+        if (!stillCurrent()) return;
         setGestureShotState(
           "waiting",
           "WAITING FOR PORTABLE — frame held in memory; no duplicate sent.",
@@ -716,7 +729,7 @@
         await sleep(900);
         waited += 0.9;
       }
-      if (gestureCapture !== frozen) return;
+      if (!stillCurrent()) return;
       setGestureShotState(
         "analyzing",
         "ANALYZING — Portable vision is reading the captured frame",
@@ -726,10 +739,12 @@
       let r = null;
       let busyRetries = 0;
       while (true) {
+        if (!stillCurrent()) return;
         try {
           r = await sendFrame(blob, { question: q, mode: "object", source: "camera" });
           break;
         } catch (e) {
+          if (!stillCurrent()) return;
           const busy = !!(e && (e.status === 429 || (e.body && e.body.error === "vision_busy")));
           if (busy && busyRetries < 3) {
             busyRetries++;
@@ -744,6 +759,8 @@
           throw e;
         }
       }
+      // Camera-off / stop / hidden-tab after the upload started: discard late result and speech.
+      if (!stillCurrent()) return;
       renderVisionResult(r);
       setGestureShotState(
         "completed",
@@ -767,6 +784,7 @@
         }));
       } catch {}
     } catch (e) {
+      if (!stillCurrent()) return;
       const detail = e && e.body && e.body.detail;
       const msg =
         (detail && typeof detail === "object" ? detail.detail || detail.error : detail) ||
@@ -790,8 +808,11 @@
         }));
       } catch {}
     } finally {
-      gestureBusy = false;
-      updateSnapshotControls();
+      if (gestureActive === frozen) {
+        gestureActive = null;
+        gestureBusy = false;
+        updateSnapshotControls();
+      }
     }
   }
   function retryGestureCapture() {
@@ -927,6 +948,10 @@
     setLookState(screenStream ? "Screen sharing (camera off)." : "Camera off. Voice and text still work.");
   }
   function stopLookAll(fromUser) {
+    gestureEpoch += 1;
+    gestureBusy = false;
+    gestureActive = null;
+    try { if (K.speech && K.speech.isSpeaking) K.speech.clear(); } catch {}
     liveMode = false;
     livePausedByGesture = false;
     clearInterval(liveTimer);
@@ -2087,6 +2112,10 @@
       // Never capture or transmit in background; release previews and pause gesture sampling.
       // Keep the explicit camera preference so returning to the tab resumes; app.js releases
       // hardware and resumes gesture sampling on visibilitychange.
+      gestureEpoch += 1;
+      gestureBusy = false;
+      gestureActive = null;
+      try { if (K.speech && K.speech.isSpeaking) K.speech.clear(); } catch {}
       if (screenStream) stopScreenShareOnly();
       if (K.gestures && K.gestures.stats && K.gestures.stats().wantActive) K.gestures.pause("tab_hidden");
       endGestureSnapshotModes("tab_hidden");
@@ -2125,6 +2154,6 @@
       hasCapture: !!gestureCapture,
       retryMode: gestureRetryMode,
     }),
-    version: "2.0.0",
+    version: "2.0.1",
   };
 })();

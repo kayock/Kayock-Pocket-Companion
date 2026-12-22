@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import socket
@@ -261,8 +262,10 @@ async def probe_llama_cpp(cfg: dict) -> ProviderStatus:
                     if isinstance(m, dict)
                 ]
                 ids = [str(x) for x in ids if x]
-                present = (not default_model) or (not ids) or (default_model in ids)
-                st.ok = True
+                # Exact health evidence: the configured default model must be
+                # explicitly listed; an empty or different model list is not healthy.
+                present = bool(default_model and default_model in ids)
+                st.ok = bool(present)
                 st.state = "healthy" if present else "degraded"
                 if present:
                     st.detail = f"{display_name} ({default_model or 'model'}) ready via {base}"
@@ -284,8 +287,14 @@ async def probe_llama_cpp(cfg: dict) -> ProviderStatus:
                         st.ok = False
                         st.state = "loading"
                         st.detail = f"{display_name} is loading on {friendly_host(base)}"
-                except Exception:
-                    pass
+                    elif hr.status_code >= 400:
+                        st.ok = False
+                        st.state = "degraded"
+                        st.detail = f"{display_name} model list found but /health returned HTTP {hr.status_code}"
+                except Exception as e:
+                    st.ok = False
+                    st.state = "degraded"
+                    st.detail = f"{display_name} model list found but /health failed: {type(e).__name__}"
             elif r.status_code in (500, 503) and "load" in text.lower():
                 st.ok = False
                 st.state = "loading"
@@ -336,7 +345,7 @@ async def probe_kayock_voice(cfg: dict) -> ProviderStatus:
         return st
     t0 = time.perf_counter()
     try:
-        async with httpx.AsyncClient(timeout=4.0, verify=False) as client:
+        async with httpx.AsyncClient(timeout=4.0, verify=bool(vc.get("verify_tls", False))) as client:
             for base, path in candidates:
                 r = await client.get(f"{base}{path}")
                 st.latency_ms = (time.perf_counter() - t0) * 1000
@@ -512,14 +521,11 @@ async def probe_stt(cfg: dict) -> ProviderStatus:
     return st
 
 
-async def gather_status(cfg: dict) -> dict[str, Any]:
-    from . import intelligence as intel
+_status_cache: dict[str, tuple[float, dict[str, Any]]] = {}
+_GATHER_CACHE_TTL = 3.0
 
-    ollama = await probe_ollama(cfg)
-    voice = await probe_kayock_voice(cfg)
-    adapter = await probe_speech_adapter(cfg)
-    llama = await probe_llama_cpp(cfg)
 
+async def _probe_als(cfg: dict) -> ProviderStatus:
     als_cfg = (cfg.get("providers") or {}).get("als", {})
     als = ProviderStatus("als")
     als.capabilities = ["agents", "missions"]
@@ -558,17 +564,10 @@ async def gather_status(cfg: dict) -> dict[str, Any]:
             except Exception as e:
                 als.state = "unavailable"
                 als.detail = f"unreachable: {type(e).__name__}: {e}"
+    return als
 
-    mcp_info = await intel.samwise_mcp_status(cfg)
-    mcp = ProviderStatus("samwise_mcp")
-    mcp.ok = bool(mcp_info.get("ok"))
-    mcp.state = mcp_info.get("state") or "disabled"
-    mcp.detail = mcp_info.get("detail") or ""
-    mcp.capabilities = ["mcp_tools_restricted"]
-    mcp.extra = {k: v for k, v in mcp_info.items() if k not in ("ok", "state", "detail")}
-    if mcp.state == "disabled":
-        mcp.action = "Bridge runs on Windows (:8793/mcp typically); not inventing a live endpoint"
 
+async def _probe_samwise_memory(cfg: dict) -> ProviderStatus:
     mem_cfg = (cfg.get("providers") or {}).get("samwise_memory", {})
     smem = ProviderStatus("samwise_memory")
     smem.capabilities = ["memory"]
@@ -581,20 +580,10 @@ async def gather_status(cfg: dict) -> dict[str, Any]:
     else:
         smem = await probe_optional("samwise_memory", mem_cfg.get("base_url") or "", "/health")
         smem.state = "healthy" if smem.ok else "unavailable"
+    return smem
 
-    qinfo = await intel.qdrant_status(cfg)
-    qdrant = ProviderStatus("qdrant")
-    qdrant.ok = bool(qinfo.get("ok"))
-    qdrant.state = qinfo.get("state") or "optional"
-    qdrant.detail = qinfo.get("detail") or ""
-    qdrant.capabilities = ["semantic_memory"]
-    qdrant.extra = {k: v for k, v in qinfo.items() if k not in ("ok", "state", "detail")}
-    if qdrant.state == "optional":
-        qdrant.action = "Enable providers.qdrant.enabled to use pocket_companion_memory (separate from nomad_knowledge_base)"
 
-    stt = await probe_stt(cfg)
-
-    # LocalForge companion — public /health ok; APIs need browser pairing
+async def _probe_localforge() -> ProviderStatus:
     lf = ProviderStatus("localforge_companion")
     lf.capabilities = ["ide_companion"]
     try:
@@ -621,8 +610,77 @@ async def gather_status(cfg: dict) -> dict[str, Any]:
     except Exception as e:
         lf.state = "unavailable"
         lf.detail = f"unreachable: {type(e).__name__}: {e}"
+    return lf
 
-    return {
+
+def _status_cache_key(cfg: dict) -> str:
+    import json as _json
+
+    p = (cfg.get("providers") or {})
+    keys = {
+        k: {kk: (p.get(k) or {}).get(kk) for kk in ("base_url", "fallback_base_url", "default_model", "enabled", "verify_tls")}
+        for k in ("ollama", "llama_cpp", "kayock_voice", "stt", "als", "samwise_mcp", "samwise_memory", "qdrant", "speech_adapter")
+    }
+    return _json.dumps(keys, sort_keys=True, default=str)
+
+
+async def gather_status(cfg: dict) -> dict[str, Any]:
+    from . import intelligence as intel
+
+    key = _status_cache_key(cfg)
+    now = time.monotonic()
+    cached = _status_cache.get(key)
+    if cached and now - cached[0] < _GATHER_CACHE_TTL:
+        return {**cached[1], "_cached": True}
+
+    async def _safe_probe(fn, default_name, *args):
+        try:
+            return await asyncio.wait_for(fn(*args), timeout=6.0)
+        except Exception as e:
+            st = ProviderStatus(default_name)
+            st.state = "unavailable"
+            st.detail = f"probe failed: {type(e).__name__}: {e}"
+            return st
+
+    ollama, voice, adapter, llama, als, mcp_info, smem, qinfo, stt, lf = await asyncio.gather(
+        _safe_probe(probe_ollama, "ollama", cfg),
+        _safe_probe(probe_kayock_voice, "kayock_voice", cfg),
+        _safe_probe(probe_speech_adapter, "speech_adapter", cfg),
+        _safe_probe(probe_llama_cpp, "llama_cpp", cfg),
+        _safe_probe(_probe_als, "als", cfg),
+        _safe_probe(intel.samwise_mcp_status, "samwise_mcp", cfg),
+        _safe_probe(_probe_samwise_memory, "samwise_memory", cfg),
+        _safe_probe(intel.qdrant_status, "qdrant", cfg),
+        _safe_probe(probe_stt, "stt", cfg),
+        _safe_probe(_probe_localforge, "localforge_companion"),
+    )
+    if isinstance(mcp_info, ProviderStatus):
+        mcp_info = {"ok": mcp_info.ok, "state": mcp_info.state, "detail": mcp_info.detail}
+    elif not isinstance(mcp_info, dict):
+        mcp_info = {}
+    mcp = ProviderStatus("samwise_mcp")
+    mcp.ok = bool(mcp_info.get("ok"))
+    mcp.state = mcp_info.get("state") or "disabled"
+    mcp.detail = mcp_info.get("detail") or ""
+    mcp.capabilities = ["mcp_tools_restricted"]
+    mcp.extra = {k: v for k, v in (mcp_info or {}).items() if k not in ("ok", "state", "detail")}
+    if mcp.state == "disabled":
+        mcp.action = "Bridge runs on Windows (:8793/mcp typically); not inventing a live endpoint"
+
+    if isinstance(qinfo, ProviderStatus):
+        qinfo = {"ok": qinfo.ok, "state": qinfo.state, "detail": qinfo.detail}
+    elif not isinstance(qinfo, dict):
+        qinfo = {}
+    qdrant = ProviderStatus("qdrant")
+    qdrant.ok = bool(qinfo.get("ok"))
+    qdrant.state = qinfo.get("state") or "optional"
+    qdrant.detail = qinfo.get("detail") or ""
+    qdrant.capabilities = ["semantic_memory"]
+    qdrant.extra = {k: v for k, v in qinfo.items() if k not in ("ok", "state", "detail")}
+    if qdrant.state == "optional":
+        qdrant.action = "Enable providers.qdrant.enabled to use pocket_companion_memory (separate from nomad_knowledge_base)"
+
+    out = {
         "ollama": ollama.as_dict(),
         "llama_cpp": llama.as_dict(),
         "kayock_voice": voice.as_dict(),
@@ -638,6 +696,8 @@ async def gather_status(cfg: dict) -> dict[str, Any]:
             "active": ((cfg.get("intelligence") or {}).get("profile") or "smart"),
         },
     }
+    _status_cache[key] = (now, out)
+    return {**out, "_cached": False}
 
 
 def format_stt_error(exc: BaseException) -> str:
@@ -773,7 +833,12 @@ async def transcribe_wav(
     hops: list[dict[str, Any]] = []
     prompt = vocab_mod.initial_prompt()
     headers = _stt_headers(cfg, corr_id)
-    async with httpx.AsyncClient(timeout=float(stt.get("timeout_sec") or 120)) as client:
+    _verify = stt.get("verify_tls")
+    if _verify is None:
+        _verify = voice.get("verify_tls")
+    if _verify is None:
+        _verify = (cfg.get("tls") or {}).get("verify", False)
+    async with httpx.AsyncClient(timeout=float(stt.get("timeout_sec") or 120), verify=bool(_verify)) as client:
         for base in bases:
             url = base if base.endswith(path) else f"{base}{path}"
             t0 = time.perf_counter()
@@ -899,7 +964,10 @@ async def speak_wav(cfg: dict, text: str, voice: str | None = None, speed: float
         "app": vc.get("app_id") or "pocket-companion",
     }
     errors: list[str] = []
-    async with httpx.AsyncClient(timeout=90.0, verify=False) as client:
+    _verify = vc.get("verify_tls")
+    if _verify is None:
+        _verify = (cfg.get("tls") or {}).get("verify", False)
+    async with httpx.AsyncClient(timeout=90.0, verify=bool(_verify)) as client:
         for url in candidates:
             try:
                 r = await client.post(url, json=payload)
@@ -925,7 +993,10 @@ async def discover_voices(cfg: dict) -> dict:
     adapter = (vc.get("voices_url") or "").rstrip("/")
     from . import personality as persona
 
-    async with httpx.AsyncClient(timeout=8.0, verify=False) as client:
+    _verify = vc.get("verify_tls")
+    if _verify is None:
+        _verify = (cfg.get("tls") or {}).get("verify", False)
+    async with httpx.AsyncClient(timeout=8.0, verify=bool(_verify)) as client:
         if primary and not is_local_inference_url(primary, cfg):
             try:
                 r = await client.get(f"{primary}/api/v1/voices")
@@ -1000,13 +1071,19 @@ def _ollama_options(cfg: dict) -> dict:
     return opts
 
 
+def estimate_tokens(text: str) -> int:
+    """Conservative token estimate (~4 chars/token plus word overhead)."""
+    n = len(text or "")
+    return max(1, (n + 3) // 4)
+
+
 def trim_messages_for_latency(
     messages: list[dict[str, str]],
     *,
     max_history: int = 8,
     max_chars: int = 480,
 ) -> list[dict[str, str]]:
-    """Keep system + last N turns; truncate long turns for faster Ollama prefill."""
+    """Keep system + last N turns. Never truncate system or the newest turn."""
     if not messages:
         return messages
     system = [m for m in messages if m.get("role") == "system"][:1]
@@ -1014,45 +1091,58 @@ def trim_messages_for_latency(
     # Keep trailing turns only
     rest = rest[-max_history:]
     out = list(system)
-    for m in rest:
+    last_idx = len(rest) - 1
+    for idx, m in enumerate(rest):
         content = m.get("content") or ""
-        if len(content) > max_chars:
+        if idx != last_idx and len(content) > max_chars:
             content = content[: max_chars - 1].rstrip() + "…"
         out.append({"role": m["role"], "content": content})
     return out
 
 
 def _bound_messages(
-    messages: list[dict[str, str]], *, max_total_chars: int = 6000, max_turn_chars: int = 480
+    messages: list[dict[str, str]],
+    *,
+    max_total_chars: int = 6000,
+    max_context_tokens: int | None = None,
+    max_turn_chars: int = 480,
+    reserve_output_tokens: int = 260,
 ) -> list[dict[str, str]]:
-    """Bound total prompt size: keep system + newest turns that fit the budget."""
+    """Model-aware context budget: keep full system + newest user turn.
+
+    Oldest history is dropped first. Essential system instructions and the
+    newest user question are never character-sliced.
+    """
     if not messages:
         return messages
+    if max_context_tokens is not None:
+        budget_tokens = max(256, int(max_context_tokens) - int(reserve_output_tokens))
+    else:
+        budget_tokens = max(256, int(max_total_chars) // 4 - int(reserve_output_tokens))
     system = [m for m in messages if m.get("role") == "system"][:1]
     rest = [m for m in messages if m.get("role") != "system"]
-    sys_total = sum(len(m.get("content") or "") for m in system)
-    if sys_total > max(400, max_total_chars - 600):
-        keep = max(400, max_total_chars - 600)
-        content = (system[0].get("content") or "")[: keep - 1].rstrip() + "…"
-        system = [{"role": "system", "content": content}]
-        sys_total = len(content)
-    budget = max(240, max_total_chars - sys_total)
-    kept: list[dict[str, str]] = []
-    used = 0
-    for m in reversed(rest):
+    if not rest:
+        return list(system)
+    sys_tokens = sum(estimate_tokens(m.get("content") or "") for m in system)
+    last_tokens = estimate_tokens(rest[-1].get("content") or "")
+    remaining = max(0, budget_tokens - sys_tokens - last_tokens)
+    kept_rev: list[dict[str, str]] = []
+    for m in reversed(rest[:-1]):
         content = m.get("content") or ""
         if len(content) > max_turn_chars:
             content = content[: max_turn_chars - 1].rstrip() + "…"
-        add = len(content) + 16
-        if used + add > budget:
-            if kept:
+        tok = estimate_tokens(content)
+        if tok > remaining:
+            if kept_rev:
                 break
-            content = content[: max(40, budget - 16)]
-            add = len(content) + 16
-        kept.append({"role": m.get("role") or "user", "content": content})
-        used += add
-    kept.reverse()
-    return list(system) + kept
+            # Oldest-most turn does not fit even after dropping others.
+            continue
+        kept_rev.append({"role": m.get("role") or "user", "content": content})
+        remaining -= tok
+    kept_rev.reverse()
+    newest = {"role": rest[-1].get("role") or "user", "content": rest[-1].get("content") or ""}
+    # Newest message is never truncated, even if the configured window is tiny.
+    return list(system) + kept_rev + [newest]
 
 
 async def chat_stream_ollama(
@@ -1078,7 +1168,9 @@ async def chat_stream_ollama(
     )
     messages = trim_messages_for_latency(messages, max_history=min(max_hist, 8))
     messages = _bound_messages(
-        messages, max_total_chars=int(oc.get("max_context_chars") or 6000)
+        messages,
+        max_total_chars=int(oc.get("max_context_chars") or 6000),
+        max_context_tokens=max(512, min(int(oc.get("num_ctx") or 2048), 3072)),
     )
     keep_alive = oc.get("keep_alive") or "5m"
     opts = _ollama_options(cfg)
@@ -1171,16 +1263,19 @@ async def chat_stream_llama_cpp(
         or lc.get("max_history_messages")
         or 6
     )
-    messages = trim_messages_for_latency(messages, max_history=min(max_hist, 8))
-    messages = _bound_messages(
-        messages, max_total_chars=int(lc.get("max_context_chars") or 6000)
-    )
     max_tokens = int(
         (profile or {}).get("num_predict")
         or lc.get("max_tokens")
         or 260
     )
     max_tokens = max(32, min(1024, max_tokens))
+    messages = trim_messages_for_latency(messages, max_history=min(max_hist, 8))
+    messages = _bound_messages(
+        messages,
+        max_total_chars=int(lc.get("max_context_chars") or 6000),
+        max_context_tokens=max(256, int(lc.get("max_context_chars") or 6000) // 4),
+        reserve_output_tokens=max_tokens,
+    )
     temperature = float(
         (profile or {}).get("temperature")
         if (profile or {}).get("temperature") is not None
@@ -1291,4 +1386,23 @@ def system_prompt(
         parts.append(style_block(personality_profile))
     if memory_block:
         parts.append(memory_block)
+    try:
+        import datetime as _dt
+
+        tz_name = str(companion.get("timezone") or "").strip()
+        if tz_name:
+            from zoneinfo import ZoneInfo
+
+            tz = ZoneInfo(tz_name)
+            now = _dt.datetime.now(tz)
+            tz_label = tz_name
+        else:
+            now = _dt.datetime.now().astimezone()
+            tz_label = now.tzname() or "local"
+        parts.append(
+            f"Current date/time: {now.strftime('%Y-%m-%d %H:%M %A')} ({tz_label}). "
+            "Use this when the user asks about the date, time, or relative days."
+        )
+    except Exception:
+        pass
     return "\n".join(parts)

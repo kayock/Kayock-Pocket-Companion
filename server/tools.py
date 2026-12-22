@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import datetime as _dt
 import json
 import random
 import re
@@ -30,21 +31,62 @@ _UNITS = {
 }
 
 
-def parse_reminder_text(text: str, now: float | None = None) -> dict[str, Any] | None:
-    """Parse simple reminder phrases.
+_REMINDER_INTENT_RE = re.compile(
+    r"\b(remind\s+me|set\s+(?:a\s+|up\s+a\s+)?reminder|create\s+(?:a\s+)?reminder|add\s+(?:a\s+)?reminder|remind\s+us)\b",
+    re.I,
+)
+_REMINDER_NEGATION_RE = re.compile(
+    r"\b(don'?t|do\s+not|never|stop|cancel|delete|remove|no\s+more)\b[^.?!]{0,30}\b(remind|reminder|reminders)\b",
+    re.I,
+)
+_REMINDER_VAGUE_RE = re.compile(
+    r"\b(later|soon|sometime|some\s+time|in\s+a\s+(?:bit|while|moment)|eventually|tomorrow\s+soon)\b", re.I
+)
 
-    Supported: "remind me in 5 minutes to X", "remind me in 2 hours to X",
-    "remind me at 7:30pm to X", "remind me at 07:30 to X", "remind me to X at 8pm".
-    Returns {"text": X, "due_at": epoch, "when": readable} or None.
+
+def _resolve_tz(tz: str | None):
+    if tz:
+        try:
+            from zoneinfo import ZoneInfo
+
+            return ZoneInfo(str(tz))
+        except Exception:
+            return None
+    return _dt.datetime.now().astimezone().tzinfo
+
+
+def reminder_intent_status(text: str) -> str:
+    """Classify reminder text: none | negated | ambiguous | intent."""
+    t = (text or "").strip()
+    if not t:
+        return "none"
+    if _REMINDER_NEGATION_RE.search(t):
+        return "negated"
+    if _REMINDER_INTENT_RE.search(t):
+        return "intent"
+    return "none"
+
+
+def parse_reminder_text(text: str, now: float | None = None, tz: str | None = None) -> dict[str, Any] | None:
+    """Parse simple reminder intent phrases.
+
+    Supported: "remind me in 5 minutes to X", "remind me at 7:30pm to X",
+    "remind me at 07:30 to X", "remind me to X at 8pm". Negated commands
+    ("don't remind me...") return None. Uses ``tz`` (IANA name) or the system
+    local timezone so DST transitions resolve correctly.
     """
     t = (text or "").strip()
     low = t.lower()
-    if "remind" not in low:
+    if not _REMINDER_INTENT_RE.search(t) or _REMINDER_NEGATION_RE.search(t):
+        return None
+    if _REMINDER_VAGUE_RE.search(t):
         return None
     now = now if now is not None else time.time()
+    zone = _resolve_tz(tz)
     body = t
-    # strip leading "remind me"
-    body = re.sub(r"^\s*(please\s+)?remind\s+me\s+(that\s+)?", "", body, flags=re.I)
+    # strip leading "please remind me (that/to)"
+    body = re.sub(r"^\s*(please\s+)?remind\s+(?:me|us)\s+(?:that\s+|to\s+)?", "", body, flags=re.I)
+    body = re.sub(r"^\s*(please\s+)?(?:set|create|add)\s+(?:a\s+|up\s+a\s+)?reminder\s+(?:to\s+|that\s+)?", "", body, flags=re.I)
 
     m = re.search(rf"\bin\s+{_NUM}\s*([a-zA-Z]+)\b", body, flags=re.I)
     if m:
@@ -55,32 +97,37 @@ def parse_reminder_text(text: str, now: float | None = None) -> dict[str, Any] |
         due = now + n * _UNITS[unit]
         rest = (body[: m.start()] + " " + body[m.end() :]).strip()
         rest = re.sub(r"^\s*to\s+", "", rest, flags=re.I)
-        rest = re.sub(r"\s+to\s+$", "", rest, flags=re.I).strip(" ,.")
+        rest = re.sub(r"(?:\s+to|,)?\s*$", "", rest, flags=re.I).strip(" ,.")
         if not rest:
             return None
-        return {"text": rest, "due_at": due, "when": f"in {m.group(1)} {unit}"}
+        return {"text": rest, "due_at": due, "when": f"in {m.group(1)} {unit}", "timezone": getattr(zone, "key", None)}
 
     m = re.search(r"\bat\s+(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\b", body, flags=re.I)
     if m:
         hour = int(m.group(1))
         minute = int(m.group(2) or 0)
         ampm = (m.group(3) or "").lower()
+        # Ambiguous bare hour (e.g. "at 7") without am/pm asks for clarification.
+        if ampm == "" and m.group(2) is None and 1 <= hour <= 12:
+            return None
         if ampm == "pm" and hour < 12:
             hour += 12
         if ampm == "am" and hour == 12:
             hour = 0
         if not (0 <= hour <= 23 and 0 <= minute <= 59):
             return None
-        lt = time.localtime(now)
-        target = time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, hour, minute, 0, 0, 0, -1))
-        if target <= now:
-            target += 86400
+        # Build the target in the requested timezone so DST gaps/overlaps are correct.
+        ref = _dt.datetime.fromtimestamp(now, _dt.timezone.utc).astimezone(zone) if zone else _dt.datetime.fromtimestamp(now).astimezone()
+        candidate = ref.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        if candidate.timestamp() <= now:
+            candidate = (candidate + _dt.timedelta(days=1))
+        target = candidate.timestamp()
         rest = (body[: m.start()] + " " + body[m.end() :]).strip()
         rest = re.sub(r"^\s*to\s+", "", rest, flags=re.I)
-        rest = re.sub(r"\s+to\s+$", "", rest, flags=re.I).strip(" ,.")
+        rest = re.sub(r"(?:\s+to|,)?\s*$", "", rest, flags=re.I).strip(" ,.")
         if not rest:
             return None
-        return {"text": rest, "due_at": target, "when": time.strftime("%H:%M", time.localtime(target))}
+        return {"text": rest, "due_at": target, "when": candidate.strftime("%H:%M %Z"), "timezone": getattr(zone, "key", None)}
 
     return None
 
@@ -244,7 +291,7 @@ async def lookup(query: str, cfg: dict[str, Any], allow_internet: bool | None = 
 TRIVIA = [
     {"q": "What planet is known as the Red Planet?", "a": "mars", "alt": ["mars"]},
     {"q": "How many legs does a spider have?", "a": "8", "alt": ["8", "eight"]},
-    {"q": "What is the chemical symbol for gold?", "a": "au", "alt": ["au", "gold"]},
+    {"q": "What is the chemical symbol for gold?", "a": "au", "alt": ["au"]},
     {"q": "What is the largest ocean on Earth?", "a": "pacific", "alt": ["pacific", "pacific ocean"]},
     {"q": "In which year did the first human land on the Moon?", "a": "1969", "alt": ["1969"]},
     {"q": "What gas do plants absorb from the air for photosynthesis?", "a": "carbon dioxide", "alt": ["carbon dioxide", "co2"]},
@@ -277,22 +324,53 @@ SECRETS = [
 ]
 
 
+_NUMBER_WORDS = {
+    "zero", "one", "two", "three", "four", "five", "six", "seven", "eight",
+    "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen",
+    "sixteen", "seventeen", "eighteen", "nineteen", "twenty", "thirty",
+    "forty", "fifty", "sixty", "seventy", "eighty", "ninety", "hundred",
+}
+
+
 def _norm(s: str) -> str:
     return re.sub(r"[^a-z0-9 ]", "", (s or "").lower()).strip()
 
 
+def _strip_answer_filler(s: str) -> str:
+    t = _norm(s)
+    t = re.sub(r"^(?:it is|it s|its|the answer is|answer is|maybe|i think)\s+", "", t)
+    t = re.sub(r"^the\s+", "", t)
+    return t.strip()
+
+
+def _is_numeric_answer(s: str) -> bool:
+    return s.isdigit() or (s in _NUMBER_WORDS)
+
+
 def _answer_matches(given: str, expected: str, alts: list[str] | None = None) -> bool:
-    g = _norm(given)
-    if not g:
+    raw_g = _strip_answer_filler(given)
+    if not raw_g:
         return False
-    candidates = [_norm(expected)] + [_norm(a) for a in (alts or [])]
-    if g in candidates:
+    candidates = [_strip_answer_filler(expected)] + [_strip_answer_filler(a) for a in (alts or [])]
+    candidates = [c for c in candidates if c]
+    if raw_g in candidates:
         return True
-    if len(g) < 3:
+    # Numeric answers must match exactly (avoid "twenty two" matching "two").
+    if any(_is_numeric_answer(c) for c in candidates) or _is_numeric_answer(raw_g):
         return False
+    g_tokens = raw_g.split()
     for c in candidates:
-        if len(c) >= 3 and (c in g or g in c):
-            return True
+        ct = c.split()
+        if len(c) < 3 or not ct:
+            continue
+        # Whole-word phrase match only (never a substring inside another word).
+        if len(ct) == 1:
+            if ct[0] in g_tokens:
+                return True
+        else:
+            for i in range(0, len(g_tokens) - len(ct) + 1):
+                if g_tokens[i : i + len(ct)] == ct:
+                    return True
     return False
 
 
@@ -444,9 +522,15 @@ def answer_game(game_id: str, answer: str) -> dict[str, Any]:
                 "source": "local",
             }
         if ans.rstrip().endswith("?"):
-            yes = _20q_yes(low, secret)
-            verdict = "Yes" if yes else "No"
-            result = verdict
+            verdict = _20q_answer(low, secret)
+            if verdict == "yes":
+                result = "Yes"
+            elif verdict == "no":
+                result = "No"
+            elif verdict == "ambiguous":
+                result = "That question is ambiguous — ask one yes/no question at a time."
+            else:
+                result = "I don't know that attribute — try another yes/no question."
         else:
             result = "Ask a yes/no question, or guess the thing."
         done = remaining <= 0
@@ -465,9 +549,15 @@ def answer_game(game_id: str, answer: str) -> dict[str, Any]:
     return {"ok": False, "error": "Unknown game kind"}
 
 
-def _20q_yes(question: str, secret: dict) -> bool:
+def _20q_answer(question: str, secret: dict) -> str:
+    """Return yes | no | unknown | ambiguous for a 20 Questions yes/no prompt."""
     q = _norm(question)
     attrs = secret.get("attrs") or {}
+    if not q:
+        return "ambiguous"
+    # Compound "A or B" questions cannot be answered with one yes/no.
+    if re.search(r"\bor\b", q):
+        return "ambiguous"
     neg = bool(re.search(r"\b(not|isnt|is not|doesnt|does not|cant|cannot|never|no)\b", q))
     aliases: dict[str, tuple[str, ...]] = {
         "animal": ("animal", "creature"),
@@ -519,14 +609,26 @@ def _20q_yes(question: str, secret: dict) -> bool:
         "mug": ("mug", "cup"),
     }
     matched: list[bool] = []
+    matched_attrs: list[str] = []
+    padded = f" {q} "
     for attr, phrases in aliases.items():
-        if not any(ph in q for ph in phrases):
+        if not any(f" {ph} " in padded or ph in q.split() for ph in phrases):
             continue
-        matched.append(attr in attrs and bool(attrs.get(attr)))
+        matched_attrs.append(attr)
+        # Alias-listed attributes are treated as known False when absent.
+        matched.append(bool(attrs.get(attr, False)))
     if matched:
+        if len(set(matched_attrs)) > 1 and len(set(matched)) > 1:
+            # Multiple attributes where one is true and another false is still a
+            # valid conjunction, but "land animal" etc. must be evaluated on all.
+            pass
         result = all(matched)
-        return (not result) if neg else result
-    return False
+        return "yes" if ((not result) if neg else result) else "no"
+    return "unknown"
+
+
+def _20q_yes(question: str, secret: dict) -> bool:
+    return _20q_answer(question, secret) == "yes"
 
 def game_prompt_kind(text: str) -> str | None:
     low = (text or "").lower().strip()

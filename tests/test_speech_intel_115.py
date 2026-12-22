@@ -40,7 +40,9 @@ def test_trim_messages_for_latency():
     out = trim_messages_for_latency(msgs, max_history=8, max_chars=480)
     assert out[0]["role"] == "system"
     assert len(out) == 9  # system + 8
-    assert all(len(m["content"]) <= 480 for m in out[1:])
+    # Older turns are trimmed; the newest turn is preserved intact.
+    assert all(len(m["content"]) <= 480 for m in out[1:-1])
+    assert out[-1]["content"] == msgs[-1]["content"]
 
 
 def test_client_assets_include_vocab():

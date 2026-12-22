@@ -1,20 +1,33 @@
 # Kayock Pocket Companion
 
-**v1.4.1 Voice Personality Edition** — local-first animated AI companion for iPhone, Android, tablets, and desktop browsers.
+**v2.0.1 LOOI Ultra stabilization** — local-first animated AI companion for iPhone, Android, tablets, and desktop browsers.
 
 Inspired by LOOI, EMO, and Stack-chan — **no robotic hardware required**. Mount a phone
 on a magnetic charging stand and it becomes the companion.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-6be6dd.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-1.4.1-85a7ff.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-2.0.1-85a7ff.svg)](CHANGELOG.md)
 
 **Product homepage:** [GitHub Pages](https://kayock.github.io/Kayock-Pocket-Companion/) · **Live LAN:** `https://<STATION_LAN>:7475/product/`
+
+## LOOI Ultra (v2.0.1)
+
+- **Single authoritative app state:** HTTP `:7474` runs the one FastAPI app; HTTPS `:7475` is a TLS reverse proxy to it, so HTTP and HTTPS share sessions, queue limits, reminders and Samwise Bridge state. Production default model is Bryce ALS Q4_K_M on Portable (`als-bryce-q4km`, remote LAN only; no Station/local inference fallback).
+- **Voice & camera ownership:** one turn/mic owner per conversation, Stop cancels pending chat/STT/audio and releases media, bounded hands-free partial/final uploads, delayed-permission protection, and camera-off/hidden-tab cancellation of queued snapshot work.
+- **Memory & dialogue:** model-aware context budget keeps essential system instructions and the newest question; expiring vision context; no-save OCR and memory-off honored; profile boundaries enforced across history, briefing, vision, facts and reminders.
+- **Everyday reliability:** transactional idempotent reminder ack/snooze/delete with timezone/DST handling and atomic multi-device due claims; strict trivia/20 Questions; changed-payload Bridge conflicts return 409; offline PWA shell caches required assets; corrupt settings recover.
+- **Release integrity:** manifest-based deploy/rollback covers every replaced/added file, verifies sha256, and recovers from failed or interrupted migration.
+
+See [docs/STABILIZATION_2.0.1.md](docs/STABILIZATION_2.0.1.md) for the findings ledger, [docs/ROADMAP_2.1.md](docs/ROADMAP_2.1.md) for the next phase, and [docs/DEPLOY_ROLLBACK_2.0.0.md](docs/DEPLOY_ROLLBACK_2.0.0.md) for deployment history plus the 2.0.1 addendum.
 
 ## Verified (physical acceptance)
 
 - **iPhone** Kayock Local STT over HTTPS (PCM → 16 kHz mono WAV)
 - **Windows** Kayock Local STT over the **same** HTTPS origin (MediaRecorder)
 - Classic recognition, Onyx TTS, camera opt-in / hardware release, custom vocabulary
+
+Physical-device rechecks were not part of the v2.0.1 automated stabilization pass;
+see the release report for what was and was not tested.
 
 See [docs/STABLE_v1.1.9.md](docs/STABLE_v1.1.9.md).
 

@@ -3,6 +3,7 @@ StartLimitIntervalSec=0
 Description=Kayock Pocket Companion (HTTPS for Safari mic/camera)
 After=network-online.target kayock-pocket-companion.service
 Wants=network-online.target
+Requires=kayock-pocket-companion.service
 
 [Service]
 Type=simple

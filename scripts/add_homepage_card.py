@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Update FOXAI Homepage Pocket Companion cards for LOOI Ultra v2.0.0.
+"""Update FOXAI Homepage Pocket Companion cards for LOOI Ultra v2.0.1.
 
 Default is a dry run (prints the diff, writes nothing).
 Use --apply to write the YAML after saving a timestamped backup next to it.
@@ -47,7 +47,7 @@ def render_cards(lan: str) -> dict[str, str]:
     - {MARKER}:
         icon: mdi-cellphone-wireless
         href: https://{lan}:7475/
-        description: "v2.0.0 LOOI Ultra — gestures, expressions, Portable vision. Product /product/"
+        description: "v2.0.1 LOOI Ultra — gestures, expressions, Portable vision. Product /product/"
         siteMonitor: http://{lan}:7474/api/health
 """,
         "rollback": f"""
@@ -61,13 +61,13 @@ def render_cards(lan: str) -> dict[str, str]:
     - {PREVIEW_TITLE}:
         icon: mdi-cellphone-wireless
         href: https://{lan}:7476/
-        description: "Development preview v2.0.0 — retained for testing; not production"
+        description: "Development preview v2.0.1 — retained for testing; not production"
 """,
         "family": f"""
     - Pocket Companion (HTTPS):
         icon: mdi-cellphone-wireless
         href: https://{lan}:7475/
-        description: "v2.0.0 LOOI Ultra living AI companion PWA (Safari / iPhone)"
+        description: "v2.0.1 LOOI Ultra living AI companion PWA (Safari / iPhone)"
         siteMonitor: http://{lan}:7474/api/health
 """,
     }

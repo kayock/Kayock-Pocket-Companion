@@ -88,6 +88,7 @@ def init_db() -> None:
                     profile_id TEXT NOT NULL DEFAULT 'default',
                     title TEXT NOT NULL DEFAULT '',
                     summary TEXT NOT NULL DEFAULT '',
+                    summarized_count INTEGER NOT NULL DEFAULT 0,
                     created_at REAL NOT NULL,
                     updated_at REAL NOT NULL
                 );
@@ -138,6 +139,14 @@ def init_db() -> None:
                 conn.execute("ALTER TABLE facts ADD COLUMN profile_id TEXT NOT NULL DEFAULT 'default'")
             if "conversation_id" not in fcols:
                 conn.execute("ALTER TABLE facts ADD COLUMN conversation_id TEXT")
+            ccols = _columns(conn, "conversations")
+            if "summarized_count" not in ccols:
+                conn.execute(
+                    "ALTER TABLE conversations ADD COLUMN summarized_count INTEGER NOT NULL DEFAULT 0"
+                )
+            rcols = _columns(conn, "reminders")
+            if "snooze_of" not in rcols:
+                conn.execute("ALTER TABLE reminders ADD COLUMN snooze_of TEXT")
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id, created_at)"
             )
@@ -186,11 +195,29 @@ def init_db() -> None:
 def upsert_device(device_id: str, label: str = "", meta: dict | None = None) -> dict:
     now = time.time()
     label = label or f"device-{device_id[:8]}"
-    meta_json = json.dumps(meta or {})
     with _lock:
         conn = _connect()
         try:
-            row = conn.execute("SELECT id, label FROM devices WHERE id=?", (device_id,)).fetchone()
+            row = conn.execute("SELECT id, label, meta_json FROM devices WHERE id=?", (device_id,)).fetchone()
+            merged: dict[str, Any] = {}
+            if row:
+                try:
+                    merged = json.loads(row["meta_json"] or "{}")
+                    if not isinstance(merged, dict):
+                        merged = {}
+                except (TypeError, ValueError):
+                    merged = {}
+            # Durable device capabilities/platform merge across partial registrations.
+            incoming = dict(meta or {})
+            for k, v in incoming.items():
+                if k == "capabilities" and isinstance(v, list):
+                    prev = merged.get("capabilities") if isinstance(merged.get("capabilities"), list) else []
+                    merged[k] = list(dict.fromkeys([*prev, *v]))
+                elif v not in (None, ""):
+                    merged[k] = v
+            if not merged.get("capabilities") and isinstance(merged.get("capabilities"), list):
+                merged.pop("capabilities", None)
+            meta_json = json.dumps(merged)
             if row:
                 next_label = label if label != f"device-{device_id[:8]}" else row["label"]
                 conn.execute(
@@ -204,7 +231,7 @@ def upsert_device(device_id: str, label: str = "", meta: dict | None = None) -> 
                     (device_id, label, now, now, meta_json),
                 )
             conn.commit()
-            return {"id": device_id, "label": label, "last_seen": now}
+            return {"id": device_id, "label": label, "last_seen": now, "meta": merged}
         finally:
             conn.close()
 
@@ -418,6 +445,42 @@ def get_fact(fact_id: str) -> dict | None:
             conn.close()
 
 
+def invalidate_derived_recall(profile_id: str | None = None, *, content: str | None = None) -> int:
+    """Invalidate derived recall after a fact correction or forgetting.
+
+    Bumps a profile recall generation and removes cached vision observation
+    contexts that contain the corrected/forgotten text, so later turns cannot
+    reuse stale derived recall from observations.
+    """
+    removed = 0
+    with _lock:
+        conn = _connect()
+        try:
+            conn.execute(
+                "INSERT INTO settings_kv(key,value_json) VALUES(?,?)\n"
+                " ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json",
+                (
+                    f"recall.generation:{(profile_id or 'default')}",
+                    json.dumps(time.time()),
+                ),
+            )
+            if content:
+                needle = content.strip().lower()
+                if needle:
+                    rows = conn.execute(
+                        "SELECT key, value_json FROM settings_kv WHERE key LIKE 'vision:%'"
+                    ).fetchall()
+                    for r in rows:
+                        val = str(r["value_json"] or "").lower()
+                        if needle and needle in val:
+                            conn.execute("DELETE FROM settings_kv WHERE key=?", (r["key"],))
+                            removed += 1
+            conn.commit()
+        finally:
+            conn.close()
+    return removed
+
+
 def update_fact(
     fact_id: str, *, content: str | None = None, pinned: bool | None = None, subject: str | None = None
 ) -> dict | None:
@@ -439,18 +502,25 @@ def update_fact(
             conn.commit()
         finally:
             conn.close()
+    invalidate_derived_recall(current.get("profile_id"), content=current.get("content"))
     return get_fact(fact_id)
 
 
 def delete_fact(fact_id: str) -> bool:
+    current = get_fact(fact_id)
+    removed = False
     with _lock:
         conn = _connect()
         try:
             cur = conn.execute("DELETE FROM facts WHERE id=?", (fact_id,))
+            removed = cur.rowcount > 0
             conn.commit()
-            return cur.rowcount > 0
         finally:
             conn.close()
+    if removed:
+        invalidate_derived_recall((current or {}).get("profile_id"), content=(current or {}).get("content"))
+        return True
+    return False
 
 
 def memory_enabled() -> bool:
@@ -509,7 +579,13 @@ def get_kv(key: str, default: Any = None) -> Any:
             row = conn.execute("SELECT value_json FROM settings_kv WHERE key=?", (key,)).fetchone()
             if not row:
                 return default
-            return json.loads(row["value_json"])
+            try:
+                return json.loads(row["value_json"])
+            except (TypeError, ValueError):
+                # Corrupt settings value: recover to default and drop the bad entry.
+                conn.execute("DELETE FROM settings_kv WHERE key=?", (key,))
+                conn.commit()
+                return default
         finally:
             conn.close()
 
@@ -607,6 +683,56 @@ def create_conversation(
             conn.close()
 
 
+class ProfileConflict(ValueError):
+    """Conversation exists and belongs to a different profile."""
+
+
+def claim_or_validate_conversation(
+    conv_id: str, device_id: str | None, profile_id: str = "default", title: str = ""
+) -> dict:
+    """Atomically validate profile ownership or create the conversation.
+
+    A single IMMEDIATE transaction prevents two concurrent requests from
+    creating or switching the same thread across profiles.
+    """
+    prof = (profile_id or "default").strip() or "default"
+    now = time.time()
+    with _lock:
+        conn = _connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT * FROM conversations WHERE id=?", (conv_id,)).fetchone()
+            if row:
+                existing_prof = (row["profile_id"] or "default") or "default"
+                conn.commit()
+                if existing_prof != prof:
+                    raise ProfileConflict("conversation belongs to another profile")
+                return dict(row)
+            conn.execute(
+                "INSERT INTO conversations(id,device_id,profile_id,title,summary,created_at,updated_at) VALUES(?,?,?,?,?,?,?)",
+                (conv_id, device_id, prof, title or "Conversation", "", now, now),
+            )
+            conn.commit()
+            return {
+                "id": conv_id,
+                "device_id": device_id,
+                "profile_id": prof,
+                "title": title or "Conversation",
+                "summary": "",
+                "created_at": now,
+                "updated_at": now,
+                "summarized_count": 0,
+            }
+        except Exception:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            raise
+        finally:
+            conn.close()
+
+
 def get_conversation(conv_id: str) -> dict | None:
     if not conv_id:
         return None
@@ -669,30 +795,57 @@ def add_turn(
     return msg
 
 
-def conversation_turns(conv_id: str) -> list[dict]:
+def _row_is_transient_error(role: str, meta: dict, source_kind: str) -> bool:
+    if role != "assistant":
+        return False
+    src = (source_kind or "").lower()
+    if src in ("local-error", "error", "web-error"):
+        return True
+    return bool(isinstance(meta, dict) and (meta.get("error") or meta.get("busy")))
+
+
+def conversation_turns(conv_id: str, *, limit: int | None = None, include_errors: bool = True) -> list[dict]:
+    """Return conversation turns (bounded). Context builders exclude transient errors."""
     if not conv_id:
         return []
     with _lock:
         conn = _connect()
         try:
-            rows = conn.execute(
-                """SELECT id,device_id,role,content,created_at,meta_json,conversation_id,profile_id,source_kind
-                   FROM messages WHERE conversation_id=? ORDER BY created_at ASC""",
-                (conv_id,),
-            ).fetchall()
-            return [
-                {
-                    "id": r["id"],
-                    "device_id": r["device_id"],
-                    "role": r["role"],
-                    "content": r["content"],
-                    "created_at": r["created_at"],
-                    "meta": json.loads(r["meta_json"] or "{}"),
-                    "profile_id": r["profile_id"],
-                    "source": r["source_kind"],
-                }
-                for r in rows
-            ]
+            if limit and limit > 0:
+                rows = conn.execute(
+                    """SELECT * FROM (
+                           SELECT id,device_id,role,content,created_at,meta_json,conversation_id,profile_id,source_kind
+                           FROM messages WHERE conversation_id=? ORDER BY created_at DESC LIMIT ?
+                       ) ORDER BY created_at ASC""",
+                    (conv_id, int(limit)),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """SELECT id,device_id,role,content,created_at,meta_json,conversation_id,profile_id,source_kind
+                       FROM messages WHERE conversation_id=? ORDER BY created_at ASC LIMIT 1000""",
+                    (conv_id,),
+                ).fetchall()
+            out = []
+            for r in rows:
+                try:
+                    meta = json.loads(r["meta_json"] or "{}")
+                except (TypeError, ValueError):
+                    meta = {}
+                if not include_errors and _row_is_transient_error(r["role"], meta, r["source_kind"]):
+                    continue
+                out.append(
+                    {
+                        "id": r["id"],
+                        "device_id": r["device_id"],
+                        "role": r["role"],
+                        "content": r["content"],
+                        "created_at": r["created_at"],
+                        "meta": meta,
+                        "profile_id": r["profile_id"],
+                        "source": r["source_kind"],
+                    }
+                )
+            return out
         finally:
             conn.close()
 
@@ -703,33 +856,64 @@ def _short(text: str, n: int = 140) -> str:
 
 
 def _maintain_summary(conv_id: str, keep_recent: int = 16) -> None:
-    """Fold older turns into a bounded rolling summary; recent turns stay exact.
+    """Fold newly aged turns into a bounded rolling summary; recent turns stay exact.
 
-    The summary is intentionally small (<=1400 chars) so a long conversation
-    never resends an ever-growing transcript to the remote LAN model.
+    Advances ``summarized_count`` so every older turn is summarized once and
+    no turn range is silently dropped. The summary stays <=1600 chars.
     """
-    turns = conversation_turns(conv_id)
-    if len(turns) <= keep_recent:
-        return
-    older = turns[:-keep_recent]
-    pieces = [f"{t['role']}: {_short(t['content'], 110)}" for t in older if t["role"] in ("user", "assistant")]
-    if not pieces:
-        summary = ""
-    else:
-        head = pieces[:4]
-        tail = pieces[-8:]
-        body = " | ".join(head)
-        if len(pieces) > len(head) + len(tail):
-            body += " | … | " + " | ".join(tail)
-        elif len(tail) > len(head):
-            body += " | " + " | ".join(tail[len(head):])
-        summary = ("Historical turns (condensed): " + body)[:1400].rstrip()
-        if len(body) + 30 > 1400:
-            summary = summary[:-1].rstrip() + "…"
     with _lock:
         conn = _connect()
         try:
-            conn.execute("UPDATE conversations SET summary=? WHERE id=?", (summary, conv_id))
+            row = conn.execute(
+                "SELECT summary, summarized_count FROM conversations WHERE id=?", (conv_id,)
+            ).fetchone()
+            if not row:
+                return
+            total = conn.execute(
+                "SELECT COUNT(*) AS n FROM messages WHERE conversation_id=?", (conv_id,)
+            ).fetchone()["n"]
+            already = int(row["summarized_count"] or 0)
+            if total - already <= keep_recent:
+                return
+            end = max(already, total - keep_recent)
+            rows = conn.execute(
+                """SELECT role, content, meta_json, source_kind FROM messages
+                   WHERE conversation_id=? ORDER BY created_at ASC, rowid ASC LIMIT ? OFFSET ?""",
+                (conv_id, end - already, already),
+            ).fetchall()
+            new_pieces = []
+            for r in rows:
+                try:
+                    meta = json.loads(r["meta_json"] or "{}")
+                except (TypeError, ValueError):
+                    meta = {}
+                if r["role"] not in ("user", "assistant"):
+                    continue
+                if _row_is_transient_error(r["role"], meta, r["source_kind"]):
+                    continue
+                new_pieces.append(f"{r['role']}: {_short(r['content'], 110)}")
+            prev = (row["summary"] or "").strip()
+            body = " | ".join(new_pieces)
+            combined = (prev + (" | " if prev and body else "") + body) if (prev or body) else ""
+            if combined:
+                prefix = "Historical turns (condensed): "
+                if not prev:
+                    text = prefix + combined
+                elif prev.startswith(prefix):
+                    text = prev + ((" | " + body) if body else "")
+                else:
+                    text = prev + ((" | " + body) if body else "")
+                if len(text) > 1600:
+                    # Keep the newest detail, note the truncation explicitly.
+                    tail_text = (prefix + "…" + combined[-1500:]) if not prev else ("…" + text[-1540:])
+                    text = tail_text[:1600]
+                summary = text.rstrip()
+            else:
+                summary = prev
+            conn.execute(
+                "UPDATE conversations SET summary=?, summarized_count=? WHERE id=?",
+                (summary, end, conv_id),
+            )
             conn.commit()
         finally:
             conn.close()
@@ -744,35 +928,45 @@ _STOP = {
 }
 
 
-def conversation_prompt_block(conv_id: str, query: str = "") -> str:
+def conversation_prompt_block(conv_id: str, query: str = "", *, max_turns: int = 240) -> str:
     """System-prompt context for long conversations: summary + early + relevant turns."""
     conv = get_conversation(conv_id)
     if not conv:
         return ""
-    turns = conversation_turns(conv_id)
+    if not memory_enabled():
+        # Memory off: still allow recent conversation continuity, but no summary recall.
+        turns = conversation_turns(conv_id, limit=16, include_errors=False)
+        if not turns:
+            return ""
+        recent = " | ".join(f"{t['role']}: {_short(t['content'], 200)} " for t in turns[-12:])
+        return ("Recent turns in this conversation:\n" + recent)[:1800]
+    turns = conversation_turns(conv_id, limit=max_turns, include_errors=False)
     if not turns:
         return ""
     parts: list[str] = []
     summary = (conv.get("summary") or "").strip()
     if summary:
-        parts.append("Summary of earlier turns in this conversation:\n" + summary[:1200])
+        parts.append("Summary of earlier turns in this conversation:\n" + summary[:1300])
     # Always keep the opening turns available (early detail survival), even when
     # the model's recent-history window is small (e.g. Quick profile = 4 messages).
     opening = turns[:4]
+    opening_ids = {t["id"] for t in opening}
     if len(turns) > 4 and opening:
         early = " | ".join(f"{t['role']}: {_short(t['content'], 200)}" for t in opening)
         parts.append("Opening of this conversation:\n" + early[:800])
-    # Keyword-relevant earlier turns not in the recent window.
+    # Keyword-relevant earlier turns outside the opening and recent windows.
     qwords = {w for w in _WORD_RE.findall((query or "").lower()) if w not in _STOP and len(w) > 2}
-    if qwords and len(turns) > 4:
+    if qwords and len(turns) > 8:
         recent_ids = {t["id"] for t in turns[-8:]}
         scored: list[tuple[int, dict]] = []
-        for t in turns[:-1]:
-            if t["id"] in recent_ids:
+        for t in turns:
+            if t["id"] in recent_ids or t["id"] in opening_ids:
                 continue
             words = set(_WORD_RE.findall(t["content"].lower()))
             score = len(qwords & words)
-            if score:
+            # Require at least two matching terms or one distinctive long term
+            # to avoid pulling in unrelated turns on a generic word match.
+            if score >= 2 or (score == 1 and any(len(w) >= 6 for w in qwords & words) and len(qwords) <= 4):
                 scored.append((score, t))
         scored.sort(key=lambda x: -x[0])
         if scored:
@@ -814,8 +1008,52 @@ def relevant_facts_prompt_block(
 
 
 def conversation_history(conv_id: str, limit: int = 12) -> list[dict]:
-    turns = conversation_turns(conv_id)
+    turns = conversation_turns(conv_id, include_errors=False)
     return turns[-limit:] if limit > 0 else turns
+
+
+# ---------- vision observation context (bounded + expiring) ----------
+
+
+def set_vision_context(conv_id: str, text: str, *, ocr_text: str = "", ttl_sec: float = 1800.0, save_ocr: bool | None = None) -> bool:
+    """Store transient observation context keyed by conversation.
+
+    Honors memory-off and no-save OCR policy. Returns True when stored.
+    """
+    if not conv_id or not memory_enabled():
+        return False
+    if save_ocr is False and ocr_text:
+        parts = [p for p in (text or "").split(" | OCR: ") if p and p != (ocr_text or "")]
+        text = " | ".join(parts) if parts else text
+    payload = json.dumps({"text": (text or "")[:900], "at": time.time(), "ttl": float(ttl_sec)})
+    set_kv(f"vision:{conv_id}", payload)
+    return True
+
+
+def get_vision_context(conv_id: str, *, now: float | None = None) -> str:
+    """Return unexpired observation context for a conversation (empty if expired/memory off)."""
+    if not conv_id or not memory_enabled():
+        return ""
+    raw = get_kv(f"vision:{conv_id}", "")
+    if not raw:
+        return ""
+    if isinstance(raw, str) and raw.startswith("{"):
+        try:
+            data = json.loads(raw)
+        except ValueError:
+            data = None
+        if isinstance(data, dict) and "text" in data:
+            at = float(data.get("at") or 0)
+            ttl = float(data.get("ttl") or 1800.0)
+            now = time.time() if now is None else now
+            if at and now - at > ttl:
+                delete_kv(f"vision:{conv_id}")
+                return ""
+            return str(data.get("text") or "")
+    # Legacy plain-string observation: treat as expired unless timestamped.
+    if isinstance(raw, str):
+        return raw
+    return ""
 
 
 # ---------- reminders ----------
@@ -880,16 +1118,76 @@ def due_reminders(
 ) -> list[dict]:
     """Reminders that are due and not acknowledged. Unacked reminders retry."""
     now = now if now is not None else time.time()
-    items = list_reminders(device_id, profile_id=profile_id)
-    out = []
-    for r in items:
-        if r["due_at"] > now:
-            continue
-        fired = r.get("fired_at")
-        if fired and now - fired < 25:
-            continue  # avoid spamming every poll within one retry window
-        out.append(r)
-    return out
+    with _lock:
+        conn = _connect()
+        try:
+            clauses = ["acked_at IS NULL", "due_at <= ?"]
+            params: list[Any] = [now]
+            if device_id:
+                clauses.append("device_id=?")
+                params.append(device_id)
+            if profile_id:
+                clauses.append("profile_id=?")
+                params.append(profile_id)
+            rows = conn.execute(
+                f"SELECT * FROM reminders WHERE {' AND '.join(clauses)} ORDER BY due_at ASC LIMIT 100",
+                tuple(params),
+            ).fetchall()
+            out = []
+            for r in rows:
+                fired = r["fired_at"]
+                if fired and now - fired < 25:
+                    continue  # avoid spamming every poll within one retry window
+                out.append(dict(r))
+            return out
+        finally:
+            conn.close()
+
+
+def claim_due_reminders(
+    now: float | None = None,
+    device_id: str | None = None,
+    *,
+    profile_id: str | None = None,
+    retry_after: float = 25.0,
+) -> list[dict]:
+    """Atomically claim due reminders so concurrent devices never double-deliver."""
+    now = now if now is not None else time.time()
+    with _lock:
+        conn = _connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            clauses = ["acked_at IS NULL", "due_at <= ?"]
+            params: list[Any] = [now]
+            if device_id:
+                clauses.append("device_id=?")
+                params.append(device_id)
+            if profile_id:
+                clauses.append("profile_id=?")
+                params.append(profile_id)
+            rows = conn.execute(
+                f"SELECT * FROM reminders WHERE {' AND '.join(clauses)} ORDER BY due_at ASC LIMIT 100",
+                tuple(params),
+            ).fetchall()
+            claimed: list[dict] = []
+            for r in rows:
+                fired = r["fired_at"]
+                if fired and now - fired < retry_after:
+                    continue
+                conn.execute("UPDATE reminders SET fired_at=? WHERE id=?", (now, r["id"]))
+                d = dict(r)
+                d["fired_at"] = now
+                claimed.append(d)
+            conn.commit()
+            return claimed
+        except Exception:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            raise
+        finally:
+            conn.close()
 
 
 def mark_reminder_fired(rid: str) -> None:
@@ -902,14 +1200,20 @@ def mark_reminder_fired(rid: str) -> None:
             conn.close()
 
 
-def ack_reminder(rid: str) -> dict | None:
+def ack_reminder(rid: str, *, idempotent: bool = True) -> dict | None:
+    """Atomically acknowledge a reminder. Repeated acks are idempotent."""
     with _lock:
         conn = _connect()
         try:
+            conn.execute("BEGIN IMMEDIATE")
             row = conn.execute("SELECT * FROM reminders WHERE id=?", (rid,)).fetchone()
             if not row:
+                conn.commit()
                 return None
             now = time.time()
+            if row["acked_at"] is not None and not row["repeat_seconds"]:
+                conn.commit()
+                return dict(row)
             if row["repeat_seconds"]:
                 next_due = now + float(row["repeat_seconds"])
                 conn.execute(
@@ -919,7 +1223,98 @@ def ack_reminder(rid: str) -> dict | None:
             else:
                 conn.execute("UPDATE reminders SET acked_at=?, fired_at=? WHERE id=?", (now, now, rid))
             conn.commit()
-            return get_reminder(rid)
+            out = conn.execute("SELECT * FROM reminders WHERE id=?", (rid,)).fetchone()
+            return dict(out) if out else None
+        except Exception:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            raise
+        finally:
+            conn.close()
+
+
+def snooze_reminder(
+    rid: str,
+    seconds: float,
+    *,
+    now: float | None = None,
+    idempotency_key: str | None = None,
+) -> dict | None:
+    """Transactionally create a snoozed reminder and ack the original.
+
+    Idempotent: repeating with the same idempotency_key returns the same new
+    reminder without creating duplicates. Returns None if rid is not found.
+    """
+    now = time.time() if now is None else float(now)
+    delay = max(1.0, float(seconds))
+    with _lock:
+        conn = _connect()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT * FROM reminders WHERE id=?", (rid,)).fetchone()
+            if not row:
+                conn.commit()
+                return None
+            key = f"reminder.snooze:{idempotency_key}" if idempotency_key else None
+            created = None
+            if key:
+                existing = conn.execute(
+                    "SELECT value_json FROM settings_kv WHERE key=?", (key,)
+                ).fetchone()
+                if existing:
+                    try:
+                        existing_id = json.loads(existing["value_json"])
+                    except (TypeError, ValueError):
+                        existing_id = None
+                    if existing_id:
+                        er = conn.execute("SELECT * FROM reminders WHERE id=?", (existing_id,)).fetchone()
+                        if er:
+                            conn.commit()
+                            return {"reminder": dict(er), "original": dict(row), "duplicate": True}
+            if row["acked_at"] is None:
+                if row["repeat_seconds"]:
+                    conn.execute(
+                        "UPDATE reminders SET due_at=?, fired_at=NULL, acked_at=NULL WHERE id=?",
+                        (now + delay, rid),
+                    )
+                else:
+                    conn.execute(
+                        "UPDATE reminders SET acked_at=?, fired_at=? WHERE id=?", (now, now, rid)
+                    )
+            new_id = str(uuid.uuid4())
+            conn.execute(
+                """INSERT INTO reminders(id,device_id,profile_id,text,due_at,created_at,fired_at,acked_at,repeat_seconds,snooze_of)
+                   VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    new_id,
+                    row["device_id"],
+                    row["profile_id"] or "default",
+                    row["text"],
+                    now + delay,
+                    now,
+                    None,
+                    None,
+                    None,
+                    rid,
+                ),
+            )
+            if key:
+                conn.execute(
+                    "INSERT INTO settings_kv(key,value_json) VALUES(?,?)\n"
+                    " ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json",
+                    (key, json.dumps(new_id)),
+                )
+            created = conn.execute("SELECT * FROM reminders WHERE id=?", (new_id,)).fetchone()
+            conn.commit()
+            return {"reminder": dict(created), "original": dict(row), "duplicate": False}
+        except Exception:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            raise
         finally:
             conn.close()
 

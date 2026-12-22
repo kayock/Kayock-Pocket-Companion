@@ -75,6 +75,9 @@ Response: WAV audio body (or JSON error). Downstream SDK `POST /speak` remains t
 
 - Optional `X-KPC-Token` when `auth.admin_token` / `require_token_for_chat` enabled.
 - Device registration should send a stable `deviceId` (MCU unique id / MAC hash).
+  The server accepts the documented camelCase contract (`deviceId`, `name`,
+  `platform`, `capabilities`) and the legacy Pocket fields (`device_id`,
+  `label`, `meta`); `device_id`/`label` still work for older firmware.
 
 ## Device registration
 
@@ -89,6 +92,12 @@ Content-Type: application/json
   "capabilities": ["ptt_wav_16k", "display", "keyboard"]
 }
 ```
+
+Capabilities and platform are stored durably with the device record. A later
+partial registration merges new capabilities with the existing list (it does
+not erase them). The response includes `id`, `label`, `last_seen` and `meta`
+(with `platform` and `capabilities`). Use the same stable id as `device_id` in
+chat/reminder requests so history and delivery stay scoped to the device.
 
 ## Conversation & memory sync
 

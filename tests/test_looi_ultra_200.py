@@ -1,4 +1,4 @@
-"""LOOI Ultra v2.0.0 contracts and unit tests (no live devices required)."""
+"""LOOI Ultra v2.0.1 contracts and unit tests (no live devices required)."""
 
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ CSS = (ROOT / "web" / "css" / "app.css").read_text(encoding="utf-8")
 def test_version_200():
     from server import __version__
 
-    assert __version__ == "2.0.0"
+    assert __version__ == "2.0.1"
 
 
 def test_live_ptt_and_voice_preserved():
@@ -90,8 +90,8 @@ def test_memory_tools_ui_contract():
 
 
 def test_text_first_tablet_and_assets():
-    assert "ultra.js?v=2.0.0" in INDEX
-    assert 'CACHE = "kpc-shell-v2.0.0-gestures4"' in SW
+    assert "ultra.js?v=2.0.1" in INDEX
+    assert 'CACHE = "kpc-shell-v2.0.1-gestures4"' in SW
     assert "@media (max-width: 900px)" in CSS
     assert "font-size: 16px" in CSS
 
@@ -430,8 +430,11 @@ def test_prompt_budget_and_relevant_facts(tmp_path, monkeypatch):
         msgs.append({"role": "user" if i % 2 == 0 else "assistant", "content": "z" * 900})
     msgs.append({"role": "user", "content": "current question"})
     out = prov._bound_messages(msgs, max_total_chars=1500)
-    assert sum(len(m["content"]) for m in out) <= 1500
+    # Essential system instructions and the newest question are never sliced;
+    # older history is dropped first to fit the budget.
+    assert out[0]["content"] == "s" * 5000
     assert out[-1]["content"] == "current question"
+    assert len(out) < len(msgs)
 
 
 def test_remote_outage_is_clear_and_never_falls_back(tmp_path, monkeypatch):

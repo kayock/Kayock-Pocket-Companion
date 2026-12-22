@@ -2,6 +2,17 @@
 
 All notable changes to Kayock Pocket Companion are documented here.
 
+## [2.0.1] — 2026-12-22 — LOOI Ultra stabilization (candidate)
+
+### Fixed
+- **Interaction ownership:** one owned turn and mic session per conversation; newest turn supersedes/aborts old responses server- and client-side; Stop cancels pending chat/STT/audio and releases media; delayed mic permission and double-start guarded; hands-free partial/final uploads bounded and late finals ignored.
+- **Camera/vision lifecycle:** camera-off, Stop and hidden-tab cancel queued and delayed snapshot work/speech; one-shot tracks released; upload bound and queue state honest; SSH child reaping; expiring observation context; no-save OCR and memory-off honored; derived recall invalidated on fact correction/deletion.
+- **Profiles, config and security:** consistent profile checks across history, briefing, conversation, vision, facts and reminders; atomic thread claim; atomic validated config writes with last-known-good recovery and env secrets never persisted; TLS verification honored in voice/STT/embeddings; same-origin CORS default with explicit config for cross-origin (server-side Bridge unaffected).
+- **Routing and state:** HTTPS now terminates TLS in a reverse proxy to the single HTTP app (one authoritative state, same URLs); effective chat limits follow the default provider; exact llama.cpp model/health evidence; parallel cached probes; bounded deadlines; Bryce Q4 remains default and embeddings reject Station/localhost.
+- **Memory/dialogue:** model-aware context budget preserving system instructions and newest question, bounded reads, error-free dialogue context, maintained summary ranges, date/time/timezone, stricter accidental-tool/reminder intent handling and DST-aware reminders.
+- **Everyday reliability:** transactional idempotent reminder ack/snooze/delete and atomic multi-device due claims; offline PWA shell asset cache; corrupt settings recovery; SSE parsing hardening; Bridge changed-payload idempotency 409; version/docs/config/Cardputer contract alignment; strict trivia matching and tri-state 20 Questions.
+- **Release:** manifest-based deploy/rollback covering every replaced/added file, hash verification, failure/interrupted-migration recovery; behavioral regressions in `tests/test_stabilization_201.py`; findings ledger and Phase 2.1 roadmap.
+
 ## [2.0.0] — 2026-12-22 — LOOI Ultra (released)
 
 ### Added

@@ -1,5 +1,5 @@
 /**
- * Kayock Pocket Companion v2.0.0 — LOOI Ultra
+ * Kayock Pocket Companion v2.0.1 — LOOI Ultra
  * Preserves the v1.4.1 PCM/WAV PTT path, voices, faces and active-model warmup.
  */
 (function () {
@@ -73,9 +73,19 @@
 
   function loadSettings() {
     try {
-      return Object.assign({}, defaults, JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}"));
+      const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
+      if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("invalid settings shape");
+      return Object.assign({}, defaults, parsed);
     } catch {
-      return { ...defaults };
+      // Corrupt settings recovery: keep a bounded diagnostic copy, reset cleanly.
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) localStorage.setItem(STORAGE_KEY + ".corrupt", raw.slice(0, 4000));
+        localStorage.removeItem(STORAGE_KEY);
+      } catch {}
+      const reset = { ...defaults };
+      try { localStorage.setItem(STORAGE_KEY, JSON.stringify(reset)); } catch {}
+      return reset;
     }
   }
   function saveSettings(s) {
@@ -240,6 +250,7 @@
   let gestureController = null;
   let streamAbort = false;
   let chatAbortController = null;
+  let chatTurnSeq = 0;
   let micLevel = 0;
   let wakeArmed = false;
   let echoMuted = false;
@@ -251,7 +262,7 @@
   let lastSelfTest = null;
   let lastSttHealth = null;
   let lastSttProbe = null;
-  const BUILD = { version: "2.0.0", sw_expected: "kpc-shell-v2.0.0-gestures4" };
+  const BUILD = { version: "2.0.1", sw_expected: "kpc-shell-v2.0.1-gestures4" };
   let lastChatSource = "";
   let modelStatus = null;
   let modelRoute = {
@@ -908,7 +919,10 @@
         body: JSON.stringify({
           device_id: settings.deviceId,
           label: settings.deviceLabel || navigator.platform || "browser",
-          meta: { mode: settings.mode, ua: navigator.userAgent.slice(0, 120), v: "2.0.0" },
+          name: settings.deviceLabel || navigator.platform || "browser",
+          platform: navigator.platform || "browser",
+          capabilities: ["voice", "text", "camera", "screen", "gestures"],
+          meta: { mode: settings.mode, ua: navigator.userAgent.slice(0, 120), v: "2.0.1" },
         }),
       });
     } catch (e) {
@@ -917,14 +931,27 @@
   }
 
   async function interrupt() {
+    chatTurnSeq += 1; // invalidate any in-flight response turn
     streamAbort = true;
     try {
       if (chatAbortController) chatAbortController.abort();
     } catch {}
     speech.clear();
     classic.clearIgnore();
+    // Cancel any active/pending capture and pending STT request on Stop.
+    try {
+      if (localStt && localStt.cancelCapture) localStt.cancelCapture();
+    } catch {}
+    try {
+      classic.stopSession();
+    } catch {}
+    try {
+      if (window.KPCVoice && KPCVoice.MicLevelMonitor) {
+        /* monitor is diag-only; not started here */
+      }
+    } catch {}
     freeMicForCapture();
-    face.setState(classic.continuousListen ? "listening" : "idle");
+    face.setState(classic.continuousListen || (localStt && localStt.continuousListen) ? "listening" : "idle");
     if (expressions) expressions.setContext("interruption", { holdSeconds: 1.3 });
     setStatus("Interrupted");
     if (modelRoute.state === "loading" || modelRoute.state === "busy") setModelRoute({ state: "ready" });
@@ -938,6 +965,9 @@
     // Resume continuous listen if it was on (never while hands-free owns the mic)
     const hfActiveNow = !!(window.KPCUltra && window.KPCUltra.isHandsFree && window.KPCUltra.isHandsFree());
     if (classic.continuousListen && !hfActiveNow) classic.setContinuous(true);
+    if (localStt && localStt.continuousListen && !hfActiveNow && resolveRecognitionProvider() === "kayock_local") {
+      localStt.setContinuous(true);
+    }
   }
 
   /** Phrase-level flush: sentences first; then short clauses — start TTS ASAP. */
@@ -1033,12 +1063,19 @@
     try {
       localStorage.setItem("kpc.conversationId", conversationId);
     } catch {}
+    // Newest turn owns the conversation: abort/replace any older in-flight turn.
+    const myTurn = ++chatTurnSeq;
+    streamAbort = true;
+    try {
+      if (chatAbortController) chatAbortController.abort();
+    } catch {}
     streamAbort = false;
     try {
       if (speech.beginReply) speech.beginReply();
     } catch {}
     const ac = new AbortController();
     chatAbortController = ac;
+    const isCurrentTurn = () => myTurn === chatTurnSeq && !streamAbort && !ac.signal.aborted;
     let spokenCursor = 0;
     let reply = "";
     if (!pipe.marks.final) {
@@ -1082,24 +1119,35 @@
       els.transcript.appendChild(bubble);
 
       while (true) {
-        if (streamAbort || ac.signal.aborted) break;
+        if (!isCurrentTurn()) break;
         let chunk;
         try {
           chunk = await reader.read();
         } catch (e) {
-          if (streamAbort || ac.signal.aborted || (e && e.name === "AbortError")) break;
+          if (!isCurrentTurn() || (e && e.name === "AbortError")) break;
           throw e;
         }
         const { done, value } = chunk;
-        if (done || streamAbort || ac.signal.aborted) break;
+        if (done || !isCurrentTurn()) break;
         buf += decoder.decode(value, { stream: true });
-        const parts = buf.split("\n\n");
+        // SSE frames end with a blank line (LF or CRLF). Parse each data: line
+        // independently and ignore keep-alives/malformed JSON without killing the turn.
+        const parts = buf.split(/\r?\n\r?\n/);
         buf = parts.pop();
         for (const block of parts) {
-          if (streamAbort || ac.signal.aborted) break;
-          const line = block.trim();
-          if (!line.startsWith("data:")) continue;
-          const payload = JSON.parse(line.slice(5).trim());
+          if (!isCurrentTurn()) break;
+          const dataLines = block
+            .split(/\r?\n/)
+            .filter((l) => l.startsWith("data:"))
+            .map((l) => l.slice(5).trimStart());
+          if (!dataLines.length) continue;
+          let payload;
+          try {
+            payload = JSON.parse(dataLines.join("\n"));
+          } catch {
+            continue;
+          }
+          if (!payload || typeof payload !== "object") continue;
           if (payload.type === "start") {
             setModelRoute({
               selected: payload.selected_model || modelRoute.selected || selectedModel(),
@@ -1116,7 +1164,7 @@
               state: "ready",
             });
           } else if (payload.type === "delta") {
-            if (streamAbort || ac.signal.aborted) break;
+            if (!isCurrentTurn()) break;
             if (!pipe.marks.llm_first_token) {
               pipe.mark("llm_first_token");
               llmState = "streaming";
@@ -1125,11 +1173,12 @@
             bubble.textContent = reply;
             els.transcript.scrollTop = els.transcript.scrollHeight;
             let flushed;
-            while (!streamAbort && !ac.signal.aborted && (flushed = flushSpeakable(reply, spokenCursor))) {
+            while (isCurrentTurn() && (flushed = flushSpeakable(reply, spokenCursor))) {
               speech.enqueue(flushed.text, { reply: true });
               spokenCursor += flushed.advance;
             }
           } else if (payload.type === "done") {
+            if (!isCurrentTurn()) break;
             reply = payload.reply || reply;
             bubble.textContent = reply;
             lastChatSource = payload.source || "";
@@ -1184,14 +1233,17 @@
           }
         }
       }
-      if (streamAbort || ac.signal.aborted) {
+      if (!isCurrentTurn()) {
         try { reader.cancel(); } catch {}
-        llmState = "idle";
-        if (modelRoute.state === "loading") setModelRoute({ state: "ready" });
+        try { bubble.remove(); } catch {}
+        if (myTurn === chatTurnSeq) {
+          llmState = "idle";
+          if (modelRoute.state === "loading") setModelRoute({ state: "ready" });
+        }
         return;
       }
       const rest = reply.slice(spokenCursor).trim();
-      if (rest) speech.enqueue(rest, { reply: true });
+      if (rest && isCurrentTurn()) speech.enqueue(rest, { reply: true });
       llmState = reply ? "done" : "empty";
       if (lastErrorStatus) {
         llmState = "error";
@@ -1203,9 +1255,11 @@
         if (!pipe.marks.first_audible) setStatus("Speaking…");
       }
     } catch (e) {
-      if (streamAbort || ac.signal.aborted || (e && e.name === "AbortError")) {
-        llmState = "idle";
-        if (modelRoute.state === "loading") setModelRoute({ state: "ready" });
+      if (!isCurrentTurn() || (e && e.name === "AbortError")) {
+        if (myTurn === chatTurnSeq) {
+          llmState = "idle";
+          if (modelRoute.state === "loading") setModelRoute({ state: "ready" });
+        }
         return;
       }
       console.error(e);
@@ -1597,7 +1651,7 @@
       await refreshSttHealth();
     }
     const lines = [
-      `Version: 2.0.0`,
+      `Version: 2.0.1`,
       `SW expected: ${BUILD.sw_expected}`,
       `SW controlled: ${JSON.stringify(KPCVoice.swInterceptionStatus())}`,
       `Last Local STT corr_id: ${(lastSttProbe && lastSttProbe.corr_id) || localStt.lastCorrId || "—"}`,
@@ -1869,7 +1923,7 @@
   setTranscriptOpen(!!settings.showTranscriptDefault);
 
       if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("/sw.js?v=2.0.0-gestures4").then((reg) => {
+    navigator.serviceWorker.register("/sw.js?v=2.0.1-gestures4").then((reg) => {
       reg.update();
     }).catch(() => {});
     if (!sessionStorage.getItem("kpc.sw.cleared.118")) {
@@ -1989,7 +2043,7 @@
     cancelSamwiseTalk,
     sendMessage,
     runVoiceControl,
-    version: "2.0.0",
+    version: "2.0.1",
     pipe,
     doPrewarm,
     runMicSelfTest,
