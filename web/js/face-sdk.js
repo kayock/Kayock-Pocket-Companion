@@ -47,6 +47,15 @@
     THEMES[id] = renderer;
   }
 
+  // Shared gesture-wink view for themes: one eye closes into a happy lid while
+  // the other stays fully open. No expression / inactive means no wink.
+  function winkInfo(snap) {
+    const ex = snap && snap.expression && snap.expression.active ? snap.expression : null;
+    const amount = ex ? clamp(ex.wink || 0, 0, 1) : 0;
+    const side = ex && ex.winkSide ? ex.winkSide : 1;
+    return { active: amount > 0.05, amount, side, closed: amount > 0.55, open: 1 - amount };
+  }
+
   /**
    * FaceHost — drop-in CompanionFace replacement with pluggable themes.
    */
@@ -334,14 +343,26 @@
       this.gaze.y = lerp(this.gaze.y, this.gazeTarget.y, 1 - Math.pow(0.001, dt));
       this.breath += dt * (this.state === "sleep" ? 0.7 : 1.15) * inten;
 
-      this.nextBlink -= dt;
-      if (this.nextBlink <= 0 && this.state !== "sleep") {
-        this.blink = 1;
-        const sleepy = this.targetEmotion === "boredom" || this.targetEmotion === "sadness";
-        this.nextBlink = ((sleepy ? 1.2 : 2.2) + Math.random() * (sleepy ? 2.5 : 4.5)) / Math.max(0.4, idleMul);
-        if (Math.random() < 0.18 * inten) this.nextBlink = 0.12;
+      // Hold natural blinks for the whole gesture wink, in every face, so the
+      // open eye never looks shut while the other eye is winking.
+      const exNow =
+        this.expressionEngine && typeof this.expressionEngine.snapshot === "function"
+          ? this.expressionEngine.snapshot()
+          : null;
+      const winkHold = !!(exNow && exNow.active && (exNow.wink || 0) > 0.05 && exNow.winkSide);
+      if (winkHold) {
+        this.nextBlink = Math.max(this.nextBlink, 0.45);
+        this.blink = 0;
+      } else {
+        this.nextBlink -= dt;
+        if (this.nextBlink <= 0 && this.state !== "sleep") {
+          this.blink = 1;
+          const sleepy = this.targetEmotion === "boredom" || this.targetEmotion === "sadness";
+          this.nextBlink = ((sleepy ? 1.2 : 2.2) + Math.random() * (sleepy ? 2.5 : 4.5)) / Math.max(0.4, idleMul);
+          if (Math.random() < 0.18 * inten) this.nextBlink = 0.12;
+        }
+        if (this.blink > 0) this.blink = Math.max(0, this.blink - dt * (7 + Math.random()));
       }
-      if (this.blink > 0) this.blink = Math.max(0, this.blink - dt * (7 + Math.random()));
 
       if (this.state === "sleep") {
         this.sleepDepth = Math.min(1, this.sleepDepth + dt * 0.15);
@@ -479,11 +500,19 @@
       const eyeSep = faceR * 0.42;
       const eyeW = faceR * 0.28;
       const eyeH = faceR * 0.22 * (1 - p.lid * 0.85);
-      const blinkClose = snap.state === "sleep" ? 1 : clamp(snap.blink * 1.2, 0, 1);
+      const wink = winkInfo(snap);
+      const blinkClose = snap.state === "sleep" ? 1 : wink.active ? 0 : clamp(snap.blink * 1.2, 0, 1);
       const open = 1 - blinkClose;
 
-      classicDrawEye(ctx, cx - eyeSep, eyeY, eyeW, eyeH * open, p, snap, -1);
-      classicDrawEye(ctx, cx + eyeSep, eyeY, eyeW, eyeH * open, p, snap, 1);
+      for (const side of [-1, 1]) {
+        const ex = cx + side * eyeSep;
+        if (wink.active && side === wink.side) {
+          classicDrawWinkEye(ctx, ex, eyeY, eyeW, eyeH, dpr, snap, side, wink.amount);
+        } else {
+          const lift = wink.active ? 1.05 : 1;
+          classicDrawEye(ctx, ex, eyeY, eyeW, eyeH * open * lift, p, snap, side);
+        }
+      }
       classicDrawBrow(ctx, cx - eyeSep, eyeY - eyeH * 1.4, eyeW, p.brow, -1);
       classicDrawBrow(ctx, cx + eyeSep, eyeY - eyeH * 1.4, eyeW, p.brow, 1);
 
@@ -518,6 +547,33 @@
       ctx.restore();
     },
   };
+
+  function classicDrawWinkEye(ctx, x, y, ew, eh, dpr, snap, side, amount) {
+    const pal = snap.palette;
+    const k = clamp(amount, 0, 1);
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.translate(x, y);
+    ctx.rotate(-side * 0.08 * k);
+    // Upturned happy lid, clearly different from a flat blink line.
+    ctx.beginPath();
+    ctx.moveTo(-ew * 0.96, eh * 0.2);
+    ctx.quadraticCurveTo(0, -eh * (0.55 + 0.45 * k), ew * 0.96, eh * 0.2);
+    ctx.strokeStyle = pal.eyeWhite || "#e8f0ff";
+    ctx.shadowColor = pal.iris || "#5ec8ff";
+    ctx.shadowBlur = snap.quality === "low" ? 0 : 10 * dpr;
+    ctx.lineWidth = Math.max(4, ew * 0.26);
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+    // Small outer lash tick makes the playful wink read at a glance.
+    ctx.beginPath();
+    ctx.moveTo(side * ew * 0.9, eh * 0.12);
+    ctx.lineTo(side * ew * 1.16, -eh * 0.22);
+    ctx.strokeStyle = pal.iris || "#5ec8ff";
+    ctx.lineWidth = Math.max(2, ew * 0.1);
+    ctx.stroke();
+    ctx.restore();
+  }
 
   function classicDrawEye(ctx, x, y, ew, eh, p, snap, side) {
     if (eh < 1) return;

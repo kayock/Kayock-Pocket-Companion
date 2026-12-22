@@ -103,7 +103,7 @@ def _quality(img) -> dict:
     }
 
 
-def _vision(image_b64: str, prompt: str, max_tokens: int = 110) -> tuple[str, float, str]:
+def _vision(image_b64: str, prompt: str, max_tokens: int = 64) -> tuple[str, float, str, dict]:
     payload = {
         "model": MODEL,
         "messages": [
@@ -126,9 +126,16 @@ def _vision(image_b64: str, prompt: str, max_tokens: int = 110) -> tuple[str, fl
         raw = urllib.request.urlopen(req, timeout=130).read()
         data = json.loads(raw)
         msg = ((data.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
-        return msg.strip(), round((time.time() - t0) * 1000), ""
+        tm = data.get("timings") or {}
+        timing = {
+            "ms_prompt": round(float(tm.get("prompt_ms") or 0)),
+            "ms_predict": round(float(tm.get("predicted_ms") or 0)),
+            "tokens_prompt": int(tm.get("prompt_n") or 0),
+            "tokens_predict": int(tm.get("predicted_n") or 0),
+        }
+        return msg.strip(), round((time.time() - t0) * 1000), "", timing
     except Exception as e:
-        return "", round((time.time() - t0) * 1000), str(e)[:300]
+        return "", round((time.time() - t0) * 1000), str(e)[:300], {}
 
 
 def _status() -> dict:
@@ -156,6 +163,7 @@ def _clean_question(q: str) -> str:
 
 
 def main() -> int:
+    worker_t0 = time.time()
     if "--status" in sys.argv:
         print(json.dumps(_status()))
         return 0
@@ -244,7 +252,7 @@ def main() -> int:
         )
     prompt += blur_note
 
-    answer, vision_ms, vision_err = _vision(image_b64, prompt)
+    answer, vision_ms, vision_err, vision_timing = _vision(image_b64, prompt)
     if not answer and vision_err:
         # OCR-only result is still useful for labels; report vision error honestly.
         if ocr_text and mode in ("label", "screen"):
@@ -283,6 +291,11 @@ def main() -> int:
         "ocr_text": ocr_text,
         "ocr_note": ocr_note,
         "quality": quality,
+        "ms_prompt": vision_timing.get("ms_prompt"),
+        "ms_predict": vision_timing.get("ms_predict"),
+        "tokens_prompt": vision_timing.get("tokens_prompt"),
+        "tokens_predict": vision_timing.get("tokens_predict"),
+        "ms_total": round((time.time() - worker_t0) * 1000),
         "blurry": bool(quality["blurry"]),
         "uncertain": uncertain,
         "ms_ocr": ocr_ms,

@@ -280,3 +280,27 @@ Orbit's MIT-licensed `Gestures.kt` and `Expressions.kt` informed design ideas
 and gesture vocabulary. Pocket's implementation is original JavaScript; no
 Orbit artwork or LOOI proprietary assets are included. See
 `docs/THIRD_PARTY_NOTICES.md`.
+
+
+## RC2 all-theme wink fix and verified frames (2026-12-22)
+
+The peace-sign (victory) gesture now keeps one eye visibly open for the whole
+wink on every two-eye theme, not only Eyes Only:
+
+- `face-sdk.js` / `face-themes.js` share `winkInfo(snap)`. Natural blink is
+  suppressed while the expression wink envelope is active, so the open eye
+  cannot blink shut during a gesture wink.
+- Classic draws an upturned happy lid + lash on the wink side and a slightly
+  lifted fully open eye on the other; Little Robot, Federation, Holographic and
+  Pixel Bot draw their own asymmetric wink on one side. Eyes Only keeps its
+  original one-eye wink. Lens Core is a single-lens face and maps the wink to a
+  clear happy closed arc.
+- Pixel probes against the served preview (`face-sdk.js?v=2.0.0-gestures4`,
+  `face-themes.js?v=2.0.0-gestures4`) showed asymmetric frames for Classic,
+  Eyes Only, Little Robot, Federation, Holographic and Pixel Bot with natural
+  blink at 0 during the wink; Lens Core showed the intended single-lens arc.
+- Cache versions were bumped to `gestures4` everywhere in `index.html`; the
+  service worker is `kpc-shell-v2.0.0-gestures4`; HTML/SW/manifest are served
+  with `Cache-Control: no-cache`.
+- Still needs Eric's physical peace-sign check on the real camera; agent
+  verification used rendered canvas pixels and simulated gestures.

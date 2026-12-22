@@ -5,6 +5,7 @@ set -euo pipefail
 BACKUP="${1:-}"
 ROOT="${KPC_ROOT:-$HOME/Kayock-Pocket-Companion}"
 REHEARSAL="${KPC_REHEARSAL:-0}"
+RESTORE_DATA="${KPC_RESTORE_DATA:-0}"
 [ -n "$BACKUP" ] && [ -f "$BACKUP/server/main.py" ] && [ -f "$BACKUP/web/index.html" ] || {
   echo "usage: $0 <backup-dir containing server/ and web/>"; exit 1;
 }
@@ -17,6 +18,25 @@ for d in server web deploy tests scripts docs; do
   cp -a "$BACKUP/$d" "$ROOT/$d"
 done
 find "$ROOT/server" "$ROOT/tests" -name '__pycache__' -type d -prune -exec rm -rf {} + 2>/dev/null || true
+
+if [ "$RESTORE_DATA" = "1" ]; then
+  # Optional durable restore of the consistent snapshot taken at deploy time.
+  # Default rollback keeps current data so messages/reminders created after
+  # deploy are not lost. Use KPC_RESTORE_DATA=1 only for a full disaster restore.
+  mkdir -p "$ROOT/data" "$ROOT/certs"
+  if [ -f "$BACKUP/data/companion.db" ]; then
+    rm -f "$ROOT/data/companion.db-wal" "$ROOT/data/companion.db-shm"
+    cp -a "$BACKUP/data/companion.db" "$ROOT/data/companion.db"
+  fi
+  if [ -f "$BACKUP/data/config.yaml" ]; then
+    cp -a "$BACKUP/data/config.yaml" "$ROOT/data/config.yaml"
+  fi
+  for f in "$BACKUP"/data/*.env; do [ -f "$f" ] && cp -a "$f" "$ROOT/data/"; done
+  if [ -d "$BACKUP/certs" ]; then
+    cp -a "$BACKUP/certs/." "$ROOT/certs/" 2>/dev/null || true
+  fi
+  echo "restored data/config/certs from backup"
+fi
 
 if [ "$REHEARSAL" = "1" ]; then
   echo "REHEARSAL=1: skipped systemctl start and live health check"

@@ -250,7 +250,7 @@
   let lastSelfTest = null;
   let lastSttHealth = null;
   let lastSttProbe = null;
-  const BUILD = { version: "2.0.0", sw_expected: "kpc-shell-v2.0.0" };
+  const BUILD = { version: "2.0.0", sw_expected: "kpc-shell-v2.0.0-gestures4" };
   let lastChatSource = "";
   let llmState = "idle";
   let activeRecognizer = "classic";
@@ -346,7 +346,8 @@
         }, 30000);
       } else {
         clearTimeout(speakSafetyTimer);
-        if (!classic.continuousListen && !(localStt && localStt.continuousListen)) {
+        const hfOn = !!(window.KPCUltra && window.KPCUltra.isHandsFree && window.KPCUltra.isHandsFree());
+        if (!classic.continuousListen && !(localStt && localStt.continuousListen) && !hfOn) {
           face.setState("idle");
         } else {
           face.setState("listening");
@@ -818,7 +819,7 @@
         body: JSON.stringify({
           device_id: settings.deviceId,
           label: settings.deviceLabel || navigator.platform || "browser",
-          meta: { mode: settings.mode, ua: navigator.userAgent.slice(0, 120), v: "1.1.1" },
+          meta: { mode: settings.mode, ua: navigator.userAgent.slice(0, 120), v: "2.0.0" },
         }),
       });
     } catch (e) {
@@ -844,8 +845,9 @@
         body: JSON.stringify({ conversation_id: conversationId }),
       });
     } catch {}
-    // Resume continuous listen if it was on
-    if (classic.continuousListen) classic.setContinuous(true);
+    // Resume continuous listen if it was on (never while hands-free owns the mic)
+    const hfActiveNow = !!(window.KPCUltra && window.KPCUltra.isHandsFree && window.KPCUltra.isHandsFree());
+    if (classic.continuousListen && !hfActiveNow) classic.setContinuous(true);
   }
 
   /** Phrase-level flush: sentences first; then short clauses — start TTS ASAP. */
@@ -1094,6 +1096,7 @@
     settings.continuousListen = !!on;
     saveSettings(settings);
     els.listenBtn.dataset.on = on ? "1" : "0";
+    els.listenBtn.setAttribute("aria-pressed", on ? "true" : "false");
     els.listenBtn.textContent = on ? "Listening" : "Listen";
     wakeGate.setEnabled(settings.micMode === "wake" && settings.wakeWord);
     freeMicForCapture();
@@ -1211,6 +1214,9 @@
     });
     if (activeRecognizer === "kayock_local" && (localStt.running || localStt._stopPromise)) {
       await localStt.stopPTTAndTranscribe();
+    } else if (activeRecognizer === "classic" && classic.running) {
+      // Classic Web Speech PTT must stop on release instead of waiting for silence.
+      try { classic.stopSession(); } catch {}
     }
     // Restore camera only if user explicitly left it enabled
     setTimeout(() => restoreCameraAfterMic(), 400);
@@ -1733,7 +1739,7 @@
   setTranscriptOpen(!!settings.showTranscriptDefault);
 
       if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("/sw.js?v=2.0.0-arcade3").then((reg) => {
+    navigator.serviceWorker.register("/sw.js?v=2.0.0-gestures4").then((reg) => {
       reg.update();
     }).catch(() => {});
     if (!sessionStorage.getItem("kpc.sw.cleared.118")) {
@@ -1779,7 +1785,8 @@
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "visible") {
       requestWakeLock();
-      if (settings.continuousListen) {
+      const hfVisible = !!(window.KPCUltra && window.KPCUltra.isHandsFree && window.KPCUltra.isHandsFree());
+      if (settings.continuousListen && !hfVisible) {
         const eng = resolveRecognitionProvider();
         if (eng === "kayock_local") localStt.setContinuous(true);
         else classic.setContinuous(true);

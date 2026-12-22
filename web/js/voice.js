@@ -409,7 +409,6 @@
       } catch {}
       try {
         if (
-          !this.audioCtx &&
           global.speechSynthesis &&
           global.speechSynthesis.speaking &&
           typeof global.speechSynthesis.pause === "function"
@@ -701,8 +700,9 @@
         if (!this.audioCtx) {
           this.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
         }
-        if (this.audioCtx.state === "suspended") await this.audioCtx.resume();
-        if (this.audioCtx.state !== "running") {
+        const pausedNow = !!this._pausedByGesture;
+        if (!pausedNow && this.audioCtx.state === "suspended") await this.audioCtx.resume();
+        if (!pausedNow && this.audioCtx.state !== "running") {
           throw new Error("Browser audio is blocked; click Enable Samwise in the tab");
         }
         const audioBuf = await this.audioCtx.decodeAudioData(buf.slice(0));
@@ -718,7 +718,7 @@
       if (!this.audioCtx) {
         this.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
       }
-      if (this.audioCtx.state === "suspended") await this.audioCtx.resume();
+      if (!this._pausedByGesture && this.audioCtx.state === "suspended") await this.audioCtx.resume();
       const audioBuf = await this.audioCtx.decodeAudioData(bytes.slice(0));
       if (gen !== this._gen) return;
       await this._playBuffer(audioBuf, gen, true, null);
@@ -751,6 +751,11 @@
         this._currentGain = gain;
         this._currentResolve = finish;
         src.onended = finish;
+        // If the raised-finger gesture paused speech while audio was loading,
+        // start the source in a suspended context so it waits for Resume speech.
+        if (this._pausedByGesture && ctx.state === "running" && typeof ctx.suspend === "function") {
+          ctx.suspend().catch(() => {});
+        }
         if (item && item.samwiseRequestId && this._samwiseStartedFor !== item.samwiseRequestId) {
           this._samwiseStartedFor = item.samwiseRequestId;
           this._emitSamwise("playing", item.samwiseRequestId, { source: "browser_audio_buffer" });
@@ -2303,8 +2308,11 @@
 
     async _finishUtterance() {
       const session = this.session;
+      // Do not clear the audio chunks while the previous final upload is still
+      // in flight; keep them so the next utterance is not silently lost.
+      if (this.finalInFlight) return;
       const blob = this._takeSpeechWav();
-      if (!blob || this.finalInFlight) return;
+      if (!blob) return;
       this.finalInFlight = true;
       this.onState("transcribing");
       try {

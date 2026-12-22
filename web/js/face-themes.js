@@ -20,6 +20,15 @@
     ctx.fillRect(0, 0, w, h);
   }
 
+  // Gesture-wink view shared by all face themes: one eye closes into a happy
+  // lid, the other stays fully open, and no natural blink interrupts it.
+  function winkInfo(snap) {
+    const ex = snap && snap.expression && snap.expression.active ? snap.expression : null;
+    const amount = ex ? clamp(ex.wink || 0, 0, 1) : 0;
+    const side = ex && ex.winkSide ? ex.winkSide : 1;
+    return { active: amount > 0.05, amount, side, closed: amount > 0.55, open: 1 - amount };
+  }
+
   function center(frame, snap) {
     const scale = snap.custom.faceScale || 1;
     const breath = 1 + Math.sin(snap.breath) * 0.01 * (snap.custom.animationIntensity || 1);
@@ -59,10 +68,17 @@
 
         const eyeSep = R * 0.48;
         const eyeR = R * 0.28 * (1 - p.lid * 0.5);
-        const blink = snap.state === "sleep" ? 1 : clamp(snap.blink, 0, 1);
+        const wink = winkInfo(snap);
+        const blink = snap.state === "sleep" ? 1 : wink.active ? 0 : clamp(snap.blink, 0, 1);
         const open = 1 - blink;
-        drawBotEye(ctx, cx - eyeSep, cy - R * 0.08, eyeR, open, p, snap, -1);
-        drawBotEye(ctx, cx + eyeSep, cy - R * 0.08, eyeR, open, p, snap, 1);
+        for (const side of [-1, 1]) {
+          const ex = cx + side * eyeSep;
+          if (wink.closed && side === wink.side) {
+            drawBotWink(ctx, ex, cy - R * 0.08, eyeR, snap, side, wink.amount, dpr);
+          } else {
+            drawBotEye(ctx, ex, cy - R * 0.08, eyeR * (wink.active ? 1.05 : 1), open, p, snap, side);
+          }
+        }
 
         // smile LED bar
         const barW = R * 0.55 * (0.7 + Math.max(0, p.mouth));
@@ -89,6 +105,26 @@
       },
     }
   );
+
+  function drawBotWink(ctx, x, y, r, snap, side, amount, dpr) {
+    const accent = snap.palette.accent || "#6be6dd";
+    const k = clamp(amount, 0, 1);
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(x - r * 0.95, y + r * 0.2);
+    ctx.quadraticCurveTo(x, y - r * (0.55 + 0.45 * k), x + r * 0.95, y + r * 0.2);
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = Math.max(2.5, r * 0.23);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(x + side * r * 0.88, y + r * 0.12);
+    ctx.lineTo(x + side * r * 1.14, y - r * 0.22);
+    ctx.strokeStyle = snap.palette.iris || accent;
+    ctx.lineWidth = Math.max(1.5, r * 0.1);
+    ctx.stroke();
+    ctx.restore();
+  }
 
   function drawBotEye(ctx, x, y, r, open, p, snap, side) {
     if (open < 0.05) {
@@ -150,6 +186,30 @@
         }
 
         const eyeR = R * 0.42 * pulse;
+        const wink = winkInfo(snap);
+        if (wink.closed) {
+          // Single-eye face: show a clear happy red wink arc instead of a full eye.
+          ctx.save();
+          ctx.lineCap = "round";
+          ctx.beginPath();
+          ctx.moveTo(cx - eyeR * 1.08, cy + eyeR * 0.2);
+          ctx.quadraticCurveTo(cx, cy - eyeR * (0.55 + 0.45 * wink.amount), cx + eyeR * 1.08, cy + eyeR * 0.2);
+          ctx.strokeStyle = "#ff5a5a";
+          if (snap.quality !== "low" && !snap.reducedMotion) {
+            ctx.shadowColor = "rgba(255,40,40,0.55)";
+            ctx.shadowBlur = 28 * dpr * snap.custom.glow;
+          }
+          ctx.lineWidth = Math.max(6, eyeR * 0.24);
+          ctx.stroke();
+          ctx.shadowBlur = 0;
+          ctx.strokeStyle = "rgba(255,220,220,0.7)";
+          ctx.lineWidth = Math.max(1.5, eyeR * 0.06);
+          ctx.beginPath();
+          ctx.moveTo(cx - eyeR * 0.5, cy + eyeR * 0.08);
+          ctx.quadraticCurveTo(cx, cy - eyeR * 0.45, cx + eyeR * 0.5, cy + eyeR * 0.04);
+          ctx.stroke();
+          ctx.restore();
+        } else {
         const g = ctx.createRadialGradient(cx, cy, eyeR * 0.1, cx, cy, eyeR);
         const red = snap.state === "sleep" ? 80 : 220;
         g.addColorStop(0, `rgb(255,${120 + mood * 80},${100 + mood * 40})`);
@@ -166,7 +226,7 @@
         ctx.shadowBlur = 0;
 
         // iris slit / lid
-        const lid = snap.state === "sleep" ? 0.92 : clamp(p.lid + snap.blink * 0.8, 0, 0.95);
+        const lid = snap.state === "sleep" ? 0.92 : clamp(p.lid + (wink.active ? 0 : snap.blink * 0.8), 0, 0.95);
         if (lid > 0.05) {
           ctx.fillStyle = "#0a0406";
           ctx.beginPath();
@@ -175,6 +235,7 @@
           ctx.beginPath();
           ctx.ellipse(cx, cy + eyeR * (1 - lid), eyeR * 1.05, eyeR * lid * 0.95, 0, 0, Math.PI);
           ctx.fill();
+        }
         }
 
         // status ticks
@@ -246,15 +307,35 @@
         // schematic face: two amber ovals + waveform mouth
         const eyeY = cy - R * 0.15;
         const eyeSep = R * 0.4;
-        const open = 1 - (snap.state === "sleep" ? 1 : clamp(snap.blink, 0, 1));
+        const wink = winkInfo(snap);
+        const open = 1 - (snap.state === "sleep" ? 1 : wink.active ? 0 : clamp(snap.blink, 0, 1));
         for (const side of [-1, 1]) {
+          const ex = cx + side * eyeSep;
+          if (wink.closed && side === wink.side) {
+            ctx.save();
+            ctx.lineCap = "round";
+            ctx.beginPath();
+            ctx.moveTo(ex - R * 0.23, eyeY + R * 0.06);
+            ctx.quadraticCurveTo(ex, eyeY - R * (0.12 + 0.1 * wink.amount), ex + R * 0.23, eyeY + R * 0.06);
+            ctx.strokeStyle = orange;
+            ctx.lineWidth = Math.max(3 * dpr, R * 0.07);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(ex + side * R * 0.21, eyeY + R * 0.03);
+            ctx.lineTo(ex + side * R * 0.28, eyeY - R * 0.06);
+            ctx.lineWidth = Math.max(2 * dpr, R * 0.04);
+            ctx.stroke();
+            ctx.restore();
+            continue;
+          }
+          const lift = wink.active ? 1.05 : 1;
           ctx.beginPath();
-          ctx.ellipse(cx + side * eyeSep, eyeY, R * 0.22, R * 0.16 * open * (1 - p.lid * 0.5), 0, 0, Math.PI * 2);
+          ctx.ellipse(ex, eyeY, R * 0.22 * lift, R * 0.16 * open * (1 - p.lid * 0.5) * lift, 0, 0, Math.PI * 2);
           ctx.fillStyle = orange;
           ctx.fill();
           ctx.beginPath();
           ctx.arc(
-            cx + side * eyeSep + snap.gaze.x * R * 0.08,
+            ex + snap.gaze.x * R * 0.08,
             eyeY + snap.gaze.y * R * 0.05,
             R * 0.07 * p.pupilScale * open,
             0,
@@ -340,15 +421,28 @@
         ctx.strokeStyle = col(0.2);
         ctx.stroke();
 
-        const open = 1 - (snap.state === "sleep" ? 0.85 : clamp(snap.blink, 0, 1));
+        const wink = winkInfo(snap);
+        const open = 1 - (snap.state === "sleep" ? 0.85 : wink.active ? 0 : clamp(snap.blink, 0, 1));
         const eyeSep = R * 0.38;
         for (const side of [-1, 1]) {
           const ex = cx + side * eyeSep + snap.gaze.x * R * 0.1;
           const ey = cy - R * 0.1 + snap.gaze.y * R * 0.08;
           ctx.strokeStyle = col(0.85);
           ctx.lineWidth = 2.5 * dpr;
+          if (wink.closed && side === wink.side) {
+            ctx.beginPath();
+            ctx.moveTo(ex - R * 0.19, ey + R * 0.05);
+            ctx.quadraticCurveTo(ex, ey - R * (0.1 + 0.09 * wink.amount), ex + R * 0.19, ey + R * 0.05);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(ex + side * R * 0.18, ey + R * 0.02);
+            ctx.lineTo(ex + side * R * 0.25, ey - R * 0.06);
+            ctx.stroke();
+            continue;
+          }
+          const lift = wink.active ? 1.05 : 1;
           ctx.beginPath();
-          ctx.ellipse(ex, ey, R * 0.18, R * 0.12 * open * (1 - p.lid * 0.4), 0, 0, Math.PI * 2);
+          ctx.ellipse(ex, ey, R * 0.18 * lift, R * 0.12 * open * (1 - p.lid * 0.4) * lift, 0, 0, Math.PI * 2);
           ctx.stroke();
           if (open > 0.2) {
             ctx.beginPath();
@@ -412,7 +506,8 @@
         // clear interior
         rectOn(grid, 7, 5, 18, 14, 0);
 
-        const blink = snap.state === "sleep" || snap.blink > 0.5;
+        const wink = winkInfo(snap);
+        const blink = snap.state === "sleep" || (!wink.active && snap.blink > 0.5);
         const eyeY = 9;
         const pupilX = 11 + Math.round(snap.gaze.x);
         const pupilY = eyeY + Math.round(snap.gaze.y);
@@ -420,11 +515,23 @@
           rectOn(grid, 10, eyeY, 4, 1, 1);
           rectOn(grid, 18, eyeY, 4, 1, 1);
         } else {
-          rectOn(grid, 10, 8, 4, 4, 1);
-          rectOn(grid, 18, 8, 4, 4, 1);
-          // pupils
-          plot(grid, clamp(pupilX, 10, 13), clamp(pupilY, 8, 11), 2);
-          plot(grid, clamp(pupilX + 8, 18, 21), clamp(pupilY, 8, 11), 2);
+          const winkLeft = wink.closed && wink.side === -1;
+          const winkRight = wink.closed && wink.side === 1;
+          if (winkLeft) {
+            // Upturned pixel wink arc for the left eye.
+            plot(grid, 10, 10, 1); plot(grid, 11, 9, 1); plot(grid, 12, 8, 1); plot(grid, 13, 9, 1);
+            plot(grid, 9, 8, 1);
+          } else {
+            rectOn(grid, 10, 8, 4, 4, 1);
+            plot(grid, clamp(pupilX, 10, 13), clamp(pupilY, 8, 11), 2);
+          }
+          if (winkRight) {
+            plot(grid, 18, 9, 1); plot(grid, 19, 8, 1); plot(grid, 20, 9, 1); plot(grid, 21, 10, 1);
+            plot(grid, 21, 8, 1);
+          } else {
+            rectOn(grid, 18, 8, 4, 4, 1);
+            plot(grid, clamp(pupilX + 8, 18, 21), clamp(pupilY, 8, 11), 2);
+          }
         }
 
         // mouth

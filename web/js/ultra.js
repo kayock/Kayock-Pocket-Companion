@@ -93,7 +93,7 @@
   stage.appendChild(availBox);
 
   // Panel drawer
-  const drawer = el("aside", { id: "ultraDrawer", class: "ultra-drawer", hidden: true });
+  const drawer = el("aside", { id: "ultraDrawer", class: "ultra-drawer", hidden: true, role: "dialog", "aria-modal": "true", "aria-labelledby": "ultraDrawerTitle" });
   const drawerHead = el("div", { class: "ultra-drawer-head" }, [
     el("strong", { id: "ultraDrawerTitle", text: "Look & Screen" }),
     el("button", { type: "button", class: "ultra-close", text: "Close", onclick: () => closeDrawer() }),
@@ -107,7 +107,9 @@
   drawer.appendChild(secMemory);
   stage.appendChild(drawer);
 
+  let drawerReturnFocus = null;
   function openDrawer(which) {
+    if (drawer.hidden) drawerReturnFocus = document.activeElement;
     drawer.hidden = false;
     document.body.dataset.ultraDrawer = "1";
     secLook.hidden = which !== "look";
@@ -124,17 +126,46 @@
       syncToolsSettings();
     }
     if (which === "memory") loadMemory();
+    const closeBtn = drawer.querySelector(".ultra-close");
+    if (closeBtn && typeof closeBtn.focus === "function") closeBtn.focus();
   }
   function closeDrawer() {
+    if (drawer.hidden) return;
     drawer.hidden = true;
     document.body.dataset.ultraDrawer = "0";
+    const back = drawerReturnFocus;
+    drawerReturnFocus = null;
+    if (back && typeof back.focus === "function" && document.contains(back)) {
+      try { back.focus(); } catch {}
+    }
   }
+  document.addEventListener("keydown", (ev) => {
+    if (drawer.hidden) return;
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      closeDrawer();
+      return;
+    }
+    if (ev.key !== "Tab") return;
+    const items = Array.from(drawer.querySelectorAll("button:not([hidden]), input:not([hidden]), select:not([hidden]), a[href], textarea:not([hidden]), [tabindex]:not([tabindex='-1'])"))
+      .filter((n) => !n.disabled && n.offsetParent !== null);
+    if (!items.length) return;
+    const first = items[0];
+    const last = items[items.length - 1];
+    if (ev.shiftKey && document.activeElement === first) {
+      ev.preventDefault();
+      last.focus();
+    } else if (!ev.shiftKey && document.activeElement === last) {
+      ev.preventDefault();
+      first.focus();
+    }
+  });
 
   // ---------- LOOK & SCREEN ----------
   const lookState = el("div", { id: "lookState", class: "ultra-state", text: "Camera off. Voice and text still work." });
   const camPreview = el("video", { id: "ultraCamPreview", class: "ultra-preview", playsinline: true, muted: true, hidden: true });
   const screenPreview = el("video", { id: "ultraScreenPreview", class: "ultra-preview", playsinline: true, muted: true, hidden: true });
-  const lookQuestion = el("input", { id: "lookQuestion", type: "text", placeholder: "Ask about this object or screen…", autocomplete: "off" });
+  const lookQuestion = el("input", { id: "lookQuestion", type: "text", placeholder: "Ask about this object or screen…", autocomplete: "off", "aria-label": "Question about this object or screen" });
   const lookResult = el("div", { id: "lookResult", class: "ultra-result", "aria-live": "polite" });
   const cableCard = el("div", { id: "cableCard", class: "ultra-result cable-card", hidden: true });
   const cableTestInput = el("input", { id: "cableTestInput", type: "text", placeholder: "Your test result, e.g. video worked with my travel monitor", autocomplete: "off" });
@@ -161,6 +192,9 @@
   let gestureRetryMode = "";
   let gestureAudioCtx = null;
   let shutterTimer = null;
+  let gestureShotStartedAt = 0;
+  let gestureShotNoticeBase = "";
+  let gestureShotTimer = null;
 
   const snapshotBtn = el("button", { type: "button", text: "Snapshot", onclick: () => runLook("object") });
   const labelBtn = el("button", { type: "button", text: "Read label", onclick: () => runLook("label") });
@@ -286,7 +320,7 @@
     el("div", { class: "ultra-row" }, [armSnapshotBtn, continuousSnapshotBtn, resumeSpeechBtn, gesturesToggleBtn]),
     snapshotFeedback,
   ]);
-  const keepChk = el("input", { id: "keepPreview", type: "checkbox" });
+  const keepChk = el("input", { id: "keepPreview", type: "checkbox", "aria-label": "Keep camera preview on after Snapshot" });
   keepChk.addEventListener("change", () => {
     keepPreview = keepChk.checked;
     if (!keepPreview && cameraOn && !liveMode && !screenStream) stopCamera();
@@ -336,6 +370,17 @@
         gestureShotState === "failed" ? "Retry sending captured frame" : "Retake snapshot";
     }
   }
+  function stopGestureShotTimer() {
+    if (gestureShotTimer) {
+      clearInterval(gestureShotTimer);
+      gestureShotTimer = null;
+    }
+  }
+  function paintGestureElapsed() {
+    if (!snapshotNotice) return;
+    const secs = Math.max(0, Math.round((Date.now() - gestureShotStartedAt) / 1000));
+    snapshotNotice.textContent = gestureShotNoticeBase + (secs >= 1 ? ` · ${secs}s elapsed` : "");
+  }
   function setGestureShotState(state, text, notice) {
     gestureShotState = state || "off";
     gestureShotDetail = text || "";
@@ -343,7 +388,18 @@
       snapshotStateBadge.dataset.state = gestureShotState;
       snapshotStateBadge.textContent = gestureShotDetail;
     }
-    if (snapshotNotice && notice != null) snapshotNotice.textContent = notice;
+    if (snapshotNotice && notice != null) {
+      gestureShotNoticeBase = notice;
+      snapshotNotice.textContent = notice;
+    }
+    const waiting = gestureShotState === "waiting" || gestureShotState === "analyzing";
+    if (waiting) {
+      if (!gestureShotTimer) gestureShotStartedAt = Date.now();
+      stopGestureShotTimer();
+      gestureShotTimer = setInterval(paintGestureElapsed, 1000);
+    } else {
+      stopGestureShotTimer();
+    }
     updateSnapshotControls();
   }
   function clearGestureCapture() {
@@ -351,6 +407,8 @@
     gestureRetryMode = "";
     gestureShotState = "off";
     gestureShotDetail = "";
+    gestureShotNoticeBase = "";
+    stopGestureShotTimer();
     clearTimeout(shutterTimer);
     shutterTimer = null;
     if (snapshotThumbImg) {
@@ -1106,7 +1164,11 @@
     bits.push(r.answer || "(no answer)");
     if (r.ocr_text) bits.push("Visible text (OCR): " + r.ocr_text);
     else if (r.mode === "label" || r.source === "screen") bits.push("No legible text was found — I will not invent label text.");
-    bits.push(`[${r.source_label || r.source} · vision ${r.ms_vision || "?"}ms · OCR ${r.ms_ocr || "?"}ms · frame not saved]`);
+    const timing = [`vision ${r.ms_vision || "?"}ms`, `OCR ${r.ms_ocr || "?"}ms`];
+    if (r.ms_queue != null) timing.push(`queue ${r.ms_queue}ms`);
+    if (r.ms_transport != null) timing.push(`worker ${r.ms_transport}ms`);
+    if (r.total_ms != null) timing.push(`total ${r.total_ms}ms`);
+    bits.push(`[${r.source_label || r.source} · ${timing.join(" · ")} · frame not saved]`);
     lookResult.textContent = bits.join("\n");
     const label = r.blurry ? "LAN vision — blurry image" : r.source_label || "LAN vision";
     sourceBubble(r.answer + (r.ocr_text ? ` (label: ${r.ocr_text})` : ""), label, r.source || "camera");
@@ -1119,7 +1181,7 @@
     try {
       cableCard.hidden = true;
       setLookState("Waiting on Portable vision…");
-      lookResult.textContent = "Waiting on Portable vision… (LAN vision; first run can take up to ~1 minute)";
+      lookResult.textContent = "Waiting on Portable vision… (LAN vision on Portable; usually about 10–30 seconds)";
       let blob = null;
       let source = "camera";
       if (screenStream && screenPreview.videoWidth) {
@@ -1294,8 +1356,8 @@
   }
 
   // ---------- MEMORY ----------
-  const memToggle = el("input", { id: "memEnabled", type: "checkbox" });
-  const memProfile = el("select", { id: "profileSelect" });
+  const memToggle = el("input", { id: "memEnabled", type: "checkbox", "aria-label": "Enable durable memory" });
+  const memProfile = el("select", { id: "profileSelect", "aria-label": "Memory profile (manual switch)" });
   for (const [v, t] of [["default", "Default (manual)"], ["eric", "Eric (manual)"], ["guest", "Guest (test profile)"]]) {
     memProfile.appendChild(el("option", { value: v, text: t }));
   }
@@ -1308,8 +1370,8 @@
   });
   const memList = el("div", { id: "memList", class: "ultra-list" });
   const cableList = el("div", { id: "cableList", class: "ultra-list" });
-  const convCode = el("input", { id: "convCode", type: "text", readonly: true });
-  const convJoin = el("input", { id: "convJoin", type: "text", placeholder: "Conversation code from another device" });
+  const convCode = el("input", { id: "convCode", type: "text", readonly: true, "aria-label": "Current conversation code" });
+  const convJoin = el("input", { id: "convJoin", type: "text", placeholder: "Conversation code from another device", "aria-label": "Conversation code to continue" });
   const memNote = el("div", { class: "ultra-result", id: "memNote" });
   memToggle.addEventListener("change", async () => {
     try {
@@ -1410,15 +1472,15 @@
   }
 
   // ---------- TOOLS & PLAY ----------
-  const netChk = el("input", { id: "internetLookup", type: "checkbox" });
+  const netChk = el("input", { id: "internetLookup", type: "checkbox", "aria-label": "Allow opt-in internet lookup" });
   const toolsOut = el("div", { id: "toolsOut", class: "ultra-result", "aria-live": "polite" });
-  const weatherLoc = el("input", { id: "weatherLoc", type: "text", placeholder: "City (e.g. Denver)" });
-  const lookupQ = el("input", { id: "lookupQ", type: "text", placeholder: "Look up a topic" });
-  const remText = el("input", { id: "remText", type: "text", placeholder: "Reminder text" });
-  const remMins = el("input", { id: "remMins", type: "number", min: "1", value: "5", class: "ultra-num" });
+  const weatherLoc = el("input", { id: "weatherLoc", type: "text", placeholder: "City (e.g. Denver)", "aria-label": "Weather city" });
+  const lookupQ = el("input", { id: "lookupQ", type: "text", placeholder: "Look up a topic", "aria-label": "Web lookup topic" });
+  const remText = el("input", { id: "remText", type: "text", placeholder: "Reminder text", "aria-label": "Reminder text" });
+  const remMins = el("input", { id: "remMins", type: "number", min: "1", value: "5", class: "ultra-num", "aria-label": "Reminder minutes from now" });
   const remList = el("div", { id: "remList", class: "ultra-list" });
   const gameBox = el("div", { id: "gameBox", class: "ultra-result" });
-  const gameAnswer = el("input", { id: "gameAnswer", type: "text", placeholder: "Your answer", autocomplete: "off" });
+  const gameAnswer = el("input", { id: "gameAnswer", type: "text", placeholder: "Your answer", autocomplete: "off", "aria-label": "Game answer" });
   const labJob = el("select", { id: "labJob", "aria-label": "Lab readiness job type" });
   for (const [v, t] of [["chat", "Chat / model inference"], ["vision", "Vision / OCR"], ["render", "Comic / audio rendering"]]) {
     labJob.appendChild(el("option", { value: v, text: t }));
@@ -1548,7 +1610,7 @@
       for (const rem of r.reminders || []) {
         const row = el("div", { class: "ultra-item" }, [
           el("div", { text: `${new Date(rem.due_at * 1000).toLocaleString()} — ${rem.text}` }),
-          el("button", { type: "button", class: "danger", text: "Delete", onclick: async () => { await uapi("/api/reminders/" + rem.id, { method: "DELETE" }); loadReminders(); } }),
+          el("button", { type: "button", class: "danger", text: "Delete", onclick: async () => { try { await uapi("/api/reminders/" + rem.id, { method: "DELETE" }); loadReminders(); } catch (e) { toolsOut.textContent = "Reminder was not deleted: " + (e.message || e); } } }),
         ]);
         remList.appendChild(row);
       }
@@ -1582,22 +1644,33 @@
 
   // Reminder polling: deliver, retry until Done, speak and show toast.
   let reminderBusy = false;
+  const shownReminderIds = new Set();
   async function pollReminders() {
-    if (document.body.dataset.arcade === "1") return;
+    if (document.hidden || document.body.dataset.arcade === "1") return;
     if (reminderBusy) return;
     reminderBusy = true;
     try {
       const r = await uapi("/api/reminders/due?device_id=" + encodeURIComponent(deviceId()) + "&profile_id=" + encodeURIComponent(profileId()));
       for (const rem of r.reminders || []) {
+        // The server re-offers unacked reminders; show/speak each due reminder once per page.
+        if (shownReminderIds.has(rem.id)) continue;
+        shownReminderIds.add(rem.id);
         const card = showToast("⏰ Reminder: " + rem.text, "Done", async () => {
           try { await uapi("/api/reminders/" + rem.id + "/ack", { method: "POST" }); } catch {}
+          shownReminderIds.delete(rem.id);
           card.remove();
           loadReminders();
-        }, "Snooze 5m", () => {
-          uapi("/api/reminders/" + rem.id + "/ack", { method: "POST" }).then(() => {
-            uapi("/api/reminders", { method: "POST", body: JSON.stringify({ text: rem.text, in_seconds: 300, device_id: deviceId(), profile_id: profileId() }) });
-          }).catch(() => {});
-          card.remove();
+        }, "Snooze 5m", async () => {
+          try {
+            const created = await uapi("/api/reminders", { method: "POST", body: JSON.stringify({ text: rem.text, in_seconds: 300, device_id: deviceId(), profile_id: profileId() }) });
+            if (!created || !created.saved) throw new Error("Reminder was not saved");
+            await uapi("/api/reminders/" + rem.id + "/ack", { method: "POST" });
+            shownReminderIds.delete(rem.id);
+            card.remove();
+            loadReminders();
+          } catch (e) {
+            toolsOut.textContent = "Could not snooze reminder: " + (e.message || e) + " The reminder is still due.";
+          }
         });
         notify("Pocket reminder", rem.text);
         if (!inQuietHoursClient()) speak("Reminder: " + rem.text);
@@ -1776,6 +1849,8 @@
       setStatusSafe("Hands-free not available in this browser");
       return;
     }
+    // Hands-free owns the mic; never let classic continuous capture restart behind it.
+    try { if (K.setContinuousListen) K.setContinuousListen(false); } catch {}
     try { K.localStt.stopSession(); } catch {}
     try { K.classic.stopSession(); } catch {}
     K.freeCameraForMic();
@@ -1786,7 +1861,10 @@
       onPartial: (t) => {
         document.getElementById("hfPartial").textContent = "“" + t + "”";
         const sub = document.getElementById("subtitle");
-        if (sub && !K.speech.isSpeaking) { sub.textContent = t; sub.classList.add("visible"); }
+        if (sub && !K.speech.isSpeaking) {
+          sub.textContent = t; sub.classList.add("visible");
+          try { K.face.setState("listening"); } catch {}
+        }
       },
       onFinal: (t) => {
         document.getElementById("hfPartial").textContent = "";
@@ -1816,8 +1894,10 @@
       onState: (st, detail) => {
         const s = document.getElementById("hfState");
         if (!s) return;
-        if (st === "listening") s.textContent = "Hands-free listening…";
-        else if (st === "transcribing") s.textContent = "Transcribing…";
+        if (st === "listening") {
+          s.textContent = "Hands-free listening…";
+          if (hfActive && !K.speech.isSpeaking) { try { K.face.setState("listening"); } catch {} }
+        } else if (st === "transcribing") s.textContent = "Transcribing…";
         else if (st === "error") { s.textContent = "Hands-free error: " + (detail || "STT unavailable"); }
         else if (st === "stopped") s.textContent = "Hands-free stopped";
         if (st === "error") K.face.setEmotion("sadness");
@@ -1829,6 +1909,7 @@
       onBargeIn: () => {
         document.getElementById("hfState").textContent = "Interrupted — listening to you";
         try { K.interrupt(); } catch {}
+        if (hfActive) { try { K.face.setState("listening"); } catch {} }
       },
     });
     const ok = await hf.start();
@@ -1910,11 +1991,19 @@
   }
 
   // ---------- Standby clock ----------
-  const standby = el("div", { id: "standbyClock", class: "ultra-standby", hidden: true, onclick: () => { standby.hidden = true; document.body.dataset.standby = "0"; } }, [
+  const standby = el("div", { id: "standbyClock", class: "ultra-standby", hidden: true, role: "button", tabindex: "0", "aria-label": "Standby clock — press Enter, Space or Escape to exit", onclick: () => { standby.hidden = true; document.body.dataset.standby = "0"; } }, [
     el("div", { id: "standbyTime", class: "standby-time", text: "--:--" }),
     el("div", { id: "standbyDate", class: "standby-date", text: "" }),
     el("div", { class: "hint", text: "Tap anywhere to exit standby clock" }),
   ]);
+  standby.addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter" || ev.key === " " || ev.key === "Escape") {
+      ev.preventDefault();
+      standby.hidden = true;
+      document.body.dataset.standby = "0";
+      try { btns.standbyBtn.focus(); } catch {}
+    }
+  });
   stage.appendChild(standby);
   function updateStandby() {
     const now = new Date();
@@ -1939,7 +2028,7 @@
     chip.className = "ultra-chip " + (cls || (ok ? "ok" : "warn"));
   }
   async function updateAvail() {
-    if (document.body.dataset.arcade === "1") return;
+    if (document.hidden || document.body.dataset.arcade === "1") return;
     setChip("internet", !!S.internetLookup, S.internetLookup ? "Internet: opt-in on" : "Internet: off (LAN)", S.internetLookup ? "ok" : "neutral");
     try {
       const v = await uapi("/api/vision/status");
@@ -2025,6 +2114,7 @@
     setSnapshotMode,
     setSnapshotArmed,
     endSnapshotModes: endGestureSnapshotModes,
+    isHandsFree: () => hfActive,
     snapshotState: () => ({
       mode: snapshotModeName(),
       armed: snapshotArmed,

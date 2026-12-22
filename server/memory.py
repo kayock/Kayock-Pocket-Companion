@@ -141,6 +141,43 @@ def init_db() -> None:
             conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_messages_conv ON messages(conversation_id, created_at)"
             )
+            # Backfill legacy v1.4.1 messages (no conversation_id) into explicit
+            # conversations so old history stays visible after the upgrade.
+            legacy = conn.execute(
+                """SELECT COALESCE(device_id,'') AS did,
+                          COALESCE(NULLIF(profile_id,''),'default') AS pid,
+                          COUNT(*) AS n, MIN(created_at) AS first_at, MAX(created_at) AS last_at
+                   FROM messages
+                   WHERE conversation_id IS NULL OR conversation_id=''
+                   GROUP BY did, pid"""
+            ).fetchall()
+            for r in legacy:
+                did = r["did"] or ""
+                pid = r["pid"] or "default"
+                suffix = did[:16] if did else "unknown"
+                if pid != "default":
+                    suffix += "-" + re.sub(r"[^a-zA-Z0-9_-]", "", pid)[:12]
+                conv_id = "legacy-" + suffix
+                conn.execute(
+                    """INSERT OR IGNORE INTO conversations
+                       (id, device_id, profile_id, title, summary, created_at, updated_at)
+                       VALUES (?,?,?,?,?,?,?)""",
+                    (
+                        conv_id,
+                        did or None,
+                        pid,
+                        "Earlier conversation (v1.4.1)",
+                        "",
+                        r["first_at"] or time.time(),
+                        r["last_at"] or time.time(),
+                    ),
+                )
+                conn.execute(
+                    """UPDATE messages SET conversation_id=?
+                       WHERE (conversation_id IS NULL OR conversation_id='')
+                         AND COALESCE(device_id,'')=? AND COALESCE(NULLIF(profile_id,''),'default')=?""",
+                    (conv_id, did, pid),
+                )
             conn.commit()
         finally:
             conn.close()

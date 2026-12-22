@@ -16,6 +16,23 @@ done
 if [ -d "$ROOT/.git" ]; then
   git -C "$ROOT" rev-parse HEAD > "$BACKUP/git_head.txt" 2>/dev/null || true
 fi
+# Consistent data/config/certs backup (read-only; preserves permissions/secrets).
+mkdir -p "$BACKUP/data" "$BACKUP/certs"
+if [ -f "$ROOT/data/companion.db" ]; then
+  python3 - "$ROOT/data/companion.db" "$BACKUP/data/companion.db" <<'SQLBK'
+import sqlite3, sys
+src = sqlite3.connect("file:" + sys.argv[1] + "?mode=ro", uri=True)
+dst = sqlite3.connect(sys.argv[2])
+src.backup(dst)
+dst.close(); src.close()
+SQLBK
+fi
+[ -f "$ROOT/data/config.yaml" ] && cp -a "$ROOT/data/config.yaml" "$BACKUP/data/config.yaml" || true
+for f in "$ROOT"/data/*.env; do [ -f "$f" ] && cp -a "$f" "$BACKUP/data/"; done
+if [ -d "$ROOT/certs" ]; then
+  cp -a "$ROOT/certs/." "$BACKUP/certs/" 2>/dev/null || true
+fi
+(cd "$BACKUP" && find server web deploy tests scripts docs data certs -type f -print0 2>/dev/null | sort -z | xargs -0 sha256sum 2>/dev/null || true) > "$BACKUP/manifest.sha256"
 (cd "$ROOT" && sha256sum data/config.yaml 2>/dev/null || true) > "$BACKUP/config.sha256" || true
 echo "backup: $BACKUP"
 

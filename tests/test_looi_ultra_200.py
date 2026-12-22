@@ -90,7 +90,7 @@ def test_memory_tools_ui_contract():
 
 def test_text_first_tablet_and_assets():
     assert "ultra.js?v=2.0.0" in INDEX
-    assert 'CACHE = "kpc-shell-v2.0.0"' in SW
+    assert 'CACHE = "kpc-shell-v2.0.0-gestures4"' in SW
     assert "@media (max-width: 900px)" in CSS
     assert "font-size: 16px" in CSS
 

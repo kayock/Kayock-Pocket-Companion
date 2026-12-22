@@ -1123,6 +1123,8 @@ async def _legacy_chat(
             mem.add_message("assistant", fallback, body.device_id, meta={"error": err})
             yield f"data: {json.dumps({'type': 'error', 'error': err, 'reply': fallback})}\n\n"
             yield f"data: {json.dumps({'type': 'done', 'reply': fallback})}\n\n"
+        finally:
+            _interrupt_flags.pop(conv_id, None)
 
     return StreamingResponse(event_gen(), media_type="text/event-stream")
 
@@ -1810,6 +1812,7 @@ async def chat(
         finally:
             if _chat_interrupt_events.get(conv_id) is cancel_event:
                 _chat_interrupt_events.pop(conv_id, None)
+            _interrupt_flags.pop(conv_id, None)
 
     return StreamingResponse(event_gen(), media_type="text/event-stream")
 
@@ -1852,12 +1855,12 @@ async def memory_status(profile_id: str | None = None) -> dict[str, Any]:
 
 
 @app.post("/api/memory/enabled")
-async def memory_toggle(body: MemoryToggle) -> dict[str, Any]:
+async def memory_toggle(body: MemoryToggle, _: None = Depends(require_chat_auth)) -> dict[str, Any]:
     return {"ok": True, "enabled": mem.set_memory_enabled(body.enabled)}
 
 
 @app.patch("/api/memory/facts/{fact_id}")
-async def fact_update(fact_id: str, body: FactUpdate) -> dict[str, Any]:
+async def fact_update(fact_id: str, body: FactUpdate, _: None = Depends(require_chat_auth)) -> dict[str, Any]:
     updated = mem.update_fact(fact_id, content=body.content, pinned=body.pinned, subject=body.subject)
     if not updated:
         raise HTTPException(404, "fact not found")
@@ -1884,7 +1887,7 @@ async def cable_note_draft(body: CableDraftIn) -> dict[str, Any]:
 
 
 @app.post("/api/cable/notes")
-async def cable_note_save(body: CableNoteIn) -> dict[str, Any]:
+async def cable_note_save(body: CableNoteIn, _: None = Depends(require_chat_auth)) -> dict[str, Any]:
     if not body.confirmed:
         raise HTTPException(400, "Explicit confirmation required before saving a cable note.")
     content = (body.content or "").strip()
@@ -1919,7 +1922,7 @@ async def cable_note_save(body: CableNoteIn) -> dict[str, Any]:
 
 
 @app.patch("/api/cable/notes/{note_id}")
-async def cable_note_update(note_id: str, body: CableNoteUpdate) -> dict[str, Any]:
+async def cable_note_update(note_id: str, body: CableNoteUpdate, _: None = Depends(require_chat_auth)) -> dict[str, Any]:
     descriptor = body.descriptor
     if descriptor is None and body.content:
         descriptor = cable_mod.descriptor_from_content(body.content)
@@ -1936,7 +1939,7 @@ async def cable_note_update(note_id: str, body: CableNoteUpdate) -> dict[str, An
 
 
 @app.delete("/api/cable/notes/{note_id}")
-async def cable_note_delete(note_id: str) -> dict[str, Any]:
+async def cable_note_delete(note_id: str, _: None = Depends(require_chat_auth)) -> dict[str, Any]:
     if not mem.delete_cable_note(note_id):
         raise HTTPException(404, "cable note not found")
     return {"ok": True, "deleted": True}
@@ -2038,6 +2041,14 @@ async def vision_analyze(
         "blurry": bool(res.get("blurry")),
         "uncertain": bool(res.get("uncertain")),
         "quality": res.get("quality") or {},
+        "mode": worker_mode,
+        "ms_queue": res.get("ms_queue"),
+        "ms_transport": res.get("ms_transport"),
+        "ms_worker": res.get("ms_total"),
+        "ms_prompt": res.get("ms_prompt"),
+        "ms_predict": res.get("ms_predict"),
+        "tokens_prompt": res.get("tokens_prompt"),
+        "tokens_predict": res.get("tokens_predict"),
         "ms_ocr": res.get("ms_ocr"),
         "ms_vision": res.get("ms_vision"),
         "total_ms": res.get("total_ms"),
@@ -2146,7 +2157,7 @@ async def reminders_list(
 
 
 @app.post("/api/reminders")
-async def reminders_create(body: ReminderIn) -> dict[str, Any]:
+async def reminders_create(body: ReminderIn, _: None = Depends(require_chat_auth)) -> dict[str, Any]:
     text = (body.text or "").strip()
     if not text:
         raise HTTPException(400, "reminder text required")
@@ -2171,7 +2182,7 @@ async def reminders_due(device_id: str | None = None, profile_id: str | None = N
 
 
 @app.post("/api/reminders/{rid}/ack")
-async def reminder_ack(rid: str) -> dict[str, Any]:
+async def reminder_ack(rid: str, _: None = Depends(require_chat_auth)) -> dict[str, Any]:
     r = mem.ack_reminder(rid)
     if not r:
         raise HTTPException(404, "reminder not found")
@@ -2179,7 +2190,7 @@ async def reminder_ack(rid: str) -> dict[str, Any]:
 
 
 @app.delete("/api/reminders/{rid}")
-async def reminder_delete(rid: str) -> dict[str, Any]:
+async def reminder_delete(rid: str, _: None = Depends(require_chat_auth)) -> dict[str, Any]:
     if not mem.delete_reminder(rid):
         raise HTTPException(404, "reminder not found")
     return {"ok": True}
@@ -2275,6 +2286,18 @@ async def checkin(body: CheckinIn | None = None) -> dict[str, Any]:
 
 
 # ---------- static / PWA ----------
+
+@app.middleware("http")
+async def no_cache_shell(request: Request, call_next):
+    """HTML shell, manifest and service worker must refresh on reload so a new
+    release is picked up immediately; versioned JS/CSS stay cacheable."""
+    response = await call_next(request)
+    path = request.url.path
+    if path in ("/", "/settings", "/sw.js", "/manifest.webmanifest", "/product", "/product/"):
+        response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
+        response.headers["Pragma"] = "no-cache"
+    return response
+
 
 
 @app.get("/")

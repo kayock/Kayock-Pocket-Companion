@@ -39,3 +39,19 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+
+## Research references only (Phase 3 survey, no code or assets copied)
+
+The following projects were reviewed for ideas only; no code, models or art
+were copied into Pocket. Licenses other than MediaPipe's were not confirmed at
+survey time and must be checked before any reuse. See `docs/ROADMAP_PHASE3.md`.
+
+- MediaPipe Web samples (Apache-2.0 confirmed): https://github.com/google-ai-edge/mediapipe-samples-web
+- Kaia face.js (license unverified): https://github.com/kaiaai/kaia-face.js
+- CyberAgent Web-Eye-Animation (license unverified): https://github.com/CyberAgentAILab/Web-Eye-Animation
+- Agent Buddy (license unverified): https://github.com/DanWahlin/agent-buddy
+- NucleoOs (license unverified): https://github.com/indecenti/NucleoOs
+- M5Stack Cardputer / Cardputer-Adv docs (license unverified for code): https://github.com/m5stack/M5Cardputer , https://docs.m5stack.com/en/core/Cardputer-Adv
+- ClawPuter (license unverified): https://github.com/bryant24hao/ClawPuter
+- Claude Pocket (license unverified): https://github.com/Nachtfux/claude-pocket

@@ -173,6 +173,7 @@ async def analyze(
         await asyncio.wait_for(sem.acquire(), timeout=vs["queue_timeout_sec"])
     except asyncio.TimeoutError as e:
         raise VisionBusy("Vision queue is full (another vision job is running). Try again shortly.") from e
+    t_run = time.time()
     _state["active"] += 1
     try:
         payload = {
@@ -183,27 +184,43 @@ async def analyze(
             "ocr": ocr,
         }
         data = await _run_ssh(cfg, payload, vs["timeout_sec"])
+        t_done = time.time()
         if not data.get("ok"):
             if data.get("error") == "gpu_busy":
                 raise VisionBusy(data.get("detail") or "Portable GPU is busy with another render")
             raise VisionUnavailable(data.get("detail") or data.get("error") or "vision worker failed")
-        data["total_ms"] = round((time.time() - t0) * 1000)
+        data["total_ms"] = round((t_done - t0) * 1000)
+        data["ms_queue"] = round((t_run - t0) * 1000)
+        worker_ms = data.get("ms_total")
+        data["ms_transport"] = (
+            max(0, round((t_done - t_run) * 1000 - float(worker_ms))) if worker_ms is not None else None
+        )
         data["source"] = "local"
         _state["last"] = {
             "ts": time.time(),
             "mode": mode,
             "ok": True,
             "total_ms": data["total_ms"],
+            "ms_queue": data.get("ms_queue"),
+            "ms_transport": data.get("ms_transport"),
+            "ms_worker": worker_ms,
             "ms_ocr": data.get("ms_ocr"),
             "ms_vision": data.get("ms_vision"),
+            "ms_prompt": data.get("ms_prompt"),
+            "ms_predict": data.get("ms_predict"),
             "blurry": data.get("blurry"),
         }
         log.info(
-            "vision ok mode=%s total_ms=%s ocr_ms=%s vision_ms=%s blurry=%s",
+            "vision ok mode=%s total_ms=%s queue_ms=%s transport_ms=%s worker_ms=%s ocr_ms=%s vision_ms=%s prompt_ms=%s predict_ms=%s blurry=%s",
             mode,
             data["total_ms"],
+            data.get("ms_queue"),
+            data.get("ms_transport"),
+            worker_ms,
             data.get("ms_ocr"),
             data.get("ms_vision"),
+            data.get("ms_prompt"),
+            data.get("ms_predict"),
             data.get("blurry"),
         )
         return data

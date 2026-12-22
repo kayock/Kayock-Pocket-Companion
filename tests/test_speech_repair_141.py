@@ -52,7 +52,7 @@ def test_auto_prefers_classic_when_available():
 
 
 def test_sw_cache_141_and_api_bypass():
-    assert 'CACHE = "kpc-shell-v2.0.0"' in SW
+    assert 'CACHE = "kpc-shell-v2.0.0-gestures4"' in SW
     assert 'version: "2.0.0"' in APP
     assert "voice.js?v=2.0.0" in INDEX
     assert 'method !== "GET"' in SW

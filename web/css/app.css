@@ -468,37 +468,71 @@ body[data-transcript="1"] .transcript-panel {
 
 /* Portrait phone dock */
 @media (orientation: portrait) {
+  /* Compact, scrollable phone dock: all controls stay reachable and the
+     subtitle sits above the dock instead of underneath it. */
   .controls {
-    grid-template-columns: 1fr 1fr;
-    grid-template-areas:
-      "input input"
-      "ptt send"
-      "mode listen"
-      "interrupt settings";
+    display: flex;
+    flex-wrap: wrap;
+    align-content: flex-start;
+    gap: 6px;
+    max-height: 31vh;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: 7px;
+  }
+  .controls > button,
+  .controls > select {
+    flex: 1 1 calc(25% - 6px);
+    min-width: 68px;
+    min-height: 44px;
+    padding: 6px 4px;
+    font-size: 11px;
+    line-height: 1.15;
   }
   #textInput {
-    grid-area: input;
+    flex: 1 1 100%;
+    min-height: 44px;
+    font-size: 16px;
   }
   #ptt {
-    grid-area: ptt;
+    min-width: 96px;
+    flex-grow: 1.4;
   }
-  #sendBtn {
-    grid-area: send;
+  .samwise-controls {
+    flex: 1 1 100%;
+    justify-content: center;
   }
-  #modeSelect {
-    grid-area: mode;
-  }
-  #listenBtn {
-    grid-area: listen;
-  }
-  #interruptBtn {
-    grid-area: interrupt;
-  }
-  #settingsBtn {
-    grid-area: settings;
+  .samwise-controls button {
+    min-height: 44px;
+    padding: 6px 8px;
+    font-size: 11px;
   }
   .subtitle {
-    bottom: calc(28% + var(--safe-bottom));
+    bottom: calc(32vh + 8px + var(--safe-bottom));
+  }
+}
+
+@media (pointer: coarse) {
+  .ultra-drawer button,
+  .settings-wrap button,
+  .voice-card button,
+  .samwise-talk-actions button {
+    min-height: 44px;
+    padding: 8px 10px;
+  }
+  .edge-btn {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 10px 12px;
+  }
+  a.back {
+    display: inline-block;
+    padding: 10px 4px;
+  }
+  input[type="checkbox"] {
+    width: 18px;
+    height: 18px;
+    accent-color: var(--accent-2);
   }
 }
 
@@ -562,7 +596,22 @@ body[data-transcript="1"] .transcript-panel {
 .face-card:hover,
 .face-card:focus-visible {
   border-color: var(--accent);
-  outline: none;
+}
+
+/* Visible keyboard focus everywhere (accessibility). */
+button:focus-visible,
+select:focus-visible,
+input:focus-visible,
+textarea:focus-visible,
+a:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2px solid var(--accent-2);
+  outline-offset: 2px;
+}
+.reaction-chip:focus-visible,
+.face-card:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 .reaction-gallery {
   display: flex;
@@ -592,7 +641,7 @@ body[data-transcript="1"] .transcript-panel {
   border-color: rgba(107, 230, 221, 0.9);
   background: rgba(28, 62, 72, 0.9);
 }
-.face-card[aria-selected="true"] {
+.face-card[aria-pressed="true"] {
   border-color: var(--accent);
   box-shadow: 0 0 0 1px rgba(107, 230, 221, 0.35);
 }
@@ -650,7 +699,7 @@ body[data-transcript="1"] .transcript-panel {
   border-radius: 12px;
   padding: 10px 12px;
   background: rgba(8, 14, 26, 0.55);
-  cursor: pointer;
+  cursor: default;
 }
 .voice-card.selected {
   border-color: #6be6dd;
@@ -965,3 +1014,62 @@ a.back {
 .lab-summary { font-weight: 600; margin-bottom: 4px; }
 .lab-line { margin: 2px 0; }
 .lab-fact { margin: 1px 0 1px 12px; font-size: 11px; color: var(--muted); }
+
+/* Final mobile dock overrides (must follow ID rules earlier in this file). */
+@media (orientation: portrait) {
+  #controls.controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-content: flex-start;
+    gap: 6px;
+    max-height: 31vh;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding: 7px;
+  }
+  #controls > button,
+  #controls > select {
+    flex: 1 1 calc(25% - 6px);
+    min-width: 68px;
+    min-height: 44px;
+    padding: 6px 4px;
+    font-size: 11px;
+    line-height: 1.15;
+    white-space: normal;
+  }
+  #controls #textInput {
+    flex: 1 1 100%;
+    width: 100%;
+    min-height: 44px;
+    font-size: 16px;
+  }
+  #controls #ptt {
+    min-width: 96px;
+    flex-grow: 1.4;
+  }
+  #controls .samwise-controls {
+    flex: 1 1 100%;
+    justify-content: center;
+  }
+  #controls .samwise-controls button {
+    min-height: 44px;
+    padding: 6px 8px;
+    font-size: 11px;
+  }
+  .subtitle {
+    bottom: calc(32vh + 8px + var(--safe-bottom));
+  }
+}
+
+/* Larger touch targets for edge controls on all screens. */
+.edge-btn {
+  min-height: 40px;
+}
+#transcriptToggle {
+  min-width: 40px;
+}
+.settings-wrap a.back {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}

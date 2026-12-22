@@ -31,3 +31,8 @@ The live Station service (`~/Kayock-Pocket-Companion`, HTTPS :7475, v1.4.1) was 
 2. Wire Samwise Bridge credentials in `data/config.yaml` (if Eric wants Bridge tasks), verify read-only allowlist calls.
 3. Decide whether to route heavy chat to Portable Ollama (available: `qwen3.5:4b`, `gemma4:12b`) while respecting the GPU traffic light; currently Station keeps `llama3.1:8b-instruct-q2_K` warm.
 4. On approval: deploy with `scripts/deploy_looi_ultra.sh`, verify health, keep v1.4.1 backup for rollback.
+
+
+## Phase 3 research and roadmap
+
+See `docs/ROADMAP_PHASE3.md` for open-source survey (links, licenses, feasibility, resource use), implemented low-risk fixes, and the prioritized next-phase roadmap including Cardputer ADV.

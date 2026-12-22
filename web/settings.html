@@ -6,13 +6,13 @@
     <meta name="theme-color" content="#070b14" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="stylesheet" href="/css/app.css?v=2.0.0-gestures3" />
+    <link rel="stylesheet" href="/css/app.css?v=2.0.0-gestures4" />
     <title>Pocket Companion Settings</title>
   </head>
   <body class="settings-page">
     <div class="settings-wrap">
       <p><a class="back" href="/">← Back to companion</a></p>
-      <h1>Settings <span class="hint">v1.3 Connected Intelligence</span></h1>
+      <h1>Settings <span class="hint">v2.0.0 LOOI Ultra</span></h1>
       <p class="hint">
         Face-first UI: chat is hidden by default (swipe to reveal). Camera stays local. iOS mic works
         on HTTPS in the foreground only.
@@ -47,11 +47,12 @@
       </div>
       <div class="field">
         <label for="voiceMode">Speech output mode</label>
-        <select id="voiceMode">
-          <option value="hybrid">Hybrid — native acks + Kayock Premium conversation</option>
-          <option value="kayock_premium">Kayock Premium — network Onyx (default quality)</option>
-          <option value="device_native">Device Native — browser speechSynthesis only</option>
+        <select id="voiceMode" disabled>
+          <option value="hybrid">Hybrid — preview only (not active in companion yet)</option>
+          <option value="kayock_premium">Kayock Premium — network Onyx (active)</option>
+          <option value="device_native">Device Native — preview only (not active yet)</option>
         </select>
+        <p class="hint">Companion speech currently uses Kayock Premium over the LAN. Hybrid and Device Native are kept for a future release and for the Settings preview tools below.</p>
       </div>
       <h2>Voice Gallery</h2>
       <p class="hint">
@@ -69,28 +70,28 @@
           <input id="voiceSpeed" type="range" min="0.7" max="1.4" step="0.05" value="1" />
         </div>
         <div class="field">
-          <label for="voicePitch">Pitch hint <span id="voicePitchVal"></span></label>
-          <input id="voicePitch" type="range" min="0.8" max="1.2" step="0.05" value="1" />
-          <p class="hint">Pitch applies to Device Native; Premium uses engine defaults where supported.</p>
+          <label for="voicePitch">Pitch hint (not active) <span id="voicePitchVal"></span></label>
+          <input id="voicePitch" type="range" min="0.8" max="1.2" step="0.05" value="1" disabled />
+          <p class="hint">Pitch is reserved for Device Native (preview only). Kayock Premium uses engine defaults.</p>
         </div>
       </div>
       <div class="field">
         <label><input id="voiceFollowsFace" type="checkbox" /> Suggest face default voice when changing face</label>
       </div>
-      <div id="voiceGallery" class="voice-gallery" role="listbox" aria-label="Network voices"></div>
+      <div id="voiceGallery" class="voice-gallery" role="list" aria-label="Network voices"></div>
       <div class="row" style="margin-top: 8px">
         <button id="refreshVoicesBtn" type="button">Refresh voices</button>
         <button id="restoreVoiceDefaultsBtn" type="button">Restore voice defaults</button>
       </div>
-      <pre id="voiceGalleryMeta" class="hint"></pre>
+      <pre id="voiceGalleryMeta" class="hint" aria-live="polite"></pre>
       <h3>Per-face voice</h3>
       <div class="row" id="voiceByFaceFields"></div>
       <h3>Per-mode voice override</h3>
       <div class="row">
-        <div class="field"><label>Desktop</label><input id="voiceModeDesktop" placeholder="(default)" /></div>
-        <div class="field"><label>Bedside</label><input id="voiceModeBedside" placeholder="(default)" /></div>
-        <div class="field"><label>Portable</label><input id="voiceModePortable" placeholder="(default)" /></div>
-        <div class="field"><label>Starship</label><input id="voiceModeStarship" placeholder="(default)" /></div>
+        <div class="field"><label for="voiceModeDesktop">Desktop</label><input id="voiceModeDesktop" placeholder="(default)" /></div>
+        <div class="field"><label for="voiceModeBedside">Bedside</label><input id="voiceModeBedside" placeholder="(default)" /></div>
+        <div class="field"><label for="voiceModePortable">Portable</label><input id="voiceModePortable" placeholder="(default)" /></div>
+        <div class="field"><label for="voiceModeStarship">Starship</label><input id="voiceModeStarship" placeholder="(default)" /></div>
       </div>
       <div class="field">
         <label for="nativeVoice">Device native voice</label>
@@ -151,7 +152,7 @@
         Select a companion face. Preview updates live. Choice is saved on this device. Optional
         per-mode overrides below.
       </p>
-      <div id="faceGallery" class="face-gallery" role="listbox" aria-label="Face themes"></div>
+      <div id="faceGallery" class="face-gallery" role="group" aria-label="Face themes"></div>
       <input type="hidden" id="faceTheme" value="classic" />
       <div class="field">
         <label for="faceAccent">Accent color</label>
@@ -190,8 +191,8 @@
         </select>
       </div>
       <div id="reactionGallery" class="reaction-gallery" role="group" aria-label="Reaction gallery"></div>
-      <p id="reactionHint" class="hint">
-        Tap a reaction to preview it on the Eyes Only card. Preset Off disables procedural reactions.
+      <p id="reactionHint" class="hint" aria-live="polite">
+        Tap a reaction to preview it on the Eyes Only face card. Preset Off disables procedural reactions.
       </p>
       <div class="row">
         <div class="field">
@@ -247,9 +248,9 @@
 
       <h2>Voice & awareness</h2>
       <div class="card-note hint">
-        <strong>v1.1.1 mic repair:</strong> default mic mode is <em>Classic (v1.0)</em> — the path that
-        worked on iPhone. Push-to-talk always bypasses wake-word. Use the on-screen <em>Mic</em> button
-        for live diagnostics.
+        <strong>v2.0.0 LOOI Ultra:</strong> default speech recognition is <em>Kayock Local STT</em> (local
+        WAV path), with Classic (v1.0) as an option. Push-to-talk always bypasses wake-word. Use the
+        on-screen <em>Mic</em> button for live diagnostics.
       </div>
       <div class="field">
         <label for="recognitionProvider">Speech recognition provider</label>
@@ -290,7 +291,8 @@
       </div>
       <div class="card-note hint">
         Camera frames are sampled on-device and discarded. Bedside mode forces camera off. No frame
-        upload. Face enrollment stores numeric embeddings only with consent — not images.
+        upload. Face enrollment is not implemented yet: the Enroll control is disabled and no face
+        template is captured or stored.
       </div>
       <div class="field">
         <label><input id="gazeTracking" type="checkbox" /> Gaze tracking from camera</label>
@@ -310,10 +312,10 @@
         recognition while Onyx is speaking.
       </div>
       <div class="row">
-        <button id="enrollBtn" type="button">Enroll face (consent)</button>
+        <button id="enrollBtn" type="button" disabled>Enroll face (not available yet)</button>
         <button id="clearEnrollBtn" type="button">List enrollments</button>
       </div>
-      <pre id="enrollOut" class="hint"></pre>
+      <pre id="enrollOut" class="hint" role="status" aria-live="polite"></pre>
 
       <h2>Privacy & auth</h2>
       <div class="field">
@@ -326,7 +328,7 @@
         States: Healthy · Degraded · Unavailable · Optional · Auth required · Disabled. Optional
         integrations are never shown as critical failures.
       </p>
-      <div id="providerStatus" class="status-grid"></div>
+      <div id="providerStatus" class="status-grid" role="status" aria-live="polite"></div>
 
       <h2>iPhone install</h2>
       <div class="card-note">
@@ -343,12 +345,12 @@
         <button id="saveBtn" type="button">Save</button>
         <a class="back" href="/">Open companion</a>
       </div>
-      <p id="saveMsg" class="hint"></p>
+      <p id="saveMsg" class="hint" role="status" aria-live="polite"></p>
     </div>
-    <script src="/js/face-sdk.js?v=2.0.0-gestures3"></script>
-    <script src="/js/face-themes.js?v=2.0.0-gestures3"></script>
-    <script src="/js/expression-engine.js?v=2.0.0-gestures3"></script>
-    <script src="/js/face.js?v=2.0.0-gestures3"></script>
+    <script src="/js/face-sdk.js?v=2.0.0-gestures4"></script>
+    <script src="/js/face-themes.js?v=2.0.0-gestures4"></script>
+    <script src="/js/expression-engine.js?v=2.0.0-gestures4"></script>
+    <script src="/js/face.js?v=2.0.0-gestures4"></script>
     <script>
       const KEY = "kpc.v1";
       const defaults = {
@@ -381,7 +383,6 @@
         quality: "high",
         brightness: 0.85,
         continuousListen: false,
-        cameraEnabled: true,
         gazeTracking: true,
         faceRecognition: false,
         wakeWord: false,
@@ -537,7 +538,7 @@
       function syncFaceGallerySelection() {
         const id = $("faceTheme").value || "classic";
         document.querySelectorAll(".face-card").forEach((card) => {
-          card.setAttribute("aria-selected", card.dataset.theme === id ? "true" : "false");
+          card.setAttribute("aria-pressed", card.dataset.theme === id ? "true" : "false");
         });
       }
       function refreshFaceCustom() {
@@ -563,8 +564,7 @@
           btn.type = "button";
           btn.className = "face-card";
           btn.dataset.theme = t.id;
-          btn.setAttribute("role", "option");
-          btn.setAttribute("aria-selected", t.id === (s.faceTheme || "classic") ? "true" : "false");
+          btn.setAttribute("aria-pressed", t.id === (s.faceTheme || "classic") ? "true" : "false");
           const canvas = document.createElement("canvas");
           canvas.width = 180;
           canvas.height = 180;
@@ -620,6 +620,7 @@
               reducedMotion: face.reducedMotion,
             });
             eng.setSeed(100 + reactionEngines.length);
+            eng.__faceTheme = t.id;
             face.setExpressionEngine(eng);
             reactionEngines.push(eng);
           }
@@ -662,10 +663,12 @@
               }
               let fired = 0;
               for (const eng of reactionEngines) {
-                if (eng && eng.trigger(r.id)) fired++;
+                if (eng && eng.__faceTheme === "eyes_only" && eng.trigger(r.id)) fired++;
               }
               if (hint) {
-                hint.textContent = `Previewing “${r.label}” on ${fired} face card(s) — ${r.blurb || ""} (preset: ${preset}).`;
+                hint.textContent = fired
+                  ? `Previewing “${r.label}” on the Eyes Only face card — ${r.blurb || ""} (preset: ${preset}).`
+                  : "Preset Off — choose Subtle, Normal or Lively to preview reactions.";
               }
             };
             box.appendChild(btn);
@@ -720,7 +723,7 @@
         for (const [id, label] of faces) {
           const wrap = document.createElement("div");
           wrap.className = "field";
-          wrap.innerHTML = `<label>${label}</label><input data-face-voice="${id}" value="${
+          wrap.innerHTML = `<label for="faceVoice-${id}">${label}</label><input id="faceVoice-${id}" data-face-voice="${id}" value="${
             (s.voiceByFace && s.voiceByFace[id]) || faceVoiceDefaults[id] || ""
           }" placeholder="${faceVoiceDefaults[id] || ""}" />`;
           box.appendChild(wrap);
@@ -751,6 +754,7 @@
           const card = document.createElement("div");
           card.className = "voice-card" + (v.id === selected ? " selected" : "");
           card.dataset.voiceId = v.id;
+          card.setAttribute("role", "listitem");
           const lat = v.latency_ms != null ? ` · ${Math.round(v.latency_ms)}ms` : "";
           card.innerHTML = `<div class="vg-name">${v.name || v.id}</div>
             <div class="vg-meta">${v.engine || "?"} · ${v.lang || "en"}${lat}${
@@ -954,28 +958,9 @@
         }
       };
 
-      $("enrollBtn").onclick = async () => {
-        if (!$("faceRecognition").checked) {
-          alert("Enable facial recognition first.");
-          return;
-        }
-        if (
-          !confirm(
-            "Consent: store a local face embedding on this Station? Images are not uploaded."
-          )
-        )
-          return;
-        const embedding = Array.from({ length: 32 }, () => Math.random());
-        const r = await fetch("/api/privacy/enroll", {
-          method: "POST",
-          headers: headers(),
-          body: JSON.stringify({
-            label: s.deviceLabel || "primary",
-            consent: true,
-            embedding,
-          }),
-        });
-        $("enrollOut").textContent = await r.text();
+      $("enrollBtn").onclick = () => {
+        $("enrollOut").textContent =
+          "Face enrollment is not implemented yet. No face template was captured or stored, and no request was sent.";
       };
       $("clearEnrollBtn").onclick = async () => {
         $("enrollOut").textContent = JSON.stringify(
@@ -1023,6 +1008,7 @@
           // Minimal preview without SDK
           if (!speechSynthesis) return;
           const u = new SpeechSynthesisUtterance("This is a device native voice preview.");
+          u.pitch = Number(s.voicePitch) || 1;
           const voices = speechSynthesis.getVoices() || [];
           const hit = voices.find((v) => v.voiceURI === s.nativeVoiceURI);
           if (hit) u.voice = hit;
@@ -1045,7 +1031,7 @@
           // load script dynamically
           await new Promise((resolve, reject) => {
             const sc = document.createElement("script");
-            sc.src = "/js/kayock-voice-providers.js?v=1.1.3";
+            sc.src = "/js/kayock-voice-providers.js?v=2.0.0-gestures4";
             sc.onload = resolve;
             sc.onerror = reject;
             document.head.appendChild(sc);
@@ -1097,6 +1083,6 @@
       loadNativeVoices();
       loadVoices();
     </script>
-    <script src="/js/kayock-voice-providers.js?v=1.1.9"></script>
+    <script src="/js/kayock-voice-providers.js?v=2.0.0-gestures4"></script>
   </body>
 </html>

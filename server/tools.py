@@ -268,7 +268,7 @@ RIDDLES = [
 
 SECRETS = [
     {"name": "elephant", "attrs": {"animal": True, "big": True, "mammal": True, "wild": True, "gray": True, "trunk": True, "africa": True, "four legs": True, "land": True}},
-    {"name": "penguin", "attrs": {"animal": True, "bird": True, "water": True, "black and white": True, "cold": True, "antarctica": True, "swims": True, "two legs": True}},
+    {"name": "penguin", "attrs": {"animal": True, "bird": True, "water": True, "black and white": True, "cold": True, "antarctica": True, "swims": True, "two legs": True, "flies": False}},
     {"name": "laptop", "attrs": {"computer": True, "screen": True, "keyboard": True, "portable": True, "electronic": True, "work": True}},
     {"name": "banana", "attrs": {"fruit": True, "yellow": True, "food": True, "plant": True, "sweet": True, "long": True}},
     {"name": "bicycle", "attrs": {"vehicle": True, "wheels": True, "pedals": True, "outdoor": True, "two wheels": True, "transport": True}},
@@ -288,8 +288,10 @@ def _answer_matches(given: str, expected: str, alts: list[str] | None = None) ->
     candidates = [_norm(expected)] + [_norm(a) for a in (alts or [])]
     if g in candidates:
         return True
+    if len(g) < 3:
+        return False
     for c in candidates:
-        if len(c) > 2 and (c in g or g in c):
+        if len(c) >= 3 and (c in g or g in c):
             return True
     return False
 
@@ -312,7 +314,7 @@ def start_game(game: str, device_id: str | None = None) -> dict[str, Any]:
         }
     if g == "riddle":
         idx = random.randrange(len(RIDDLES))
-        state = {"kind": "riddle", "index": idx, "score": 0, "attempts": 0}
+        state = {"kind": "riddle", "index": idx, "score": 0, "attempts": 0, "used": [idx]}
         mem.save_game(gid, "riddle", state, device_id)
         return {
             "ok": True,
@@ -335,6 +337,13 @@ def start_game(game: str, device_id: str | None = None) -> dict[str, Any]:
             "source": "local",
         }
     return {"ok": False, "error": "Unknown game. Choose trivia, riddle, or 20q."}
+
+
+def _next_riddle(used: list[int]) -> int:
+    choices = [i for i in range(len(RIDDLES)) if i not in used]
+    if not choices:
+        return random.randrange(len(RIDDLES))
+    return random.choice(choices)
 
 
 def _next_trivia(state: dict, used: list[int]) -> int:
@@ -377,7 +386,9 @@ def answer_game(game_id: str, answer: str) -> dict[str, Any]:
         correct = _answer_matches(ans, item["a"], item.get("alt"))
         if correct:
             state["score"] = int(state.get("score", 0)) + 1
-            idx = random.randrange(len(RIDDLES))
+            used = (list(state.get("used") or []) + [state["index"]])[-6:]
+            idx = _next_riddle(used)
+            state["used"] = (used + [idx])[-6:]
             state["index"] = idx
             state["attempts"] = 0
             mem.save_game(game_id, kind, state, g.get("device_id"))
@@ -393,7 +404,9 @@ def answer_game(game_id: str, answer: str) -> dict[str, Any]:
         mem.save_game(game_id, kind, state, g.get("device_id"))
         if state["attempts"] >= 3:
             solution = item["a"]
-            idx = random.randrange(len(RIDDLES))
+            used = (list(state.get("used") or []) + [state["index"]])[-6:]
+            idx = _next_riddle(used)
+            state["used"] = (used + [idx])[-6:]
             state["index"] = idx
             state["attempts"] = 0
             mem.save_game(game_id, kind, state, g.get("device_id"))
@@ -453,42 +466,67 @@ def answer_game(game_id: str, answer: str) -> dict[str, Any]:
 
 
 def _20q_yes(question: str, secret: dict) -> bool:
-    q = question.lower()
+    q = _norm(question)
     attrs = secret.get("attrs") or {}
-    neg = bool(re.search(r"\b(not|isn't|is not|doesn't|does not|can't|cannot|never)\b", q))
-    matched = False
-    for key in attrs:
-        if key in q:
-            matched = True
-            break
-    # simple category mapping
-    if not matched:
-        synonyms = {
-            "animal": ("animal", "creature", "pet", "living"),
-            "bird": ("bird", "fly", "feather"),
-            "fruit": ("fruit",),
-            "vehicle": ("vehicle", "drive", "ride", "transport"),
-            "computer": ("computer", "electronic", "device", "machine"),
-            "drink": ("drink", "beverage"),
-            "space": ("space", "sky", "planet"),
-            "food": ("food", "eat"),
-            "water": ("water", "swim"),
-        }
-        for attr, words in synonyms.items():
-            if any(w in q for w in words):
-                if attr in attrs:
-                    matched = True
-                    val = True
-                    break
-                elif attr in ("bird", "fruit", "vehicle", "computer", "drink", "space", "food", "water"):
-                    matched = True
-                    val = False
-                    break
-        else:
-            return False
-        return (not val) if neg else val
-    return (not True) if neg else True
-
+    neg = bool(re.search(r"\b(not|isnt|is not|doesnt|does not|cant|cannot|never|no)\b", q))
+    aliases: dict[str, tuple[str, ...]] = {
+        "animal": ("animal", "creature"),
+        "bird": ("bird",),
+        "fruit": ("fruit",),
+        "mammal": ("mammal",),
+        "big": ("big", "large", "huge", "giant"),
+        "wild": ("wild",),
+        "gray": ("gray", "grey"),
+        "trunk": ("trunk",),
+        "africa": ("africa",),
+        "four legs": ("four legs", "fourlegged", "four legs"),
+        "land": ("land", "on land"),
+        "water": ("water", "ocean", "sea"),
+        "black and white": ("black and white", "black white"),
+        "cold": ("cold", "ice", "snow"),
+        "antarctica": ("antarctica",),
+        "swims": ("swim", "swims", "swimming"),
+        "flies": ("fly", "flies", "flying"),
+        "two legs": ("two legs", "twolegged"),
+        "computer": ("computer",),
+        "screen": ("screen",),
+        "keyboard": ("keyboard",),
+        "portable": ("portable",),
+        "electronic": ("electronic",),
+        "work": ("work", "office"),
+        "yellow": ("yellow",),
+        "food": ("food", "eat"),
+        "plant": ("plant",),
+        "sweet": ("sweet",),
+        "long": ("long",),
+        "vehicle": ("vehicle",),
+        "wheels": ("wheel", "wheels"),
+        "pedals": ("pedal", "pedals"),
+        "outdoor": ("outdoor", "outside"),
+        "two wheels": ("two wheels", "twowheels"),
+        "transport": ("transport",),
+        "space": ("space",),
+        "night": ("night",),
+        "sky": ("sky",),
+        "round": ("round", "circle"),
+        "white": ("white",),
+        "rock": ("rock", "stone"),
+        "drink": ("drink", "beverage"),
+        "hot": ("hot",),
+        "brown": ("brown",),
+        "morning": ("morning",),
+        "caffeine": ("caffeine",),
+        "mug": ("mug", "cup"),
+    }
+    matched: list[bool] = []
+    for attr, phrases in aliases.items():
+        if not any(ph in q for ph in phrases):
+            continue
+        matched.append(attr in attrs and bool(attrs.get(attr)))
+    if matched:
+        result = all(matched)
+        return (not result) if neg else result
+    return False
 
 def game_prompt_kind(text: str) -> str | None:
     low = (text or "").lower().strip()
