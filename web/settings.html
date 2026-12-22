@@ -6,13 +6,13 @@
     <meta name="theme-color" content="#070b14" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="stylesheet" href="/css/app.css?v=2.2.0" />
+    <link rel="stylesheet" href="/css/app.css?v=2.2.1" />
     <title>Pocket Companion Settings</title>
   </head>
   <body class="settings-page">
     <div class="settings-wrap">
       <p><a class="back" href="/">← Back to companion</a> · <a class="back" href="/setup">Setup &amp; status dashboard</a></p>
-      <h1>Settings <span class="hint">v2.2.0 Ultra</span></h1>
+      <h1>Settings <span class="hint">v2.2.1 Ultra</span></h1>
       <p class="hint">
         Face-first UI: chat is hidden by default (swipe to reveal). Camera stays local. iOS mic works
         on HTTPS in the foreground only.
@@ -236,6 +236,33 @@
       </div>
       <p class="hint">Per-mode: choose “Global default” or a specific face for that operating mode.</p>
 
+      <h2>Sound Library</h2>
+      <p class="hint">
+        Expressive local sounds use verified CC0 Freesound assets bundled for offline use. Sounds
+        never overlap speech and never open the microphone. Source credits are in
+        <code>/assets/sounds/CREDITS.md</code>.
+      </p>
+      <div class="field">
+        <label
+          ><input id="soundEnabled" type="checkbox" /> Expressive sounds (giggles, robot
+          vocalizations, startup chirp)</label
+        >
+      </div>
+      <div class="field">
+        <label><input id="soundMuted" type="checkbox" /> Mute all sounds</label>
+      </div>
+      <div class="field">
+        <label for="soundVolume">Sound volume <span id="soundVolumeVal"></span></label>
+        <input id="soundVolume" type="range" min="0" max="1" step="0.05" value="0.7" />
+      </div>
+      <div class="row">
+        <button id="soundStopBtn" type="button">Stop sound</button>
+      </div>
+      <div id="soundGallery" class="sound-gallery" role="group" aria-label="Sound audition gallery"></div>
+      <p id="soundHint" class="hint" aria-live="polite">
+        Tap Play to audition a sound. Auditioning respects Mute and volume.
+      </p>
+
       <h2>Interface</h2>
       <div class="field">
         <label><input id="showSubtitles" type="checkbox" /> Show spoken subtitles</label>
@@ -268,7 +295,7 @@
 
       <h2>Voice & awareness</h2>
       <div class="card-note hint">
-        <strong>v2.2.0 Ultra:</strong> default speech recognition is <em>Kayock Local STT</em> (local
+        <strong>v2.2.1 Ultra:</strong> default speech recognition is <em>Kayock Local STT</em> (local
         WAV path), with Classic (v1.0) as an option. Push-to-talk always bypasses wake-word. Use the
         on-screen <em>Mic</em> button for live diagnostics.
       </div>
@@ -371,10 +398,11 @@
       </div>
       <p id="saveMsg" class="hint" role="status" aria-live="polite"></p>
     </div>
-    <script src="/js/face-sdk.js?v=2.2.0"></script>
-    <script src="/js/face-themes.js?v=2.2.0"></script>
-    <script src="/js/expression-engine.js?v=2.2.0"></script>
-    <script src="/js/face.js?v=2.2.0"></script>
+    <script src="/js/face-sdk.js?v=2.2.1"></script>
+    <script src="/js/face-themes.js?v=2.2.1"></script>
+    <script src="/js/expression-engine.js?v=2.2.1"></script>
+    <script src="/js/face.js?v=2.2.1"></script>
+    <script src="/js/sound-library.js?v=2.2.1"></script>
     <script>
       const KEY = "kpc.v1";
       const defaults = {
@@ -384,6 +412,9 @@
         voice: "onyx",
         voiceMode: "kayock_premium",
         voiceSpeed: 1,
+        soundEnabled: true,
+        soundMuted: false,
+        soundVolume: 0.7,
         voicePitch: 1,
         voiceFollowsFace: true,
         voiceFavorites: [],
@@ -463,12 +494,84 @@
       const $ = (id) => document.getElementById(id);
       const facePreviews = [];
       const reactionEngines = [];
+      const soundLibrary = window.KPCSoundLibrary
+        ? window.KPCSoundLibrary.create({
+            getSettings: () => s,
+            isSpeechActive: () => !!(window.speechSynthesis && window.speechSynthesis.speaking),
+          })
+        : null;
+      function renderSoundGallery() {
+        const box = $("soundGallery");
+        if (!box) return;
+        box.innerHTML = "";
+        if (!window.KPCSoundLibrary) {
+          box.textContent = "Sound library script is not loaded.";
+          return;
+        }
+        const groups = {};
+        for (const snd of window.KPCSoundLibrary.SOUNDS) {
+          if (!groups[snd.category]) groups[snd.category] = [];
+          groups[snd.category].push(snd);
+        }
+        for (const cat of Object.keys(groups)) {
+          const label = document.createElement("div");
+          label.className = "sound-group-label";
+          label.textContent = cat;
+          box.appendChild(label);
+          for (const snd of groups[cat]) {
+            const card = document.createElement("div");
+            card.className = "sound-card";
+            card.dataset.soundId = snd.id;
+            const dur = snd.duration ? `${Number(snd.duration).toFixed(2)}s` : "";
+            card.innerHTML = `<div class="sc-head"><strong>${snd.label}</strong><span>${dur}</span></div>
+              <div class="sc-desc">${snd.description}</div>
+              <div class="sc-credit">${snd.author || ""} · CC0 · Freesound #${snd.sourceId}</div>
+              <button type="button" data-sound-play="${snd.id}">Play</button>`;
+            card.querySelector("button").onclick = () => auditionSound(snd.id);
+            box.appendChild(card);
+          }
+        }
+        const credit = document.createElement("p");
+        credit.className = "hint sound-credits";
+        credit.innerHTML =
+          'All sounds: CC0 1.0 from Freesound. Credits: ' +
+          window.KPCSoundLibrary.CREDITS.map(
+            (c) => `#${c.sourceId} ${c.author}`
+          ).join(" · ");
+        box.appendChild(credit);
+      }
+      async function auditionSound(id) {
+        const hint = $("soundHint");
+        if (!soundLibrary) {
+          hint.textContent = "Sound library is not available.";
+          return;
+        }
+        const r = await soundLibrary.play(id, { preview: true, replace: true });
+        if (r.played) {
+          const snd = window.KPCSoundLibrary.SOUND_BY_ID[id];
+          hint.textContent = `Playing: ${snd ? snd.label : id}`;
+        } else if (r.reason === "muted") {
+          hint.textContent = "Sound is muted. Uncheck Mute all sounds to audition.";
+        } else if (r.reason === "disabled") {
+          hint.textContent = "Expressive sounds are off. Enable them to audition.";
+        } else if (r.reason === "volume_zero") {
+          hint.textContent = "Sound volume is 0. Raise the volume to audition.";
+        } else if (r.reason === "blocked") {
+          hint.textContent = "Browser audio is blocked. Tap Play again.";
+        } else {
+          hint.textContent = `Could not play sound (${r.reason || "error"}).`;
+        }
+      }
       function fill() {
         $("deviceId").value = s.deviceId || "";
         $("deviceLabel").value = s.deviceLabel || "";
         $("voice").value = s.voice || "onyx";
         $("voiceMode").value = s.voiceMode || "kayock_premium";
         $("voiceSpeed").value = s.voiceSpeed != null ? s.voiceSpeed : 1;
+        $("soundEnabled").checked = s.soundEnabled !== false;
+        $("soundMuted").checked = !!s.soundMuted;
+        $("soundVolume").value = s.soundVolume != null ? s.soundVolume : 0.7;
+        $("soundVolumeVal").textContent = `${Math.round(Number($("soundVolume").value) * 100)}%`;
         $("voicePitch").value = s.voicePitch != null ? s.voicePitch : 1;
         $("voiceSpeedVal").textContent = $("voiceSpeed").value;
         $("voicePitchVal").textContent = $("voicePitch").value;
@@ -1022,6 +1125,9 @@
         s.voice = $("voice").value.trim() || "onyx";
         s.voiceMode = $("voiceMode").value || "kayock_premium";
         s.voiceSpeed = Number($("voiceSpeed").value) || 1;
+        s.soundEnabled = $("soundEnabled").checked;
+        s.soundMuted = $("soundMuted").checked;
+        s.soundVolume = Number($("soundVolume").value);
         s.voicePitch = Number($("voicePitch").value) || 1;
         s.voiceFollowsFace = $("voiceFollowsFace").checked;
         s.nativeVoiceURI = $("nativeVoice").value || "";
@@ -1163,7 +1269,7 @@
           // load script dynamically
           await new Promise((resolve, reject) => {
             const sc = document.createElement("script");
-            sc.src = "/js/kayock-voice-providers.js?v=2.2.0";
+            sc.src = "/js/kayock-voice-providers.js?v=2.2.1";
             sc.onload = resolve;
             sc.onerror = reject;
             document.head.appendChild(sc);
@@ -1185,6 +1291,25 @@
 
       $("voiceSpeed").oninput = () => {
         $("voiceSpeedVal").textContent = $("voiceSpeed").value;
+      };
+      $("soundEnabled").onchange = () => {
+        s.soundEnabled = $("soundEnabled").checked;
+        if (!s.soundEnabled && soundLibrary) soundLibrary.stopAll();
+      };
+      $("soundMuted").onchange = () => {
+        s.soundMuted = $("soundMuted").checked;
+        if (s.soundMuted && soundLibrary) soundLibrary.stopAll();
+        $("soundHint").textContent = s.soundMuted
+          ? "All sounds are muted."
+          : "Sounds are on. Tap Play to audition.";
+      };
+      $("soundVolume").oninput = () => {
+        s.soundVolume = Number($("soundVolume").value);
+        $("soundVolumeVal").textContent = `${Math.round(s.soundVolume * 100)}%`;
+      };
+      $("soundStopBtn").onclick = () => {
+        if (soundLibrary) soundLibrary.stopAll();
+        $("soundHint").textContent = "Sound stopped.";
       };
       $("voicePitch").oninput = () => {
         $("voicePitchVal").textContent = $("voicePitch").value;
@@ -1209,6 +1334,8 @@
         renderVoiceGallery();
       };
 
+      renderSoundGallery();
+      soundLibrary && soundLibrary.unlock().catch(() => {});
       loadModels();
       loadProviders();
       loadCapabilities();
@@ -1222,6 +1349,6 @@
         if (document.visibilityState === "visible") loadModelStatus();
       });
     </script>
-    <script src="/js/kayock-voice-providers.js?v=2.2.0"></script>
+    <script src="/js/kayock-voice-providers.js?v=2.2.1"></script>
   </body>
 </html>

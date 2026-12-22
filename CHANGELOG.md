@@ -2,6 +2,27 @@
 
 All notable changes to Kayock Pocket Companion are documented here.
 
+## [2.2.1] — 2026-12-22 — Expressive Sound Library (released)
+
+Released as tag `v2.2.1` and promoted to production after preview verification.
+
+### Added
+- Local CC0 expressive sound library in `web/assets/sounds/` (9 trimmed, normalized, mono 44.1 kHz MP3 files) and `web/js/sound-library.js`.
+- Human giggle variants for Advanced Companion greeting, matched to selected voice style: soft (Freesound #252218), cute (#19260) and warm chuckle (#459455).
+- Robot vocalizations (#401934), startup chirps (#266166) and disappointment (#538150) with verified CC0 1.0 source credits in `web/assets/sounds/CREDITS.md`, `CREDITS.json`, `docs/SOUND_LIBRARY.md` and `docs/THIRD_PARTY_NOTICES.md`.
+- Sound sync with faces/emotions and gestures/events; per-sound cooldowns, global gap, single-voice playback, speech-overlap blocking and no microphone access.
+- Settings → Sound Library audition gallery with enable, mute, volume and stop controls; new settings keys `soundEnabled`, `soundMuted`, `soundVolume`.
+- Service-worker offline cache for the sound module and all bundled sounds.
+- Tests: `tests/js_sound_library.test.js` and `tests/test_sound_library_221.py`.
+
+### Changed
+- Advanced Companion greeting now plays a short human giggle after the selected-voice greeting instead of the synthesized bubble effect.
+- Version 2.2.1 across server, web shell/cache busters, product page and docs.
+- Preview verified all sound flows; production deployed with backup and rollback record (`docs/ROLLBACK_2.2.1.md`).
+
+### Preserved
+- Signature greeting text and once-per-session behavior, selected-voice TTS engine, other personalities, voices/faces, setup and existing features.
+
 ## [2.2.0] — 2026-12-22 — Easy Install Edition (released)
 
 Released as tag `v2.2.0` and promoted to production after checks passed. Rollback

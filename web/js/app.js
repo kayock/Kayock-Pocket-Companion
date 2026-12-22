@@ -1,5 +1,5 @@
 /**
- * Kayock Pocket Companion v2.2.0 — Portable Setup Edition
+ * Kayock Pocket Companion v2.2.1 — Portable Setup Edition
  * Preserves the v1.4.1 PCM/WAV PTT path, voices, faces and active-model warmup.
  */
 (function () {
@@ -47,6 +47,9 @@
     personalityProfile: "none",
     voiceSpeed: 1,
     voiceVolume: 1,
+    soundEnabled: true,
+    soundMuted: false,
+    soundVolume: 0.7,
     voicePitch: 1,
     voiceFollowsFace: true,
     voiceFavorites: [],
@@ -281,7 +284,7 @@
   let lastSelfTest = null;
   let lastSttHealth = null;
   let lastSttProbe = null;
-  const BUILD = { version: "2.2.0", sw_expected: "kpc-shell-v2.2.0" };
+  const BUILD = { version: "2.2.1", sw_expected: "kpc-shell-v2.2.1" };
   // Portable setup status: show a welcoming guide when no model is connected yet.
   async function loadSetupBanner() {
     const banner = document.getElementById("setupBanner");
@@ -474,6 +477,13 @@
     return settings.voice || "onyx";
   }
 
+  let soundLibrary = null;
+  function playSoundEvent(event, extra) {
+    if (!soundLibrary) return Promise.resolve({ ok: false, played: false, reason: "unavailable" });
+    const o = Object.assign({ voice: effectiveVoice() }, extra || {});
+    return soundLibrary.playForEvent(event, o);
+  }
+
   const speech = new KPCVoice.SpeechQueue({
     headers,
     voice: effectiveVoice(),
@@ -541,6 +551,30 @@
       updateDiag();
     },
   });
+
+  soundLibrary = window.KPCSoundLibrary
+    ? window.KPCSoundLibrary.create({
+        getSettings: () => settings,
+        isSpeechActive: () => {
+          try {
+            return !!(speech && (speech.isSpeaking || speech.isPaused));
+          } catch {
+            return false;
+          }
+        },
+        onPlay: (sound, info) => {
+          if (!info || info.preview) return;
+          if (sound && sound.faceEmotion) {
+            try {
+              face.setEmotion(sound.faceEmotion);
+            } catch {}
+          }
+          if (window.KPC_LAST_SOUND && sound && sound.voiceStyle) {
+            window.KPC_LAST_SOUND.voiceStyle = sound.voiceStyle;
+          }
+        },
+      })
+    : null;
 
   const wakeGate = new KPCVoice.WakeGate({
     enabled: settings.micMode === "wake" && settings.wakeWord,
@@ -802,6 +836,21 @@
       else if (action === "snapshot_focus") expressions.trigger("ok_focus");
       else if (action) expressions.trigger(action);
     }
+    if (soundLibrary) {
+      const soundEvent =
+        g.gesture === "wave"
+          ? "greeting"
+          : g.gesture === "thumbs_up"
+            ? "happy"
+            : g.gesture === "thumbs_down"
+              ? "disappointed"
+              : g.gesture === "victory"
+                ? "wink"
+                : g.gesture === "ok"
+                  ? "startup"
+                  : null;
+      if (soundEvent) playSoundEvent(soundEvent, { event: "gesture" });
+    }
     let status = `Gesture: ${label}`;
     if (action === "pause_speech") {
       if (speech.isPaused) status = "Raised finger — speech is already paused. Use Resume speech in Look.";
@@ -923,42 +972,59 @@
     return String(settings.personalityProfile || "").toLowerCase() === "advanced";
   }
 
-  /** Short two-tone giggle synthesized locally; never uses another TTS voice. */
-  function playDelightedGiggle() {
-    const AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) return false;
-    const ctx = speech.audioCtx || new AC();
+  /** Short human giggle from the local CC0 sound library, matched to the selected voice style. */
+  function playDelightedGiggle(opts) {
+    if (!soundLibrary) return false;
+    const voice = effectiveVoice();
+    const p = soundLibrary.playForEvent(
+      "greeting",
+      Object.assign({ voice, bypassSpeechCheck: true, event: "greeting" }, opts || {})
+    );
+    Promise.resolve(p)
+      .then((r) => {
+        if (r && r.played) {
+          window.KPC_LAST_GIGGLE_AT = Date.now();
+          window.KPC_LAST_GIGGLE_VOICE = voice;
+        }
+      })
+      .catch(() => {});
+    return true;
+  }
+
+  const STARTUP_SOUND_KEY = "kpc.sound.startup.session";
+  /** Friendly startup chirp once per browser session (skipped for Advanced greeting). */
+  function startStartupChirp() {
+    if (!soundLibrary) return;
+    let seen = false;
     try {
-      if (ctx.state === "suspended") ctx.resume().catch(() => {});
-      const vol = Math.max(0.05, Math.min(1, Number(settings.voiceVolume != null ? settings.voiceVolume : 1)));
-      const start = ctx.currentTime + 0.02;
-      const notes = [
-        { f0: 520, f1: 760, at: 0.0, dur: 0.085 },
-        { f0: 740, f1: 900, at: 0.095, dur: 0.075 },
-        { f0: 620, f1: 820, at: 0.18, dur: 0.08 },
-        { f0: 840, f1: 980, at: 0.27, dur: 0.075 },
-        { f0: 560, f1: 690, at: 0.355, dur: 0.11 },
-      ];
-      for (const n of notes) {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = "triangle";
-        osc.frequency.setValueAtTime(n.f0, start + n.at);
-        osc.frequency.exponentialRampToValueAtTime(n.f1, start + n.at + n.dur * 0.45);
-        osc.frequency.exponentialRampToValueAtTime(n.f0 * 0.92, start + n.at + n.dur);
-        gain.gain.setValueAtTime(0.0001, start + n.at);
-        gain.gain.exponentialRampToValueAtTime(0.16 * vol, start + n.at + 0.012);
-        gain.gain.exponentialRampToValueAtTime(0.0001, start + n.at + n.dur);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(start + n.at);
-        osc.stop(start + n.at + n.dur + 0.02);
-      }
-      window.KPC_LAST_GIGGLE_AT = Date.now();
-      return true;
-    } catch {
-      return false;
-    }
+      seen = !!sessionStorage.getItem(STARTUP_SOUND_KEY);
+    } catch {}
+    if (seen) return;
+    try {
+      sessionStorage.setItem(STARTUP_SOUND_KEY, "1");
+    } catch {}
+    const attempt = () => soundLibrary.playForEvent("startup", { event: "startup" });
+    Promise.resolve(attempt())
+      .then((r) => {
+        if (!r || r.played) return;
+        if (r.reason !== "blocked" && r.reason !== "speech_active") return;
+        const cleanup = () =>
+          ["pointerdown", "keydown", "touchstart"].forEach((ev) =>
+            window.removeEventListener(ev, onGesture, true)
+          );
+        const onGesture = () => {
+          cleanup();
+          Promise.resolve(soundLibrary.unlock())
+            .then((state) => {
+              if (state === "running") soundLibrary.playForEvent("startup", { event: "startup" });
+            })
+            .catch(() => {});
+        };
+        ["pointerdown", "keydown", "touchstart"].forEach((ev) =>
+          window.addEventListener(ev, onGesture, { capture: true, passive: true })
+        );
+      })
+      .catch(() => {});
   }
 
   /** Speak the exact signature line with the user's selected voice, then giggle. */
@@ -982,7 +1048,7 @@
       speech.enqueue(ADVANCED_GREETING, {
         noFallback: true,
         onDone: (ok) => {
-          if (ok) playDelightedGiggle();
+          if (ok) playDelightedGiggle({ event: "greeting" });
         },
       });
     };
@@ -1112,7 +1178,7 @@
           name: settings.deviceLabel || navigator.platform || "browser",
           platform: navigator.platform || "browser",
           capabilities: ["voice", "text", "camera", "screen", "gestures"],
-          meta: { mode: settings.mode, ua: navigator.userAgent.slice(0, 120), v: "2.2.0" },
+          meta: { mode: settings.mode, ua: navigator.userAgent.slice(0, 120), v: "2.2.1" },
         }),
       });
     } catch (e) {
@@ -1249,6 +1315,7 @@
     appendTranscript("user", text);
     els.textInput.value = "";
     face.setState("thinking");
+    playSoundEvent("thinking", { event: "thinking" });
     setStatus("Thinking…");
     // LOOI Ultra: keep one conversation id across turns AND reloads.
     try {
@@ -1420,6 +1487,7 @@
             setStatus(lastErrorStatus);
             face.setEmotion("sadness");
             face.setState("idle");
+            playSoundEvent("error", { event: "chat_error" });
             if (expressions) expressions.setContext("confusion", { holdSeconds: 1.8 });
           }
         }
@@ -1443,6 +1511,7 @@
       } else if (!reply) setStatus("Ready");
       else {
         if (expressions) expressions.setContext("success", { holdSeconds: 2.2 });
+        playSoundEvent("happy", { event: "chat_success" });
         if (!pipe.marks.first_audible) setStatus("Speaking…");
       }
     } catch (e) {
@@ -1458,6 +1527,7 @@
       setModelRoute({ selected: selectedModel(), state: "offline" });
       face.setEmotion("sadness");
       face.setState("idle");
+      playSoundEvent("error", { event: "chat_error" });
       if (expressions) expressions.setContext("confusion", { holdSeconds: 1.8 });
       appendTranscript("assistant", "I couldn't reach the companion server.");
       setStatus(String(e.message || e));
@@ -1842,7 +1912,7 @@
       await refreshSttHealth();
     }
     const lines = [
-      `Version: 2.2.0`,
+      `Version: 2.2.1`,
       `SW expected: ${BUILD.sw_expected}`,
       `SW controlled: ${JSON.stringify(KPCVoice.swInterceptionStatus())}`,
       `Last Local STT corr_id: ${(lastSttProbe && lastSttProbe.corr_id) || localStt.lastCorrId || "—"}`,
@@ -2119,7 +2189,7 @@
   setTranscriptOpen(!!settings.showTranscriptDefault);
 
       if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("/sw.js?v=2.2.0").then((reg) => {
+    navigator.serviceWorker.register("/sw.js?v=2.2.1").then((reg) => {
       reg.update();
     }).catch(() => {});
     if (!sessionStorage.getItem("kpc.sw.cleared.118")) {
@@ -2129,6 +2199,16 @@
       sessionStorage.setItem("kpc.sw.cleared.118", "1");
     }
   }
+
+  ["pointerdown", "keydown", "touchstart"].forEach((ev) =>
+    window.addEventListener(
+      ev,
+      () => {
+        if (soundLibrary) soundLibrary.unlock();
+      },
+      { capture: true, passive: true }
+    )
+  );
 
   applyMode(settings.mode);
   syncNet();
@@ -2162,6 +2242,7 @@
         appendTranscript("assistant", line);
         face.setEmotion("curiosity");
       }
+      startStartupChirp();
     }
     updateDiag();
   })();
@@ -2244,7 +2325,7 @@
     cancelSamwiseTalk,
     sendMessage,
     runVoiceControl,
-    version: "2.2.0",
+    version: "2.2.1",
     pipe,
     doPrewarm,
     runMicSelfTest,
@@ -2284,6 +2365,17 @@
       start: startAdvancedSessionGreeting,
       speak: speakAdvancedGreeting,
       giggle: playDelightedGiggle,
+    },
+    soundLibrary,
+    sound: {
+      play: (id, o) => (soundLibrary ? soundLibrary.play(id, o) : Promise.resolve({ ok: false, played: false, reason: "unavailable" })),
+      playForEvent: playSoundEvent,
+      stopAll: () => {
+        if (soundLibrary) soundLibrary.stopAll();
+      },
+      getState: () => (soundLibrary ? soundLibrary.getState() : null),
+      resolveGiggleVariant: (v) =>
+        window.KPCSoundLibrary ? window.KPCSoundLibrary.resolveGiggleVariant(v) : null,
     },
     updateDiag,
     getConversationId: () => conversationId,

@@ -1133,3 +1133,58 @@ a.back {
   align-items: center;
   min-height: 44px;
 }
+
+/* ===== v2.2.1 Sound Library ===== */
+.sound-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 10px;
+  margin: 12px 0;
+}
+.sound-group-label {
+  grid-column: 1 / -1;
+  margin-top: 6px;
+  color: #9fb8cc;
+  font-size: 12px;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.sound-card {
+  border: 1px solid rgba(107, 230, 221, 0.25);
+  border-radius: 12px;
+  padding: 10px 12px;
+  background: rgba(8, 14, 26, 0.55);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.sound-card .sc-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: baseline;
+  font-size: 0.9rem;
+}
+.sound-card .sc-head span {
+  color: #94a9bf;
+  font-size: 0.72rem;
+}
+.sound-card .sc-desc {
+  color: #b9c9d9;
+  font-size: 0.78rem;
+  line-height: 1.35;
+}
+.sound-card .sc-credit {
+  color: #7f95aa;
+  font-size: 0.7rem;
+}
+.sound-card button {
+  align-self: flex-start;
+  margin-top: 4px;
+  font-size: 0.78rem;
+  padding: 5px 12px;
+}
+.sound-credits {
+  grid-column: 1 / -1;
+  margin-top: 4px;
+}

@@ -1,5 +1,5 @@
 /* Kayock Pocket Companion — offline application shell */
-const CACHE = "kpc-shell-v2.2.0"; // stable name kept for legacy compatibility tests
+const CACHE = "kpc-shell-v2.2.1"; // stable name kept for legacy compatibility tests
 
 // Required app-shell assets. Cache each independently so one missing icon cannot
 // break offline use of the core UI.
@@ -22,6 +22,7 @@ const SHELL_ASSETS = [
   "/js/face.js",
   "/js/voice.js",
   "/js/voice-enhance.js",
+  "/js/sound-library.js",
   "/js/presence.js",
   "/js/latency.js",
   "/js/app.js",
@@ -31,6 +32,15 @@ const SHELL_ASSETS = [
   "/js/life-tools.js",
   "/js/setup.js",
   "/icons/icon-192.png",
+  "/assets/sounds/giggle_soft.mp3",
+  "/assets/sounds/giggle_cute.mp3",
+  "/assets/sounds/giggle_chuckle.mp3",
+  "/assets/sounds/robot_curious.mp3",
+  "/assets/sounds/robot_happy.mp3",
+  "/assets/sounds/robot_think.mp3",
+  "/assets/sounds/startup_chirp.mp3",
+  "/assets/sounds/startup_chirp_long.mp3",
+  "/assets/sounds/disappointment.mp3",
 ];
 
 self.addEventListener("install", (event) => {

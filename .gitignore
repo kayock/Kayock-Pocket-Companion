@@ -22,6 +22,7 @@ releases/*.tar.gz
 htmlcov/
 *.wav
 *.mp3
+!web/assets/sounds/*.mp3
 .web-cache/
 backups/
 *.pem

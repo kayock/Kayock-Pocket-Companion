@@ -55,3 +55,24 @@ survey time and must be checked before any reuse. See `docs/ROADMAP_PHASE3.md`.
 - M5Stack Cardputer / Cardputer-Adv docs (license unverified for code): https://github.com/m5stack/M5Cardputer , https://docs.m5stack.com/en/core/Cardputer-Adv
 - ClawPuter (license unverified): https://github.com/bryant24hao/ClawPuter
 - Claude Pocket (license unverified): https://github.com/Nachtfux/claude-pocket
+
+## Expressive sound library (CC0 1.0, v2.2.1)
+
+Pocket's bundled expressive sounds in `web/assets/sounds/` come from six
+Freesound sources. Each source page was checked on 2026-12-22 and declared
+**CC0 1.0 Universal** (public domain dedication):
+
+- Freesound #252218 — "cute giggle.wav" by Reitanna — https://freesound.org/people/Reitanna/sounds/252218/
+- Freesound #19260 — "cute giggles.wav" by martian — https://freesound.org/people/martian/sounds/19260/
+- Freesound #459455 — "Voices - male laughter - mild chuckles.wav" by jodybruchon — https://freesound.org/people/jodybruchon/sounds/459455/
+- Freesound #401934 — "robots_have_feelings.wav" by HocusPocuz — https://freesound.org/people/HocusPocuz/sounds/401934/
+- Freesound #266166 — "Wake Up the Robot" by plasterbrain — https://freesound.org/people/plasterbrain/sounds/266166/
+- Freesound #538150 — "Sad Synth" by Fupicat — https://freesound.org/people/Fupicat/sounds/538150/
+
+License: https://creativecommons.org/publicdomain/zero/1.0/
+
+The files were trimmed, faded, peak-normalized and re-encoded locally as mono
+44.1 kHz MP3. Exact edits, bundled file names and source attribution are in
+`web/assets/sounds/CREDITS.md`, `web/assets/sounds/CREDITS.json` and
+`docs/SOUND_LIBRARY.md`. No microphone access, remote streaming or TTS voice
+change is used for sound effects.
