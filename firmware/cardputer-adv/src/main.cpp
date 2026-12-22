@@ -16,6 +16,7 @@
 #include <time.h>
 
 #include "clock.h"
+#include "device_services.h"
 #include "droid.h"
 #include "fixtures.h"
 #include "lan_api.h"
@@ -103,13 +104,17 @@ class CanvasDraw : public DrawTarget {
 
 class SdFileBackend : public FileBackend {
  public:
-  bool exists(const char* path) override { return SD.exists(path); }
+  static bool allowedPath(const char* path) {
+    return StorageGuard::pathAllowed("/pocket", path, 96);
+  }
+  bool exists(const char* path) override { return allowedPath(path) && SD.exists(path); }
 
   bool read(const char* path, char* out, size_t cap, size_t* len) override {
+    if (!allowedPath(path)) return false;
     File f = SD.open(path, FILE_READ);
     if (!f) return false;
     const size_t size = f.size();
-    if (size > cap) {
+    if (!StorageGuard::readAllowed((uint32_t)size, cap)) {
       f.close();
       return false;
     }
@@ -120,6 +125,15 @@ class SdFileBackend : public FileBackend {
   }
 
   bool writeAtomic(const char* path, const char* data, size_t len) override {
+    if (!allowedPath(path) || !data) return false;
+    const uint32_t partitionCap = gSdVoiceBytesCap > 0 ? gSdVoiceBytesCap : StorageGuard::kMaxWriteBytes;
+    // Reserve free space; never fill or format the card.
+    if (SD.totalBytes() > SD.usedBytes() &&
+        SD.totalBytes() - SD.usedBytes() < (uint64_t)len + StorageGuard::kReserveBytes) {
+      return false;
+    }
+    if (len > StorageGuard::kMaxWriteBytes) return false;
+    (void)partitionCap;
     char tmp[96];
     snprintf(tmp, sizeof(tmp), "%s.tmp", path);
     File f = SD.open(tmp, FILE_WRITE);
@@ -141,13 +155,17 @@ class SdFileBackend : public FileBackend {
     return true;
   }
 
-  bool remove(const char* path) override { return SD.remove(path); }
-  bool rename(const char* from, const char* to) override { return SD.rename(from, to); }
+  bool remove(const char* path) override { return allowedPath(path) && SD.remove(path); }
+  bool rename(const char* from, const char* to) override {
+    return allowedPath(from) && allowedPath(to) && SD.rename(from, to);
+  }
 
   bool ensureDir(const char* dir) override {
+    if (!allowedPath(dir)) return false;
     if (SD.exists(dir)) return true;
     return SD.mkdir(dir);
   }
+  static uint32_t gSdVoiceBytesCap;
 
   int list(const char* dir, const char* prefix, FileEntry* out, int max) override {
     if (!out || max <= 0) return 0;
@@ -274,6 +292,8 @@ class EspHttpTransport : public HttpTransport {
   char ctype_[64] = {0};
 };
 
+uint32_t SdFileBackend::gSdVoiceBytesCap = 0;
+
 DeviceClock gClock;
 MockPortable* gMock = nullptr;
 UiModel gUi;
@@ -306,6 +326,14 @@ uint32_t gPttChunkStartMs = 0;
 int gPttCompletedSamples = 0;
 bool gPttDownPrev = false;
 bool gTimerAlerted = false;
+RecoveryBackoff gNetBackoff(2000, 60000);
+TurnGate gTurn(120000);
+AudioBudget gAudio(kPttBufSize - 44, kEspMaxResponse);
+DisplayDirty gDisplayDirty;
+StorageDecision gStorageDecision;
+uint32_t gLastFrameMs = 0;
+uint32_t gRenderRows = 0;
+uint32_t gRenderSkippedRows = 0;
 AppMode gMode = AppMode::Chat;
 CountdownTimer gTimer;
 TextGame gGame;
@@ -374,6 +402,7 @@ void writeWavHeader(uint8_t* buf, uint32_t dataBytes, uint32_t sampleRate) {
 
 void stopAudio() {
   M5Cardputer.Speaker.stop();
+  gAudio.release();
   if (gRecording) {
     M5Cardputer.Mic.end();
     gRecording = false;
@@ -417,11 +446,17 @@ void applyLiveChatResult(const LanChatResult& result, bool spoken) {
 
 void speakReply(const char* reply) {
   if (!gLiveMode || gTextOnly || !gLiveOnline || WiFi.status() != WL_CONNECTED) return;
-  if (M5Cardputer.Speaker.isPlaying()) M5Cardputer.Speaker.stop();
+  if (M5Cardputer.Speaker.isPlaying()) {
+    M5Cardputer.Speaker.stop();
+    gAudio.endPlayback();
+  }
   const uint8_t* wav = nullptr;
   size_t wavLen = 0;
   if (gLan.speakFetch(reply, &wav, &wavLen) && wav && wavLen > 44) {
-    M5Cardputer.Speaker.playWav(wav, wavLen);
+    // Bounded playback: reject a WAV larger than the fixed response budget.
+    if (gAudio.beginPlayback(wavLen)) {
+      M5Cardputer.Speaker.playWav(wav, wavLen);
+    }
   }
 }
 
@@ -432,11 +467,16 @@ void sendLiveText(const char* text) {
     gNeedDraw = true;
     return;
   }
+  if (!gTurn.begin(millis())) {
+    setBody("Busy: a previous turn is still in flight. Wait or press Esc.");
+    return;
+  }
   gUi.state = DroidState::Thinking;
   setBody("Thinking on LAN model...");
   drawForWait();
   LanChatResult result;
   const bool ok = gLan.askText(text, &result);
+  gTurn.complete(millis());
   if (!ok) {
     char err[120];
     snprintf(err, sizeof(err), "Chat failed: %s", gLan.lastError());
@@ -476,6 +516,8 @@ void startPtt() {
   memset(gPttBuf, 0, sizeof(gPttBuf));
   gPttCompletedSamples = 0;
   gPttChunkQueued = false;
+  gAudio.release();
+  gAudio.beginCapture((size_t)kPttChunkSamples * 2U);
   gRecording = true;
   gUi.state = DroidState::Listening;
   setBody("Listening... release BtnA to send.");
@@ -490,6 +532,8 @@ void startPtt() {
 }
 
 void queuePttChunk(int sampleOffset) {
+  if (sampleOffset < 0 || sampleOffset + kPttChunkSamples > kPttMaxSamples) return;
+  if (!gAudio.addChunk((size_t)kPttChunkSamples * 2U)) return;
   int16_t* pcm = (int16_t*)(gPttBuf + 44) + sampleOffset;
   if (M5Cardputer.Mic.record(pcm, kPttChunkSamples, kPttRate, false)) {
     gPttChunkQueued = true;
@@ -519,6 +563,7 @@ void pollPttCapture() {
 void finishPtt() {
   if (!gRecording) return;
   M5Cardputer.Mic.end();
+  gAudio.endCapture();
   gRecording = false;
   const int samples = gPttCompletedSamples;
   gPttChunkQueued = false;
@@ -536,6 +581,10 @@ void finishPtt() {
     gUi.state = DroidState::Idle;
     return;
   }
+  if (!gTurn.begin(millis())) {
+    setBody("Busy: a previous turn is still in flight. Wait or press Esc.");
+    return;
+  }
   const uint32_t dataBytes = (uint32_t)samples * 2U;
   writeWavHeader(gPttBuf, dataBytes, kPttRate);
   gUi.state = DroidState::Thinking;
@@ -543,6 +592,7 @@ void finishPtt() {
   drawForWait();
   LanChatResult result;
   const bool ok = gLan.askPtt(gPttBuf, 44 + dataBytes, &result);
+  gTurn.complete(millis());
   if (ok) {
     gLiveOnline = true;
     applyLiveChatResult(result, !gTextOnly);
@@ -1013,6 +1063,7 @@ void attemptLiveConnect() {
   const bool ok = gLan.refreshModel() || gLan.health(nullptr, 0);
   gLiveOnline = ok;
   if (ok) {
+    gNetBackoff.onSuccess();
     gLiveEverConnected = true;
     gLastLiveOk = millis();
     char msg[200];
@@ -1022,8 +1073,10 @@ void attemptLiveConnect() {
              gLan.model().provider[0] ? gLan.model().provider : "unknown");
     setBody(msg);
   } else {
-    char msg[160];
-    snprintf(msg, sizeof(msg), "LAN connected, but server probe failed: %s\nOffline tools still work.", gLan.lastError());
+    const uint32_t retry = gNetBackoff.onFailure(millis());
+    char msg[200];
+    snprintf(msg, sizeof(msg), "LAN connected, but server probe failed: %s\nOffline tools still work. Retry in %us (Fn+2 now).",
+             gLan.lastError(), (unsigned)(retry / 1000U));
     setBody(msg);
   }
   updateLiveStatus();
@@ -1074,14 +1127,35 @@ void handleKeys() {
   if (!M5Cardputer.Keyboard.isChange() || !M5Cardputer.Keyboard.isPressed()) return;
   auto st = M5Cardputer.Keyboard.keysState();
 
-  if (st.fn && st.up) {
-    gUi.scrollBy(-1);
+  KeyFlags kf;
+  kf.fn = st.fn;
+  kf.ctrl = st.ctrl;
+  kf.esc = st.esc;
+  kf.backspace = st.backspace;
+  kf.del = st.del;
+  kf.up = st.up;
+  kf.down = st.down;
+  kf.left = st.left;
+  kf.right = st.right;
+  const KeyAction act = decodeKeyAction(kf);
+  if (act != KeyAction::None) {
+    if (act == KeyAction::ScrollTop) gUi.scroll = 0;
+    else if (act == KeyAction::ScrollBottom) gUi.scroll = gUi.maxScroll();
+    else if (act == KeyAction::ScrollUp) gUi.scrollBy(-1);
+    else if (act == KeyAction::ScrollDown) gUi.scrollBy(1);
+    else if (act == KeyAction::ClearInput) gUi.clearInput();
+    else if (act == KeyAction::DeleteWord) {
+      int n = (int)strlen(gUi.input);
+      while (n > 0 && gUi.input[n - 1] == ' ') --n;
+      while (n > 0 && gUi.input[n - 1] != ' ') --n;
+      gUi.input[n] = 0;
+    }
     gNeedDraw = true;
-    return;
+    if (act == KeyAction::ScrollTop || act == KeyAction::ScrollBottom ||
+        act == KeyAction::ScrollUp || act == KeyAction::ScrollDown) return;
   }
-  if (st.fn && st.down) {
-    gUi.scrollBy(1);
-    gNeedDraw = true;
+  if (st.fn && st.f8) {
+    setBody("Keys: Enter send, BtnA PTT, Esc stop/clear. Fn+up/down jump scroll, Fn+left/right line scroll, Fn+Backspace clear input, Ctrl+Backspace delete word. Fn+1/2 WiFi off/on, Fn+3 live/mock, Fn+4 modes, Fn+5 text-only, Fn+6 handoff, Fn+7 model check.");
     return;
   }
   if (st.fn && st.f1) {
@@ -1165,13 +1239,8 @@ void handleKeys() {
   }
   if (st.esc) {
     if (gRecording || M5Cardputer.Speaker.isPlaying()) {
-      M5Cardputer.Speaker.stop();
-      if (gRecording) {
-        M5Cardputer.Mic.end();
-        gRecording = false;
-        gPttChunkQueued = false;
-        gPttCompletedSamples = 0;
-      }
+      stopAudio();
+      gTurn.cancel(millis());
       setBody("Stopped.");
       return;
     }
@@ -1201,6 +1270,13 @@ void handleKeys() {
 
 void drawUi() {
   gCanvas.fillSprite(kBlack);
+  bool rowDirty[UiModel::kVisibleLines] = {false};
+  const char* visible[UiModel::kVisibleLines];
+  for (int row = 0; row < UiModel::kVisibleLines; ++row) visible[row] = gUi.visibleLine(row);
+  DirtyStats dstat;
+  gDisplayDirty.compare(visible, UiModel::kVisibleLines, rowDirty, &dstat);
+  gRenderRows += (uint32_t)dstat.changedRows;
+  gRenderSkippedRows += (uint32_t)dstat.unchangedRows;
 
   // Top status bar. Stale is never painted as live; model/host are actual reported values.
   gCanvas.fillRect(0, 0, kW, 16, kBar);
@@ -1236,12 +1312,12 @@ void drawUi() {
   gCanvas.drawString(battTxt, 200, 4);
 
   // Compact Pixel Bot / droid.
+  gCanvas.fillRect(0, 18, 56, 98, kBlack);
   CanvasDraw draw(gCanvas);
   const float t = millis() / 1000.0f;
   drawSamwise(draw, 4, 48, gUi.state, t, gPace, gBlink);
 
-  // Reply pane.
-  gCanvas.fillRect(56, 18, 182, 96, kBlack);
+  // Reply pane (incremental: only rows whose text changed are redrawn).
   gCanvas.drawRect(56, 18, 182, 96, kWhite);
   gCanvas.setTextColor(kWhite, kBlack);
   gCanvas.setTextSize(1);
@@ -1274,6 +1350,7 @@ void drawUi() {
   } else {
     snprintf(tag, sizeof(tag), "%s%s", modeName(gMode), gTextOnly ? " TXT" : "");
   }
+  gCanvas.fillRect(58, 20, 178, 12, kBlack);
   gCanvas.drawString(tag, 60, 21);
   if (gUi.maxScroll() > 0) {
     char sc[16];
@@ -1283,7 +1360,9 @@ void drawUi() {
   gCanvas.setTextSize(2);
   gCanvas.setTextColor(kWhite, kBlack);
   for (int row = 0; row < UiModel::kVisibleLines; ++row) {
-    gCanvas.drawString(gUi.visibleLine(row), 60, 34 + row * 16);
+    if (!rowDirty[row]) continue;
+    gCanvas.fillRect(57, 33 + row * 16, 180, 15, kBlack);
+    gCanvas.drawString(visible[row], 60, 34 + row * 16);
   }
   gCanvas.setTextSize(1);
 
@@ -1302,19 +1381,35 @@ void drawUi() {
   gCanvas.setTextSize(1);
 
   gCanvas.pushSprite(0, 0);
+  gLastFrameMs = millis();
 }
 
 void setupStorage() {
   SPI.begin(kSdSck, kSdMiso, kSdMosi, kSdCs);
+  bool mountOk = false;
+  int cardType = 0;
+  uint64_t total = 0;
+  uint64_t freeBytes = 0;
   if (SD.begin(kSdCs, SPI, 25000000)) {
-    const uint8_t type = SD.cardType();
-    if (type != CARD_NONE) {
-      // Never format the card. Only mount an existing filesystem.
-      gSdMounted = true;
-      gStoreReady = gStore.begin(&gSdFs, "/pocket");
-      if (gStoreReady) {
-        if (!SD.exists("/pocket/voice")) SD.mkdir("/pocket/voice");
-      }
+    cardType = (int)SD.cardType();
+    if (cardType != CARD_NONE) {
+      mountOk = true;
+      total = SD.totalBytes();
+      const uint64_t used = SD.usedBytes();
+      freeBytes = used <= total ? total - used : 0;
+    }
+  }
+  // Safe policy: never format; unusable or tiny/full cards fall back to RAM.
+  gStorageDecision = StorageGuard::choose(mountOk, cardType, total, freeBytes);
+  if (gStorageDecision.kind == StorageKind::Sd) {
+    gSdMounted = true;
+    gStoreReady = gStore.begin(&gSdFs, "/pocket");
+    if (gStoreReady) {
+      if (!SD.exists("/pocket/voice")) SD.mkdir("/pocket/voice");
+    }
+    if (!gStoreReady) {
+      gStorageDecision = {StorageKind::Ram, "index open failed", false};
+      gSdMounted = false;
     }
   }
   if (!gSdMounted) {
@@ -1365,7 +1460,7 @@ void setup() {
     snprintf(msg, sizeof(msg),
              "Offline/mock mode. Storage: %s. Type a question, or Fn+4 for Notes/Cards/Timer/Calc/Ref/Game/Queue. "
              "Set WiFi in pocket_config.h for live LAN. Config: Fn+3 live/mock, Fn+5 text-only, Fn+6 handoff.",
-             gSdMounted ? "microSD" : "RAM only");
+             gSdMounted ? "microSD" : (gStorageDecision.reason ? gStorageDecision.reason : "RAM only"));
     setBody(msg);
   }
   drawUi();
@@ -1418,12 +1513,13 @@ void loop() {
         gUi.state = DroidState::Offline;
         updateLiveStatus();
       }
-      if ((uint32_t)(millis() - gLastReconnectAttempt) >= 5000U) {
+      if (gNetBackoff.due(millis())) {
         gLastReconnectAttempt = millis();
+        gNetBackoff.onFailure(millis());
         WiFi.reconnect();
       }
     } else if (gLiveConfigured && WiFi.status() == WL_CONNECTED && !gLiveOnline) {
-      if ((uint32_t)(millis() - gLastReconnectAttempt) >= 5000U) {
+      if (gNetBackoff.due(millis())) {
         gLastReconnectAttempt = millis();
         attemptLiveConnect();
       }
@@ -1467,7 +1563,7 @@ void loop() {
     gNeedDraw = true;
   }
 
-  if (gNeedDraw) {
+  if (gNeedDraw && gDisplayDirty.due(now, 33)) {
     drawUi();
     gNeedDraw = false;
   }

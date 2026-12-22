@@ -57,6 +57,11 @@ set as `POCKET_API_BASE`; that is a deliberate configuration, not a TLS bypass.
 | `Fn+5` | Toggle text-only (no automatic TTS playback) |
 | `Fn+6` | Show shared-session handoff code (`join CODE` on another device, same profile) |
 | `Fn+7` | Read-only model/status check (no inference) |
+| `Fn+8` | Show keyboard/help summary |
+| `Fn+↑` / `Fn+↓` | Jump reply to top / bottom |
+| `Fn+←` / `Fn+→` | Scroll reply one line |
+| `Fn+Backspace` | Clear input line |
+| `Ctrl+Backspace` | Delete last word |
 | `Fn+;` / `Fn+.` | Scroll reply |
 | `Esc` | Stop mic/speaker if active; otherwise clear input and scroll |
 | `Backspace` | Edit input |

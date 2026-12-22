@@ -176,5 +176,75 @@ PASS  pick-up wake triggers
 PASS  pick-up debounced
 PASS  unavailable IMU produces no gestures
 PASS  unavailable IMU ignores shake
+PASS  backoff due initially
+PASS  first backoff delay 2s
+PASS  backoff waits before retry
+PASS  backoff due at deadline
+PASS  second backoff delay 4s
+PASS  third backoff delay 8s
+PASS  backoff capped at max 60s
+PASS  backoff resets after success
+PASS  turn gate idle
+PASS  turn gate begins
+PASS  second concurrent turn rejected
+PASS  turn elapsed tracked
+PASS  turn cancel
+PASS  cancel when not busy is ignored
+PASS  turn in flight before timeout
+PASS  turn times out at bound
+PASS  complete after timeout rejected
+PASS  turn completes with elapsed
+PASS  zero-byte capture rejected
+PASS  oversize capture rejected
+PASS  capture begins
+PASS  capture chunk fits
+PASS  double capture begin rejected
+PASS  capture overflow rejected not overrun
+PASS  capture ended
+PASS  audio release clears state
+PASS  empty playback rejected
+PASS  oversize playback rejected
+PASS  bounded playback accepted
+PASS  playback ended
+PASS  first display frame draws all rows
+PASS  identical frame skips all rows
+PASS  only changed row is dirty
+PASS  first paced frame due
+PASS  frame pacing blocks rapid redraw
+PASS  frame pacing allows next interval
+PASS  invalidate forces full redraw
+PASS  mount failure falls back to RAM
+PASS  no card type falls back
+PASS  tiny card falls back
+PASS  full card falls back
+PASS  valid card uses microSD
+PASS  path inside root allowed
+PASS  root path allowed
+PASS  path traversal rejected
+PASS  path outside root rejected
+PASS  prefix sibling path rejected
+PASS  overlong path rejected
+PASS  bounded write allowed
+PASS  empty write rejected
+PASS  oversize write rejected
+PASS  write past file cap rejected
+PASS  write past partition cap rejected
+PASS  bounded read allowed
+PASS  read larger than buffer rejected
+PASS  zero-size read rejected
+PASS  fn+up jumps to top
+PASS  fn+down jumps to bottom
+PASS  fn+backspace clears input
+PASS  ctrl+backspace deletes word
+PASS  fn+left scrolls up
+PASS  fn+right scrolls down
+PASS  unmapped key is none
+PASS  reference has connection recovery
+PASS  reference has storage safety
+PASS  reference has keyboard help
+PASS  offline store begins for bound tests
+PASS  long note truncated to bound
+PASS  long flashcard accepted truncated
+PASS  flashcard fields truncated to bounds
 
-176 passed, 0 failed
+246 passed, 0 failed

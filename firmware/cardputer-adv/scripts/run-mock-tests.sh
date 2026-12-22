@@ -11,6 +11,7 @@ g++ -std=c++17 -O0 -g -Wall -Wextra -I"$ROOT/include" \
   "$ROOT/src/offline_tools.cpp" \
   "$ROOT/src/lan_api.cpp" \
   "$ROOT/src/motion.cpp" \
+  "$ROOT/src/device_services.cpp" \
   "$ROOT/test/native/test_mock.cpp" \
   -o "$OUT/test_mock"
 "$OUT/test_mock" | tee "$OUT/RESULTS.txt"

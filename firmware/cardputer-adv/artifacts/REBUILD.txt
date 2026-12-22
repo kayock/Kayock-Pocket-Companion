@@ -5,5 +5,5 @@ flash_size: 8MB
 psram: disabled
 partitions: default_8MB.csv
 platform: espressif32@6.7.0
-built_at: 2026-12-22T01:50:51-07:00
-85aebc62cfbb57c7e5ef23ce5be363c7d070386603412424b5929850dbd17137  /home/kayock/Projects/pocket-samwise-adv-fw/artifacts/pocket-samwise-cardputer-adv.bin
+built_at: 2026-12-22T07:26:45-07:00
+4bda1b495bb887f8f2e57f48e37883fab4ef514a51fac08e96c30424a155537e  /home/kayock/Projects/pocket-samwise-adv-fw/artifacts/pocket-samwise-cardputer-adv.bin

@@ -11,10 +11,10 @@ compile only, does not flash).
 - Target: `env:cardputer-adv`, platform `espressif32@6.7.0`, board
   `esp32-s3-devkitc-1` (ESP32-S3, 8 MB flash, no PSRAM), Arduino framework
 - Result: **SUCCESS**
-- RAM (static data+BSS): **190,312 / 327,680 bytes (58.1%)**
-- Flash: **1,218,517 / 3,342,336 bytes (36.5%)**
-- Binary: `artifacts/pocket-samwise-cardputer-adv.bin` (1,218,880 bytes)
-- SHA-256: `85aebc62cfbb57c7e5ef23ce5be363c7d070386603412424b5929850dbd17137`
+- RAM (static data+BSS): **191,176 / 327,680 bytes (58.3%)**
+- Flash: **1,221,461 / 3,342,336 bytes (36.5%)**
+- Binary: `artifacts/pocket-samwise-cardputer-adv.bin` (1,221,824 bytes)
+- SHA-256: `4bda1b495bb887f8f2e57f48e37883fab4ef514a51fac08e96c30424a155537e`
 - ELF: `artifacts/pocket-samwise-cardputer-adv.elf` (~23 MB)
 - Rebuild record: `artifacts/REBUILD.txt`
 
@@ -39,7 +39,7 @@ or heap high-water measurement is claimed without hardware.
 
 Command: `./scripts/run-mock-tests.sh`
 
-- **176 passed, 0 failed** (`artifacts/mock-tests/RESULTS.txt`)
+- **246 passed, 0 failed** (`artifacts/mock-tests/RESULTS.txt`)
 - Coverage:
   - Original mock protocol/status/stale/reconnect/scroll tests retained
   - Offline store: bounded notes, persistence, delete, capacity rejection,
@@ -55,6 +55,12 @@ Command: `./scripts/run-mock-tests.sh`
     join/profile URL encoding/missing conversation, SSE done parser, multipart shape
   - Motion: disabled default, shake cancel/debounce/re-arm, tilt up/down,
     pick-up wake/debounce, unavailable IMU gating
+  - Device services (new): bounded reconnect backoff (2s→60s cap, reset on
+    success), single in-flight turn gate with timeout/cancel/complete,
+    audio capture/playback byte budgets and overflow rejection, reply-row
+    display diff + frame pacing, storage mount/size/full fallback and path/
+    write/read bounds, physical keyboard action map, reference library
+    recovery/storage/keys entries, note/card field truncation bounds
 
 ## Host simulator
 
@@ -78,5 +84,7 @@ Command: `./scripts/run-simulator.sh --build-only` then piped smoke commands.
 ## Known gaps
 
 See `docs/FIRMWARE-2.1.md`: bounded buffered audio (not true streaming),
-blocking HTTP calls, no IR transmit/receive implementation (G44 TX only, no RX),
-no embedded CA cert, no on-device LLM, no OTA, no RTC.
+HTTP calls remain synchronous inside the single bounded turn gate (UI freezes
+during a request; reconnect/retry and display updates are bounded), no IR
+transmit/receive implementation (G44 TX only, no RX), no embedded CA cert, no
+on-device LLM, no OTA, no RTC.

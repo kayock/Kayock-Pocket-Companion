@@ -1,4 +1,5 @@
 #include "clock.h"
+#include "device_services.h"
 #include "fixtures.h"
 #include "lan_api.h"
 #include "mock_portable.h"
@@ -379,6 +380,135 @@ static void testMotion() {
   expect(unavailable.update(100, 3, 0, 0) == MotionEvent::None, "unavailable IMU ignores shake");
 }
 
+
+static void testDeviceServices() {
+  // Backoff is bounded and resets on success.
+  RecoveryBackoff bo(2000, 60000);
+  expect(bo.due(0), "backoff due initially");
+  expect(bo.onFailure(1000) == 2000, "first backoff delay 2s");
+  expect(!bo.due(2999), "backoff waits before retry");
+  expect(bo.due(3000), "backoff due at deadline");
+  expect(bo.onFailure(3000) == 4000, "second backoff delay 4s");
+  expect(bo.onFailure(7000) == 8000, "third backoff delay 8s");
+  for (int i = 0; i < 10; ++i) bo.onFailure(100000);
+  expect(bo.delayMs() == 60000, "backoff capped at max 60s");
+  bo.onSuccess();
+  expect(bo.attempts() == 0 && bo.due(1), "backoff resets after success");
+
+  // Single in-flight turn guard + timeout + cancellation.
+  TurnGate gate(1000);
+  expect(!gate.busy() && gate.state() == TurnState::Idle, "turn gate idle");
+  expect(gate.begin(100), "turn gate begins");
+  expect(!gate.begin(150), "second concurrent turn rejected");
+  expect(gate.tick(600) == TurnState::InFlight && gate.elapsedMs(600) == 500, "turn elapsed tracked");
+  expect(gate.cancel(700) && gate.state() == TurnState::Cancelled, "turn cancel");
+  expect(!gate.cancel(800), "cancel when not busy is ignored");
+  gate.reset();
+  expect(gate.begin(1000) && gate.tick(1999) == TurnState::InFlight, "turn in flight before timeout");
+  expect(gate.tick(2000) == TurnState::TimedOut, "turn times out at bound");
+  expect(!gate.complete(2100), "complete after timeout rejected");
+  gate.reset();
+  expect(gate.begin(3000) && gate.complete(3500) && gate.state() == TurnState::Completed &&
+             gate.elapsedMs(4000) == 500, "turn completes with elapsed");
+
+  // Audio capture/playback accounting stays within fixed buffers.
+  AudioBudget ab(44 + 16000 * 2, 87000);
+  expect(!ab.beginCapture(0), "zero-byte capture rejected");
+  expect(!ab.beginCapture(44 + 16000 * 2 + 1), "oversize capture rejected");
+  expect(ab.beginCapture(1600), "capture begins");
+  expect(ab.addChunk(1600), "capture chunk fits");
+  expect(!ab.beginCapture(1600), "double capture begin rejected");
+  int added = 2;
+  while (ab.addChunk(3200) && added < 200) ++added;
+  expect(ab.captureRejected() > 0 && ab.captureBytes() <= ab.captureCap(), "capture overflow rejected not overrun");
+  ab.endCapture();
+  expect(!ab.capturing(), "capture ended");
+  ab.release();
+  expect(ab.captureBytes() == 0 && ab.captureChunks() == 0, "audio release clears state");
+  expect(!ab.beginPlayback(0), "empty playback rejected");
+  expect(!ab.beginPlayback(ab.playbackCap() + 1), "oversize playback rejected");
+  expect(ab.beginPlayback(4400) && ab.playing() && ab.playbackBytes() == 4400, "bounded playback accepted");
+  ab.endPlayback();
+  expect(!ab.playing(), "playback ended");
+
+  // Incremental display diff redraws only changed rows.
+  DisplayDirty dd;
+  const char* lines1[5] = {"one", "two", "three", "four", "five"};
+  bool mask[5] = {false};
+  DirtyStats st;
+  dd.compare(lines1, 5, mask, &st);
+  expect(st.fullRedraw && st.changedRows == 5, "first display frame draws all rows");
+  dd.compare(lines1, 5, mask, &st);
+  expect(!st.fullRedraw && st.changedRows == 0 && st.unchangedRows == 5, "identical frame skips all rows");
+  const char* lines2[5] = {"one", "TWO", "three", "four", "five"};
+  dd.compare(lines2, 5, mask, &st);
+  expect(st.changedRows == 1 && mask[1] && !mask[0] && !mask[2], "only changed row is dirty");
+  expect(dd.due(100, 33), "first paced frame due");
+  expect(!dd.due(120, 33), "frame pacing blocks rapid redraw");
+  expect(dd.due(133, 33), "frame pacing allows next interval");
+  dd.invalidate();
+  dd.compare(lines2, 5, mask, &st);
+  expect(st.fullRedraw && st.changedRows == 5, "invalidate forces full redraw");
+
+  // Storage policy: mount/type/size/full fallback to RAM; bounded paths/writes.
+  StorageDecision d0 = StorageGuard::choose(false, 2, 64ULL << 20, 32ULL << 20);
+  expect(d0.kind == StorageKind::Ram && strstr(d0.reason, "mount") != nullptr, "mount failure falls back to RAM");
+  expect(StorageGuard::choose(true, 0, 64ULL << 20, 32ULL << 20).kind == StorageKind::Ram, "no card type falls back");
+  expect(StorageGuard::choose(true, 3, 8ULL << 20, 4ULL << 20).kind == StorageKind::Ram, "tiny card falls back");
+  expect(StorageGuard::choose(true, 3, 64ULL << 20, 1024).kind == StorageKind::Ram, "full card falls back");
+  StorageDecision ok = StorageGuard::choose(true, 3, 64ULL << 20, 32ULL << 20);
+  expect(ok.kind == StorageKind::Sd && ok.allowed && strcmp(ok.reason, "ok") == 0, "valid card uses microSD");
+  expect(StorageGuard::pathAllowed("/pocket", "/pocket/notes.dat", 96), "path inside root allowed");
+  expect(StorageGuard::pathAllowed("/pocket", "/pocket", 96), "root path allowed");
+  expect(!StorageGuard::pathAllowed("/pocket", "/pocket/../etc/passwd", 96), "path traversal rejected");
+  expect(!StorageGuard::pathAllowed("/pocket", "/other/x", 96), "path outside root rejected");
+  expect(!StorageGuard::pathAllowed("/pocket", "/pocket2/x", 96), "prefix sibling path rejected");
+  expect(!StorageGuard::pathAllowed("/pocket", "/pocket/notes.dat", 8), "overlong path rejected");
+  expect(StorageGuard::writeAllowed(100, 1024, 32768), "bounded write allowed");
+  expect(!StorageGuard::writeAllowed(100, 0, 32768), "empty write rejected");
+  expect(!StorageGuard::writeAllowed(100, StorageGuard::kMaxWriteBytes + 1, 1U << 30), "oversize write rejected");
+  expect(!StorageGuard::writeAllowed(StorageGuard::kMaxFileBytes, 1, 1U << 30), "write past file cap rejected");
+  expect(!StorageGuard::writeAllowed(100, 1024, 512), "write past partition cap rejected");
+  expect(StorageGuard::readAllowed(100, 128), "bounded read allowed");
+  expect(!StorageGuard::readAllowed(200, 128), "read larger than buffer rejected");
+  expect(!StorageGuard::readAllowed(0, 128), "zero-size read rejected");
+
+  // Keyboard actions.
+  KeyFlags kf;
+  kf.fn = true; kf.up = true;
+  expect(decodeKeyAction(kf) == KeyAction::ScrollTop, "fn+up jumps to top");
+  kf = KeyFlags{}; kf.fn = true; kf.down = true;
+  expect(decodeKeyAction(kf) == KeyAction::ScrollBottom, "fn+down jumps to bottom");
+  kf = KeyFlags{}; kf.fn = true; kf.backspace = true;
+  expect(decodeKeyAction(kf) == KeyAction::ClearInput, "fn+backspace clears input");
+  kf = KeyFlags{}; kf.ctrl = true; kf.backspace = true;
+  expect(decodeKeyAction(kf) == KeyAction::DeleteWord, "ctrl+backspace deletes word");
+  kf = KeyFlags{}; kf.fn = true; kf.left = true;
+  expect(decodeKeyAction(kf) == KeyAction::ScrollUp, "fn+left scrolls up");
+  kf = KeyFlags{}; kf.fn = true; kf.right = true;
+  expect(decodeKeyAction(kf) == KeyAction::ScrollDown, "fn+right scrolls down");
+  kf = KeyFlags{};
+  expect(decodeKeyAction(kf) == KeyAction::None && strcmp(keyActionName(KeyAction::ClearInput), "clear_input") == 0,
+         "unmapped key is none");
+
+  // Offline library additions + bounded field truncation.
+  expect(referenceLookup("recovery") != nullptr, "reference has connection recovery");
+  expect(referenceLookup("storage") != nullptr, "reference has storage safety");
+  expect(referenceLookup("keys") != nullptr, "reference has keyboard help");
+  MemoryFileBackend fs;
+  OfflineStore store;
+  expect(store.begin(&fs, "/pocket"), "offline store begins for bound tests");
+  char big[400];
+  memset(big, 'A', sizeof(big) - 1);
+  big[sizeof(big) - 1] = 0;
+  expect(store.addNote(big, 1000) == 1 && strlen(store.notes()[0].text) == 240, "long note truncated to bound");
+  uint32_t cid = 0;
+  expect(store.addCard(big, big, big, 1000, &cid) == 1, "long flashcard accepted truncated");
+  const Flashcard* card = store.cards();
+  expect(strlen(card->front) == 80 && strlen(card->back) == 160 && strlen(card->subject) == 31,
+         "flashcard fields truncated to bounds");
+}
+
 int main() {
   FakeClock clock;
   MockOptions opts;
@@ -497,6 +627,7 @@ int main() {
   testOfflineTools();
   testLanApi();
   testMotion();
+  testDeviceServices();
 
   printf("\n%d passed, %d failed\n", gPasses, gFails);
   return gFails ? 1 : 0;

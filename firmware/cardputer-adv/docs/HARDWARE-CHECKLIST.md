@@ -6,7 +6,7 @@ This folder contains a **compile-tested + mock-verified** firmware for Ultra
 ## Build labels
 
 - Firmware: `compile-tested` (`env:cardputer-adv`, PlatformIO `espressif32@6.7.0`)
-- Portable modules/LAN/offline/motion: `mock-verified` (176 host tests)
+- Portable modules/LAN/offline/motion/services: `mock-verified` (246 host tests)
 - Device run: `untested`
 - Hardware flashing: **not done** in this pass
 
@@ -30,6 +30,10 @@ This folder contains a **compile-tested + mock-verified** firmware for Ultra
 - [ ] Mock path: type `status check`; verify reply and **ONLINE mock@local**
 - [ ] Mock PTT: hold `BtnA`; verify Listening state and fixture reply on release
 - [ ] Mock offline: `Fn+1` → STALE; `Fn+2` reconnect stays STALE during settle
+- [ ] Disconnect Wi-Fi and watch reconnect backoff (2s → 4s → …); `Fn+2` retries immediately
+- [ ] Fn+8 shows key help; Fn+up/down jump scroll; Fn+left/right scroll one line; Fn+Backspace clears input; Ctrl+Backspace deletes a word
+- [ ] Press Esc during a turn/PTT/TTS playback: state stops and says "Stopped."; second Enter while busy is rejected
+- [ ] Display: confirm reply rows update without flicker and long replies scroll smoothly (incremental row redraw, ≥33 ms pacing)
 - [ ] Verify `Fn+4` cycles Chat → Notes → Cards → Timer → Calc → Ref → Game → Queue
 - [ ] Notes: add/list/delete; verify persisted to microSD if inserted, otherwise `[RAM]` shown
 - [ ] Cards: add/list/reveal/review/import/export; verify persistence after reset
@@ -58,6 +62,10 @@ This folder contains a **compile-tested + mock-verified** firmware for Ultra
 
 - [ ] microSD mounts on existing filesystem only; verify pins G12/G14/G40/G39
       and card power; firmware never formats
+- [ ] With no card: boot shows RAM fallback reason; Notes/Cards work in RAM;
+      with a tiny/full card: same RAM fallback (never formats)
+- [ ] Remove card mid-session: writes fail visibly, no crash; reboot recovers
+      `.tmp` files and RAM fallback
 - [ ] Do **not** assume 128 GB card compatibility; confirm filesystem (FAT/exFAT)
       and capacity first; test bounded `/pocket` files and recovery from interrupted write
 - [ ] Verify atomic `.tmp` recovery by power-cut simulation after a file edit
@@ -83,3 +91,26 @@ see `FIRMWARE-2.1.md` for the blocker and verified references.
 - Paid cloud APIs
 - LoRa caps
 - IR receiving without extra hardware
+
+
+## First-boot checklist (one combined pass, after flashing is approved)
+
+1. [ ] Confirm stock backup exists and firmware source/hash match
+   `artifacts/REBUILD.txt` (`4bda1b495bb887f8f2e57f48e37883fab4ef514a51fac08e96c30424a155537e`).
+2. [ ] Boot offline: top bar shows `ONLINE mock@local`, battery %, Wi-Fi dot,
+   storage source (`microSD` or RAM fallback reason).
+3. [ ] Keyboard: type, Backspace, Enter, Fn+8 help, Fn+up/down/left/right scroll,
+   Fn+Backspace clear, Ctrl+Backspace delete word.
+4. [ ] Offline tools: Notes add/list/delete; Cards add/reveal/review/import/export;
+   Timer; Calc/units; Ref (`recovery`, `storage`, `keys`); Game; Queue list.
+5. [ ] PTT mock: hold BtnA, release; verify Listening → reply; Esc stops.
+6. [ ] Insert tested FAT/exFAT microSD: reboot, verify persistence after reset;
+   power-cut during a note edit, reboot, verify `.tmp` recovery.
+7. [ ] Configure Wi-Fi + HTTPS CA + base URL: verify `Fn+2` connect, model shows
+   `als-bryce-q4km@Portable`, typed chat, PTT → STT → reply → TTS, Fn+5 text-only.
+8. [ ] Disconnect Wi-Fi: verify STALE and bounded backoff; reconnect resets.
+   Stop server: verify errors are explicit, no duplicate turn, PTT queued and
+   `Queue → sync` succeeds after recovery.
+9. [ ] Fn+6 handoff code and `join CODE` on another same-profile client.
+10. [ ] Record heap high-water, battery, audio timing, and any failures for the
+    next firmware pass. Do not enable motion flags until axes are confirmed.

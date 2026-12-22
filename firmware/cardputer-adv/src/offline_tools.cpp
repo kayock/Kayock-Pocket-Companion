@@ -1093,6 +1093,9 @@ static const ReferenceItem kReference[] = {
     {"units", "Unit conversions", "Use the calculator mode with unit syntax: 10 km to mi, 72 f to c, 500 ml to cup."},
     {"cable", "Cable test", "Label both ends. Test one change at a time. Record what worked and what did not."},
     {"timer", "Kitchen timer", "Use timer start <seconds> (or 5m / 2h). Stop with timer stop."},
+    {"recovery", "Connection recovery", "Firmware retries with bounded backoff (2s up to 60s). Fn+2 retries now. Fn+3 toggles live/mock. Stale status is never shown as live."},
+    {"storage", "Storage safety", "Only an existing microSD filesystem is mounted. Tiny or full cards fall back to RAM. Writes are bounded and atomic; the card is never formatted."},
+    {"keys", "Keyboard help", "Enter sends, BtnA is PTT, Esc stops/closes. Fn+up/down jump scroll, Fn+left/right scroll one line, Fn+Backspace clears input, Fn+8 shows help."},
 };
 int referenceCount() { return (int)(sizeof(kReference) / sizeof(kReference[0])); }
 const ReferenceItem* referenceAt(int index) {
