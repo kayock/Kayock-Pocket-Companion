@@ -1,0 +1,194 @@
+# Kayock Pocket Companion — portable configuration template
+# Copy to data/config.yaml, or let deploy/install.sh create it for you.
+#
+# This template contains NO lab addresses, personal names, voices or Bridge
+# credentials. The Setup wizard at https://<your-server>:7475/setup discovers
+# local Ollama / llama.cpp services and writes your choices into data/config.yaml.
+#
+# Deployment modes:
+#   standalone = single computer; localhost inference is allowed.
+#   lan        = separate server and model host; localhost inference is blocked.
+#
+# To keep the Station remote-LAN-only lab policy, use config.lab.example.yaml.
+
+host: "0.0.0.0"
+port: 7474
+tls_port: 7475
+public_name: "Pocket Companion"
+
+# Set these to the addresses clients use to reach this server (LAN IP or name).
+lan_http: "http://127.0.0.1:7474"
+lan_https: "https://127.0.0.1:7475"
+
+deployment:
+  mode: "standalone"
+  allow_local_inference: true
+  profile: "standalone"
+
+setup:
+  completed: false
+  mode: ""
+  wizard_version: "2.2"
+
+auth:
+  admin_token: ""
+  require_token_for_chat: false
+
+intelligence:
+  profile: "smart"
+  profiles: {}
+
+# Lab readiness is only for a multi-machine lab with Fleet Monitor hosts.
+# It is off by default for portable installs.
+lab:
+  enabled: false
+  machines: []
+
+providers:
+  ollama:
+    # Empty until Setup selects an Ollama server.
+    base_url: ""
+    default_model: ""
+    skip_models: []
+    embed_model: ""
+    keep_alive: "5m"
+    num_ctx: 2048
+    max_history_messages: 6
+    max_context_chars: 6000
+    keepalive_interval_sec: 240
+    think: false
+    num_gpu: 0
+    num_thread: 6
+    max_concurrent: 1
+    max_queue: 2
+    queue_timeout_sec: 20
+    connect_timeout_sec: 5
+    first_token_timeout_sec: 45
+    stream_inactivity_timeout_sec: 45
+    total_timeout_sec: 120
+    require_remote: false
+  llama_cpp:
+    # OpenAI-compatible llama.cpp server. Empty until Setup selects one.
+    base_url: ""
+    default_model: ""
+    display_name: ""
+    require_remote: false
+    max_context_chars: 6000
+    max_history_messages: 6
+    max_tokens: 260
+    temperature: 0.6
+    connect_timeout_sec: 5
+    first_token_timeout_sec: 45
+    stream_inactivity_timeout_sec: 45
+    total_timeout_sec: 120
+    max_concurrent: 1
+    max_queue: 2
+    queue_timeout_sec: 20
+  als:
+    base_url: ""
+    enabled: false
+    token: ""
+  kayock_voice:
+    # Optional TTS (Kayock Voice or compatible /speak service).
+    base_url: ""
+    fallback_base_url: ""
+    speak_path: "/speak"
+    health_path: "/v2/health"
+    fallback_health_path: "/health"
+    default_voice: ""
+    default_speed: 1.0
+    voices_url: ""
+    portable_speak_url: ""
+    verify_tls: true
+    require_remote: false
+  speech_adapter:
+    base_url: ""
+    enabled: false
+  stt:
+    # Optional local/LAN speech-to-text worker.
+    base_url: ""
+    transcribe_path: "/v1/audio/transcriptions"
+    health_path: "/health"
+    timeout_sec: 60
+    max_upload_bytes: 26214400
+    token_env: "KPC_STT_WORKER_TOKEN"
+    require_remote: false
+  samwise_mcp:
+    base_url: ""
+    enabled: false
+    bearer_token: ""
+    allow_memory_writes: false
+  samwise_memory:
+    base_url: ""
+    enabled: false
+  embeddings:
+    enabled: false
+    base_url: ""
+    model: ""
+    timeout_sec: 12.0
+    max_docs: 5000
+    batch_size: 32
+  qdrant:
+    base_url: ""
+    enabled: false
+    collection: "pocket_companion_memory"
+    inject_on_chat: true
+    vector_size: 768
+
+# Optional Samwise Bridge controls. Set the token with the environment
+# variable KPC_SAMWISE_BRIDGE_TOKEN; never commit a real token.
+samwise_bridge:
+  token: ""
+  token_env: "KPC_SAMWISE_BRIDGE_TOKEN"
+  tab_ttl_seconds: 12.0
+  max_text_chars: 2000
+  message_ttl_seconds: 120.0
+
+# Optional vision/OCR. Disabled by default; text-only chat works without it.
+vision:
+  enabled: false
+  transport: "portable_ssh"
+  ssh_host: ""
+  worker_path: "~/pocket-vision-worker.py"
+  base_url: ""
+  max_concurrent: 1
+  max_queue: 2
+  queue_timeout_sec: 45
+  timeout_sec: 165
+  max_image_bytes: 8388608
+  observation_ttl_sec: 1800
+
+cors:
+  allow_origins: []
+
+companion:
+  name: "Pocket"
+  timezone: ""
+  personality: "warm, curious, concise, playful without being childish"
+  device_sync: true
+  morning_briefing_hour: 7
+  spontaneous_greetings: true
+  spontaneous_minutes: 8
+  quiet_hours_start: 22
+  quiet_hours_end: 7
+  wake_phrase: "Hey Pocket"
+  presence_greetings: true
+  show_subtitles_default: true
+
+tools:
+  # Offline internet mode is intentional, not a failure. Enable only if wanted.
+  internet_enabled: false
+  weather_location: ""
+
+animation:
+  default_quality: "high"
+  default_brightness: 0.85
+  burn_in_shift_px: 6
+  burn_in_interval_sec: 120
+
+privacy:
+  save_mic_audio: false
+  save_camera_frames: false
+  save_screen_frames: false
+  save_ocr_text: false
+  retention_days: 30

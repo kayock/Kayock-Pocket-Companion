@@ -1,0 +1,188 @@
+# Kayock Pocket Companion — Station lab configuration example
+# This keeps the explicit remote-LAN-only lab policy, Bryce ALS Q4_K_M default
+# and Station lab service addresses. It is NOT a portable default.
+# For other installations use config.portable.example.yaml / config.example.yaml.
+
+host: "0.0.0.0"
+port: 7474
+tls_port: 7475
+public_name: "Kayock Pocket Companion"
+
+lan_http: "http://127.0.0.1:7474"
+lan_https: "https://127.0.0.1:7475"
+
+auth:
+  admin_token: ""
+  require_token_for_chat: false
+
+intelligence:
+  # quick | smart | deep
+  profile: "smart"
+  profiles: {}
+
+lab:
+  # Read-only lab readiness. Uses these configured Fleet Monitor hosts only
+  # (GET /metrics); no network scan, model load, or job change.
+  enabled: true
+  timeout_sec: 4.0
+  stale_after_seconds: 30.0
+  busy_cpu_percent: 85.0
+  busy_gpu_percent: 85.0
+  busy_memory_percent: 90.0
+  check_vision_worker: true
+  # All four machines use the same readiness checks. Station is blocked only for
+  # Ultra inference jobs; non-inference jobs need a verified worker and capacity.
+  # Optional read-only Comic Reader job status URL per machine. Use only an
+  # existing route that lists tracked jobs (stale/missing status stays unknown).
+  # Portable defaults to the live Comic Reader endpoint on port 8781:
+  # http://10.0.0.45:8781/api/jobs/status (also reachable from Station via
+  # http://192.168.50.2:8781/api/jobs/status). It reads observed_at and
+  # max_age_seconds; worker readiness stays separate from tracked activity.
+  # machines: []
+
+providers:
+  ollama:
+    # Remote Portable Ollama (CPU-only chat; no Station model loads)
+    base_url: "http://10.0.0.45:11434"
+    default_model: "qwen3.5:4b"
+    # Known incompatible weights — keep skipped everywhere
+    skip_models: ["als-bryce-q4km:latest"]
+    embed_model: "nomic-embed-text:v1.5"
+    keep_alive: "5m"
+    num_ctx: 2048
+    max_history_messages: 6
+    max_context_chars: 6000
+    keepalive_interval_sec: 240
+    think: false
+    num_gpu: 0
+    num_thread: 6
+    max_concurrent: 1
+    max_queue: 2
+    queue_timeout_sec: 20
+    connect_timeout_sec: 5
+    first_token_timeout_sec: 45
+    stream_inactivity_timeout_sec: 45
+    total_timeout_sec: 120
+    require_remote: true
+  llama_cpp:
+    # Default conversation model: Portable Bryce ALS Q4_K_M (existing llama.cpp
+    # service on :11435, OpenAI-compatible /v1/chat/completions). Remote LAN only.
+    base_url: "http://10.0.0.45:11435"
+    default_model: "als-bryce-q4km"
+    display_name: "Bryce ALS Q4_K_M"
+    require_remote: true
+    max_context_chars: 6000
+    max_history_messages: 6
+    max_tokens: 260
+    temperature: 0.6
+    connect_timeout_sec: 5
+    first_token_timeout_sec: 45
+    stream_inactivity_timeout_sec: 45
+    total_timeout_sec: 120
+    max_context_chars: 6000
+    max_history_messages: 6
+    max_tokens: 260
+    temperature: 0.6
+    max_concurrent: 1
+    max_queue: 2
+    queue_timeout_sec: 20
+  als:
+    # Disabled: no Station/local inference. Remote-only embeddings never infer on Station.
+    base_url: ""
+    enabled: false
+    token: ""
+  kayock_voice:
+    # Remote Portable TTS (Kokoro/RVC); no Station-local TTS.
+    base_url: "https://10.0.0.45:8766"
+    fallback_base_url: ""
+    speak_path: "/speak"
+    health_path: "/v2/health"
+    fallback_health_path: "/health"
+    default_voice: "am_onyx"
+    default_speed: 1.0
+    voices_url: "http://10.0.0.45:8768/v1/voices"
+    portable_speak_url: "https://10.0.0.45:8766/speak"
+    verify_tls: false
+  speech_adapter:
+    base_url: ""
+    enabled: false
+  stt:
+    # Remote Portable worker; token comes from KPC_STT_WORKER_TOKEN (existing worker token).
+    base_url: "http://10.0.0.45:8780"
+    transcribe_path: "/v1/audio/transcriptions"
+    health_path: "/health"
+    timeout_sec: 60
+    max_upload_bytes: 26214400
+    token_env: "KPC_STT_WORKER_TOKEN"
+  samwise_mcp:
+    # Enable only when Windows/Station MCP bridge is verified live
+    base_url: ""
+    enabled: false
+    bearer_token: ""
+    allow_memory_writes: false
+  # Optional embeddings / semantic recall: remote LAN only. Never falls back to
+  # Station/localhost inference. Disabled by default.
+  samwise_memory:
+    base_url: ""
+    enabled: false
+  qdrant:
+    base_url: "http://10.0.0.45:6333"
+    enabled: false
+    collection: "pocket_companion_memory"
+    inject_on_chat: true
+    vector_size: 768
+
+# Private Bridge -> Pocket Samwise controls. Set token via KPC_SAMWISE_BRIDGE_TOKEN.
+# Private Bridge -> Pocket Samwise controls. Set token via KPC_SAMWISE_BRIDGE_TOKEN
+# (environment-only secrets are never written to config.yaml).
+samwise_bridge:
+  token: ""
+  token_env: "KPC_SAMWISE_BRIDGE_TOKEN"
+  tab_ttl_seconds: 12.0
+  max_text_chars: 2000
+  # Final transcript text sent by a paired tab expires after this many seconds.
+  message_ttl_seconds: 120.0
+vision:
+  enabled: true
+  transport: portable_ssh
+  ssh_host: "kayock@10.0.0.45"
+  worker_path: "~/pocket-vision-worker.py"
+  max_concurrent: 1
+  max_queue: 2
+  queue_timeout_sec: 45
+  timeout_sec: 165
+  max_image_bytes: 8388608
+  observation_ttl_sec: 1800
+
+# Same-origin by default. Add explicit origins only if you intentionally allow
+# cross-origin browser access; wildcard plus unauthenticated admin is not implicit.
+cors:
+  allow_origins: []
+
+companion:
+  name: "Pocket"
+  # IANA timezone used for reminders, date/time context and DST handling.
+  timezone: "America/Denver"
+  personality: "warm, curious, concise, playful without being childish"
+  device_sync: true
+  morning_briefing_hour: 7
+  spontaneous_greetings: true
+  spontaneous_minutes: 8
+  quiet_hours_start: 22
+  quiet_hours_end: 7
+  wake_phrase: "Hey Samwise"
+  presence_greetings: true
+  show_subtitles_default: true
+
+animation:
+  default_quality: "high"
+  default_brightness: 0.85
+  burn_in_shift_px: 6
+  burn_in_interval_sec: 120
+
+privacy:
+  save_mic_audio: false
+  save_camera_frames: false
+  save_screen_frames: false
+  save_ocr_text: false
+  retention_days: 30

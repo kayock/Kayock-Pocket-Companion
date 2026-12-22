@@ -10,8 +10,8 @@ android {
         applicationId = "com.kayock.pocketcompanion"
         minSdk = 26
         targetSdk = 34
-        versionCode = 20100
-        versionName = "2.1.0-rc1"
+        versionCode = 20200
+        versionName = "2.2.0-rc1"
     }
 
     // Development/release signing is supplied only through environment variables so

@@ -1,15 +1,27 @@
 # Kayock Pocket Companion
 
-**v2.1.0 Ultra** — local-first animated AI companion for iPhone, Android, tablets, Cardputer ADV, and desktop browsers.
+**v2.2.0-rc1 Easy Install Edition (development candidate)** — local-first animated AI companion for iPhone, Android, tablets, Cardputer ADV, and desktop browsers.
 
 Inspired by LOOI, EMO, and Stack-chan — **no robotic hardware required**. Mount a phone on a magnetic charging stand and it becomes the companion.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-6be6dd.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-2.1.0-85a7ff.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-2.2.0--rc1-85a7ff.svg)](CHANGELOG.md)
 
 **Product homepage:** [GitHub Pages](https://kayock.github.io/Kayock-Pocket-Companion/) · **Pocket HTTPS:** `https://<STATION_LAN>:7475/` · **Production:** `https://10.0.0.202:7475/`
 
 > **Release scope:** v2.1.0 is the production release, promoted on 2026-12-22 after the v2.1.0-rc1 preview passed owner verification. Automated tests, preview/emulator checks and migration/rollback rehearsals pass. **Physical Android/Cardputer tests, real camera/gesture/voice hardware measurements and a machine reboot were not done.** See [docs/PHASE_2.1_RESULTS.md](docs/PHASE_2.1_RESULTS.md), [docs/RELEASE_ROLLBACK_2.1.md](docs/RELEASE_ROLLBACK_2.1.md) and [docs/PHYSICAL_TEST_CHECKLIST_2.1.md](docs/PHYSICAL_TEST_CHECKLIST_2.1.md).
+
+## New in 2.2 — Easy Install Edition (candidate)
+
+Pocket no longer assumes the Kayock lab. A fresh install gets a generic config, a guided `/setup` wizard and a status dashboard:
+
+- **First-run setup:** detects CPU/RAM/GPU, recommends practical model sizes, discovers local or LAN Ollama and OpenAI-compatible llama.cpp services, lists real model catalogs, and lets you select an existing model. Choose **Single computer** (local inference allowed) or **Distributed LAN** (remote-only policy).
+- **Optional voice/vision:** text-only chat works without TTS, STT, vision or internet. Every capability is labeled **ready**, **not configured**, **unavailable**, or **intentionally disabled**. Offline internet mode is intentional.
+- **Portable installer:** `deploy/install.sh` (Linux), `deploy/install_windows.ps1`, Docker/Compose files, `scripts/diagnose.py`, verified certificate setup, env overrides.
+- **Clients:** Android first-run Settings prompt, clearer TLS/timeout/connection errors, generic placeholder URL, no TLS bypass. Phone/tablet instructions in [docs/GETTING_STARTED_2.2.md](docs/GETTING_STARTED_2.2.md).
+- **Existing lab installs preserved:** [config.lab.example.yaml](config.lab.example.yaml) keeps Station remote-LAN-only policy, Bryce default and lab endpoints. Production `:7475` stays on v2.1.0 while 2.2 is tested on preview `:7476`.
+
+Start here: [Getting Started 2.2](docs/GETTING_STARTED_2.2.md) · [Setup reference](docs/SETUP_2.2.md) · [Compatibility matrix](docs/COMPATIBILITY_MATRIX_2.2.md) · [Troubleshooting 2.2](docs/TROUBLESHOOTING_2.2.md) · [Prompt for Tim's AI](docs/TIM_PROMPT_2.2.md) · [Verification 2.2](docs/VERIFICATION_2.2.md) · [Release notes 2.2.0-rc1](docs/RELEASE_NOTES_2.2.0-rc1.md) · [Rollback 2.2](docs/ROLLBACK_2.2.md).
 
 ## Screenshots (synthetic test data)
 
@@ -200,6 +212,13 @@ Release evidence: [docs/PHASE_2.1_RESULTS.md](docs/PHASE_2.1_RESULTS.md), [docs/
 | [RELEASE_NOTES_2.1.0.md](docs/RELEASE_NOTES_2.1.0.md) | v2.1.0 release notes and checksums |
 | [ANDROID_INSTALL_2.1.md](docs/ANDROID_INSTALL_2.1.md) | Android install and TLS guide |
 | [CARDPUTER_FIRST_BOOT_2.1.md](docs/CARDPUTER_FIRST_BOOT_2.1.md) | Cardputer ADV first-boot package |
+| [GETTING_STARTED_2.2.md](docs/GETTING_STARTED_2.2.md) | Portable first-run guide |
+| [SETUP_2.2.md](docs/SETUP_2.2.md) | 2.2 setup and configuration |
+| [COMPATIBILITY_MATRIX_2.2.md](docs/COMPATIBILITY_MATRIX_2.2.md) | 2.2 compatibility |
+| [TROUBLESHOOTING_2.2.md](docs/TROUBLESHOOTING_2.2.md) | 2.2 troubleshooting |
+| [TIM_PROMPT_2.2.md](docs/TIM_PROMPT_2.2.md) | Ready-to-copy AI install prompt |
+| [VERIFICATION_2.2.md](docs/VERIFICATION_2.2.md) | 2.2 verified vs simulated |
+| [ROLLBACK_2.2.md](docs/ROLLBACK_2.2.md) | 2.2 preview rollout/rollback |
 | [ROADMAP_2.2.md](docs/ROADMAP_2.2.md) | Next-phase roadmap |
 | [DEPLOY_ROLLBACK_2.0.0.md](docs/DEPLOY_ROLLBACK_2.0.0.md) | Earlier Ultra deploy history and rollback |
 | [BOOT_PERSISTENCE_2.0.0.md](docs/BOOT_PERSISTENCE_2.0.0.md) | Service dependencies, restart/boot recovery |

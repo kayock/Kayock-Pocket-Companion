@@ -12,6 +12,8 @@ from urllib.parse import urlparse
 
 import httpx
 
+from .config import local_inference_allowed
+
 log = logging.getLogger("kpc.providers")
 
 
@@ -28,12 +30,23 @@ def _host_of(url: str) -> str:
 
 def friendly_host(url: str) -> str:
     host = _host_of(url)
+    if host in ("127.0.0.1", "localhost", "::1"):
+        return "this computer"
+    # Lab host labels are kept for the existing deployment only when the URL
+    # actually points at those private hosts; other networks show the real host.
     return {
         "10.0.0.45": "Portable",
         "10.0.0.104": "Windows",
         "10.0.0.157": "Future Netbook",
         "10.0.0.202": "Station",
-    }.get(host, host or "remote LAN")
+    }.get(host, host or "remote")
+
+
+def _local_blocked(cfg: dict | None, provider_key: str) -> bool:
+    """True when a localhost endpoint must be rejected for this provider."""
+    # Remote-only/LAN policy (the default when deployment is missing) blocks all
+    # localhost endpoints. Only an explicit single-computer deployment allows them.
+    return not local_inference_allowed(cfg)
 
 
 def ollama_base(cfg: dict) -> str:
@@ -109,11 +122,11 @@ def is_local_inference_url(url: str, cfg: dict | None = None) -> bool:
 
 def assert_remote_inference_url(url: str, cfg: dict | None = None, feature: str = "inference") -> str:
     if not url:
-        raise RuntimeError(f"No remote LAN endpoint configured for {feature}.")
-    if is_local_inference_url(url, cfg):
+        raise RuntimeError(f"No model endpoint configured for {feature}. Open Setup to connect one.")
+    if is_local_inference_url(url, cfg) and not local_inference_allowed(cfg):
         raise LocalInferenceBlocked(
-            f"Station inference is disabled for Ultra: {feature} URL {url} points at "
-            "Station/localhost. Configure a remote LAN model server instead."
+            f"Local inference is not enabled for this deployment: {feature} URL {url} points at "
+            "this computer. Choose single-computer mode in Setup or configure a remote LAN model server."
         )
     return url
 
@@ -150,16 +163,18 @@ async def probe_ollama(cfg: dict) -> ProviderStatus:
     oc = (cfg.get("providers") or {}).get("ollama", {}) or {}
     base = (oc.get("base_url") or "").rstrip("/")
     if not base:
-        st.detail = "not configured — set providers.ollama.base_url to a LAN model server"
+        st.state = "optional"
+        st.detail = "not configured (optional) — connect Ollama in Setup"
+        st.action = "Open Setup to discover a local or LAN Ollama server"
         return st
-    if oc.get("require_remote", True) and is_local_inference_url(base, cfg):
+    if is_local_inference_url(base, cfg) and _local_blocked(cfg, "ollama"):
         st.ok = False
         st.state = "disabled"
         st.detail = (
-            "Station inference disabled for Ultra — providers.ollama.base_url points at "
-            "Station/localhost; no " + str(friendly_host(base)) + " model loads are allowed."
+            "Local inference is disabled in LAN/remote-only mode — providers.ollama.base_url "
+            "points at this computer."
         )
-        st.action = "Point providers.ollama.base_url at a remote LAN model server (e.g. http://10.0.0.45:11434)"
+        st.action = "Choose single-computer mode in Setup, or point providers.ollama.base_url at a remote LAN model server"
         st.extra = {"base_url": base, "remote": False, "blocked_local": True}
         return st
     t0 = time.perf_counter()
@@ -236,13 +251,13 @@ async def probe_llama_cpp(cfg: dict) -> ProviderStatus:
     display_name = str(lc.get("display_name") or default_model or "llama.cpp")
     if not base:
         st.state = "optional"
-        st.detail = "not configured (optional) — no Station fallback"
-        st.action = "Leave empty unless a verified remote LAN OpenAI-compatible model server is configured"
+        st.detail = "not configured (optional) — connect Ollama or llama.cpp in Setup"
+        st.action = "Open Setup to discover and select a local model server"
         return st
-    if is_local_inference_url(base, cfg):
+    if is_local_inference_url(base, cfg) and _local_blocked(cfg, "llama_cpp"):
         st.state = "disabled"
-        st.detail = "Station inference disabled for Ultra — providers.llama_cpp.base_url points at Station/localhost"
-        st.action = "Leave empty or set a verified remote LAN OpenAI-compatible URL"
+        st.detail = "Local inference is disabled in LAN/remote-only mode — providers.llama_cpp.base_url points at this computer"
+        st.action = "Choose single-computer mode in Setup, or set a remote LAN OpenAI-compatible URL"
         st.extra = {"base_url": base, "remote": False, "blocked_local": True}
         return st
     t0 = time.perf_counter()
@@ -323,7 +338,9 @@ async def probe_kayock_voice(cfg: dict) -> ProviderStatus:
     primary = (vc.get("base_url") or "").rstrip("/")
     fallback = (vc.get("fallback_base_url") or "").rstrip("/")
     if not primary and not fallback:
-        st.detail = "not configured"
+        st.state = "optional"
+        st.detail = "not configured (optional) — text-only chat works without voice"
+        st.action = "Optional: connect a local or LAN TTS service in Setup"
         return st
     candidates: list[tuple[str, str]] = []
     for base, path in (
@@ -332,15 +349,15 @@ async def probe_kayock_voice(cfg: dict) -> ProviderStatus:
     ):
         if not base:
             continue
-        if is_local_inference_url(base, cfg):
+        if is_local_inference_url(base, cfg) and not local_inference_allowed(cfg):
             log.warning("Ignoring Station-local voice endpoint for Ultra: %s", base)
             continue
         candidates.append((base, path))
     if not candidates:
         st.ok = False
         st.state = "disabled"
-        st.detail = "Station inference disabled for Ultra — voice endpoints point at Station/localhost"
-        st.action = "Set providers.kayock_voice.base_url to a remote LAN TTS server"
+        st.detail = "Local inference is disabled in LAN/remote-only mode — voice endpoint points at this computer"
+        st.action = "Choose single-computer mode in Setup, or set providers.kayock_voice.base_url to a remote LAN TTS server"
         st.extra = {"remote": False, "blocked_local": True}
         return st
     t0 = time.perf_counter()
@@ -477,13 +494,14 @@ async def probe_stt(cfg: dict) -> ProviderStatus:
     base = (stt.get("base_url") or "").rstrip("/")
     if not base:
         st.state = "optional"
-        st.detail = "not configured — Classic Web Speech remains available"
+        st.detail = "not configured — text-only chat works; browser speech remains available where supported"
+        st.action = "Optional: connect a local STT service in Setup"
         return st
-    if is_local_inference_url(base, cfg):
+    if is_local_inference_url(base, cfg) and _local_blocked(cfg, "stt"):
         st.ok = False
         st.state = "disabled"
-        st.detail = "Station inference disabled for Ultra — providers.stt.base_url points at Station/localhost"
-        st.action = "Set providers.stt.base_url to a remote LAN STT worker"
+        st.detail = "Local inference is disabled in LAN/remote-only mode — providers.stt.base_url points at this computer"
+        st.action = "Choose single-computer mode in Setup, or set a remote LAN STT worker"
         st.extra = {"base_url": base, "remote": False, "blocked_local": True}
         return st
     health_path = stt.get("health_path") or "/health"
@@ -734,10 +752,10 @@ async def stt_path_health(cfg: dict) -> dict[str, Any]:
         "steps": {},
     }
     if not base:
-        out["detail"] = "No remote LAN STT endpoint configured (Station inference disabled)."
+        out["detail"] = "No STT endpoint configured. Text-only chat works normally."
         return out
-    if is_local_inference_url(base, cfg):
-        out["detail"] = "Station inference disabled for Ultra — STT base points at Station/localhost."
+    if is_local_inference_url(base, cfg) and not local_inference_allowed(cfg):
+        out["detail"] = "Local inference is disabled in LAN/remote-only mode — STT base points at this computer."
         return out
     health_path = stt.get("health_path") or "/health"
     headers = _stt_headers(cfg)
@@ -820,7 +838,7 @@ async def transcribe_wav(
     ):
         if not candidate or candidate in bases:
             continue
-        if is_local_inference_url(candidate, cfg):
+        if is_local_inference_url(candidate, cfg) and not local_inference_allowed(cfg):
             log.warning("Ignoring Station-local STT endpoint for Ultra: %s", candidate)
             continue
         bases.append(candidate)
@@ -939,14 +957,14 @@ async def speak_wav(cfg: dict, text: str, voice: str | None = None, speed: float
     ):
         if not base or base in candidates:
             continue
-        if is_local_inference_url(base, cfg):
+        if is_local_inference_url(base, cfg) and not local_inference_allowed(cfg):
             log.warning("Ignoring Station-local TTS endpoint for Ultra: %s", base)
             continue
         candidates.append(f"{base}{path}")
     portable = (vc.get("portable_speak_url") or "").strip()
     if portable:
         pbase = _host_of(portable)
-        if pbase and not is_local_inference_url(portable, cfg):
+        if pbase and not (is_local_inference_url(portable, cfg) and not local_inference_allowed(cfg)):
             full = portable if portable.rstrip("/").endswith("/speak") else portable.rstrip("/") + "/speak"
             if full not in candidates:
                 candidates.append(full)
@@ -997,7 +1015,7 @@ async def discover_voices(cfg: dict) -> dict:
     if _verify is None:
         _verify = (cfg.get("tls") or {}).get("verify", False)
     async with httpx.AsyncClient(timeout=8.0, verify=bool(_verify)) as client:
-        if primary and not is_local_inference_url(primary, cfg):
+        if primary and not (is_local_inference_url(primary, cfg) and not local_inference_allowed(cfg)):
             try:
                 r = await client.get(f"{primary}/api/v1/voices")
                 if r.status_code == 200:
@@ -1007,12 +1025,12 @@ async def discover_voices(cfg: dict) -> dict:
                     return data
             except Exception as e:
                 log.info("Remote primary voices unavailable: %s", e)
-        if not adapter or is_local_inference_url(adapter, cfg):
+        if not adapter or (is_local_inference_url(adapter, cfg) and not local_inference_allowed(cfg)):
             return {
                 "ok": False,
                 "count": 0,
                 "voices": [],
-                "detail": "No remote LAN voices endpoint configured (Station inference disabled).",
+                "detail": "No TTS voices endpoint configured. Text-only chat works normally.",
                 "face_voice_defaults": persona.FACE_VOICE_DEFAULTS,
                 "personalities": persona.list_personalities(),
             }
@@ -1338,12 +1356,12 @@ async def chat_stream_llama_cpp(
 
 
 async def chat_complete_openai_compat(
-    base_url: str, messages: list[dict[str, str]], model: str
+    base_url: str, messages: list[dict[str, str]], model: str, cfg: dict | None = None
 ) -> str:
     base = _openai_base(base_url)
-    if is_local_inference_url(base):
+    if is_local_inference_url(base, cfg) and not local_inference_allowed(cfg):
         raise LocalInferenceBlocked(
-            "Station inference is disabled for Ultra: OpenAI-compatible chat URL points at Station/localhost."
+            "Local inference is disabled in LAN/remote-only mode: OpenAI-compatible chat URL points at this computer."
         )
     async with httpx.AsyncClient(timeout=90.0) as client:
         r = await client.post(

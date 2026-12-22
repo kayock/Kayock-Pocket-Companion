@@ -20,12 +20,12 @@ def test_new_modules_exist_and_are_wired_in_cache_busted_pages():
     settings = _read("web/settings.html")
     for src in ("expression-engine.js", "gesture-engine.js"):
         assert (ROOT / "web" / "js" / src).exists()
-        assert f'src="/js/{src}?v=2.1.0"' in index
+        assert f'src="/js/{src}?v=2.2.0-rc1"' in index
     assert index.index("expression-engine.js") < index.index("app.js")
     assert index.index("gesture-engine.js") < index.index("app.js")
-    assert 'src="/js/expression-engine.js?v=2.1.0"' in settings
+    assert 'src="/js/expression-engine.js?v=2.2.0-rc1"' in settings
     # Service-worker cache prefix contract stays intact for existing tests.
-    assert 'CACHE = "kpc-shell-v2.1.0"' in _read("web/sw.js")
+    assert 'CACHE = "kpc-shell-v2.2.0-rc1"' in _read("web/sw.js")
 
 
 def test_gesture_actions_and_privacy_contracts():

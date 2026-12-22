@@ -37,10 +37,11 @@ _CACHE_MAX = 32
 def _settings(cfg: dict[str, Any]) -> dict[str, Any]:
     v = (cfg.get("vision") or {}) if isinstance(cfg, dict) else {}
     return {
-        "enabled": v.get("enabled", True) is not False,
+        "enabled": v.get("enabled", False) is not False,
         "transport": v.get("transport") or "portable_ssh",
-        "ssh_host": v.get("ssh_host") or "kayock@10.0.0.45",
+        "ssh_host": v.get("ssh_host") or "",
         "worker_path": v.get("worker_path") or "~/pocket-vision-worker.py",
+        "base_url": v.get("base_url") or "",
         "max_concurrent": max(1, int(v.get("max_concurrent") or 1)),
         "max_queue": max(0, int(v.get("max_queue") if v.get("max_queue") is not None else 2)),
         "queue_timeout_sec": float(v.get("queue_timeout_sec") or 45),
@@ -60,6 +61,8 @@ def _sem(max_concurrent: int) -> asyncio.Semaphore:
 
 
 def _ssh_cmd(vs: dict[str, Any], remote_args: str = "") -> list[str]:
+    if not vs.get("ssh_host"):
+        raise VisionUnavailable("Vision worker SSH host is not configured.")
     return [
         "ssh",
         "-o",
@@ -174,6 +177,27 @@ async def status(cfg: dict[str, Any], *, max_age: float = 15.0) -> dict[str, Any
     if not vs["enabled"]:
         out["state"] = "disabled"
         out["detail"] = "vision disabled in config"
+    elif vs["transport"] == "http":
+        base = str(vs.get("base_url") or "").rstrip("/")
+        if not base:
+            out["state"] = "optional"
+            out["detail"] = "vision HTTP worker URL not configured"
+        else:
+            try:
+                import httpx
+
+                async with httpx.AsyncClient(timeout=4.0) as client:
+                    r = await client.get(f"{base}/health")
+                out["state"] = "healthy" if r.status_code == 200 else "degraded"
+                out["ok"] = r.status_code == 200
+                out["detail"] = f"vision HTTP worker HTTP {r.status_code} at {base}"
+            except Exception as e:
+                out["state"] = "unavailable"
+                out["ok"] = False
+                out["detail"] = f"vision HTTP worker unreachable: {type(e).__name__}: {e}"
+    elif not vs["ssh_host"]:
+        out["state"] = "optional"
+        out["detail"] = "vision worker SSH host not configured"
     else:
         # Status uses --status (no stdin).
         proc = None

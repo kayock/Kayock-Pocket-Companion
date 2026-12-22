@@ -207,10 +207,14 @@ else:
 
 # 4. URL policy in Java and default value.
 config = strip_comments((ROOT / "app/src/main/java/com/kayock/pocketcompanion/PocketConfig.java").read_text())
-if "https://10.0.0.202:7475" not in config:
-    fail("default base URL must be the documented HTTPS example")
+if "https://pocket.local:7475" not in config:
+    fail("default base URL must be the generic https://pocket.local:7475 placeholder")
 else:
-    ok("default base URL is https://10.0.0.202:7475 (example LAN address)")
+    ok("default base URL is the generic placeholder (users enter their own server)")
+if "10.0.0.202" in config:
+    fail("machine-specific lab address found in distributed Android defaults")
+else:
+    ok("no machine-specific lab address in Android config defaults")
 if "startsWith(\"https://\")" not in config and 'startsWith("https://")' not in config:
     fail("https-only URL validation missing")
 else:
@@ -226,10 +230,10 @@ if "compileSdk = 34" not in build or "minSdk = 26" not in build:
     fail("expected compileSdk 34 and minSdk 26")
 else:
     ok("compileSdk 34 / minSdk 26 / targetSdk 34")
-if "versionName = \"2.1.0-rc1\"" not in build:
-    fail("versionName should be 2.1.0-rc1")
+if "versionName = \"2.2.0-rc1\"" not in build:
+    fail("versionName should be 2.2.0-rc1")
 else:
-    ok("versionName 2.1.0-rc1")
+    ok("versionName 2.2.0-rc1")
 if re.search(r"^\s*dependencies\s*\{", build, flags=re.M) and "implementation(" in build:
     fail("unexpected third-party runtime dependency in app/build.gradle.kts")
 else:

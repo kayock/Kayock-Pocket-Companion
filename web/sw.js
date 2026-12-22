@@ -1,13 +1,15 @@
 /* Kayock Pocket Companion — offline application shell */
-const CACHE = "kpc-shell-v2.1.0"; // stable name kept for legacy compatibility tests
+const CACHE = "kpc-shell-v2.2.0-rc1"; // stable name kept for legacy compatibility tests
 
 // Required app-shell assets. Cache each independently so one missing icon cannot
 // break offline use of the core UI.
 const SHELL_ASSETS = [
   "/",
   "/settings",
+  "/setup",
   "/manifest.webmanifest",
   "/css/app.css",
+  "/css/setup.css",
   "/css/life-tools.css",
   "/js/kayock-vocab.js",
   "/js/kayock-voice-providers.js",
@@ -27,6 +29,7 @@ const SHELL_ASSETS = [
   "/js/ultra.js",
   "/js/samwise.js",
   "/js/life-tools.js",
+  "/js/setup.js",
   "/icons/icon-192.png",
 ];
 

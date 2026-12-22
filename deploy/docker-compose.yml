@@ -1,0 +1,28 @@
+# Pocket Companion 2.2 — optional Docker Compose deployment.
+# Usage:
+#   mkdir -p data certs
+#   cp config.portable.example.yaml data/config.yaml
+#   docker compose -f deploy/docker-compose.yml up --build
+# Then open http://localhost:7474/setup (or put it behind your TLS proxy).
+#
+# For single-computer inference inside Docker, point Setup at
+# http://host.docker.internal:<port> and set mode standalone.
+services:
+  pocket:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    ports:
+      - "7474:7474"
+      - "7475:7475"
+    volumes:
+      - ../data:/app/data
+      - ../certs:/app/certs
+      - ../backups:/app/backups
+    environment:
+      KPC_DATA_DIR: /app/data
+      KPC_CERT_DIR: /app/certs
+      # Set secrets here or in an env_file — never commit real tokens.
+      # KPC_ADMIN_TOKEN: ""
+      # KPC_SAMWISE_BRIDGE_TOKEN: ""
+    restart: unless-stopped

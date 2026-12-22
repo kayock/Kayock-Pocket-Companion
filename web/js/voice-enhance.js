@@ -1,4 +1,4 @@
-/* Pocket Companion Ultra 2.1 — safe voice/audio enhancements.
+/* Pocket Companion Ultra 2.2 — safe voice/audio enhancements.
  *
  * Additive module: the existing PTT, hands-free streaming, Stop, quiet/text
  * modes and WakeGate in voice.js stay the source of truth. This module adds:

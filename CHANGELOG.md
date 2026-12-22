@@ -2,6 +2,19 @@
 
 All notable changes to Kayock Pocket Companion are documented here.
 
+## 2.2.0-rc1 — Easy Install Edition (2026-12-22, development candidate)
+
+- First-run `/setup` wizard and status dashboard: Single computer vs Distributed LAN, CPU/RAM/GPU detection with practical model recommendations, Ollama/llama.cpp discovery with real model catalogs, model selection, connection test, config backup on save.
+- Generic portable defaults (`config.portable.example.yaml`, `config.example.yaml`) with no lab IPs, Bryce, voices, Bridge secrets or paths. `config.lab.example.yaml` preserves Station remote-only lab policy; existing configs keep their values and policy on upgrade.
+- `deployment.mode` / `allow_local_inference` policy; missing keys default remote-only. Text-only chat works without TTS/STT/vision/internet; capability labels ready / not_configured / unavailable / intentionally_disabled via `/api/capabilities`; `/api/speak` returns clear 503 when TTS is not configured; chat readiness follows the selected provider.
+- Optional provider guidance for local TTS/Kokoro-compatible, STT worker, tesseract OCR, vision worker (SSH/HTTP), optional Bridge, optional internet/weather (offline intentional). Kayock Voice public repo not verified; generic guidance only.
+- Portable installer `deploy/install.sh` rewrite (dependency checks, venv, non-destructive generic config, SAN cert + key verification, path-aware systemd units, standalone mode, diagnostics), `deploy/install_windows.ps1`, Dockerfile/Compose, `scripts/diagnose.py`, new env overrides.
+- Android: generic `https://pocket.local:7475` placeholder, first-run Settings prompt, clearer TLS/host/timeout/connection errors, version 2.2.0-rc1 (APK not rebuilt).
+- Main shell Setup button + guided banner; Settings capability grid; setup assets in service-worker shell.
+- Docs: Getting Started (illustrated SVG), Setup, Compatibility Matrix, Troubleshooting, Linux/Windows/Docker guides, Tim's ready-to-copy AI prompt, Verification, Release Notes, Rollback.
+- Tests: new portable setup suite (synthetic localhost fixtures), disposable fresh-install rehearsal (11/11 scenarios), Android static checks updated to 31/31.
+
+
 ## [2.1.0] — 2026-12-22 — Phase 2.1 production release
 
 Released on `feature/v2.1` / tag `v2.1.0` and promoted to production

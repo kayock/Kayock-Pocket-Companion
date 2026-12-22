@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import copy
 import os
+import shutil
 import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +19,8 @@ DATA_DIR = Path(os.environ.get("KPC_DATA_DIR", ROOT / "data"))
 CERT_DIR = Path(os.environ.get("KPC_CERT_DIR", ROOT / "certs"))
 WEB_DIR = ROOT / "web"
 EXAMPLE_CONFIG = ROOT / "config.example.yaml"
+PORTABLE_EXAMPLE_CONFIG = ROOT / "config.portable.example.yaml"
+LAB_EXAMPLE_CONFIG = ROOT / "config.lab.example.yaml"
 RUNTIME_CONFIG = DATA_DIR / "config.yaml"
 LAST_KNOWN_GOOD = DATA_DIR / "config.yaml.lkg"
 
@@ -28,8 +32,14 @@ _ENV_OVERRIDES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("KPC_TLS_PORT", ("tls_port",)),
     ("KPC_ADMIN_TOKEN", ("auth", "admin_token")),
     ("KPC_OLLAMA_URL", ("providers", "ollama", "base_url")),
+    ("KPC_LLAMA_CPP_URL", ("providers", "llama_cpp", "base_url")),
+    ("KPC_LLAMA_CPP_MODEL", ("providers", "llama_cpp", "default_model")),
+    ("KPC_DEFAULT_MODEL", ("providers", "ollama", "default_model")),
+    ("KPC_MODE", ("deployment", "mode")),
+    ("KPC_ALLOW_LOCAL_INFERENCE", ("deployment", "allow_local_inference")),
     ("KPC_VOICE_URL", ("providers", "kayock_voice", "base_url")),
     ("KPC_STT_URL", ("providers", "stt", "base_url")),
+    ("KPC_VISION_URL", ("vision", "base_url")),
 )
 
 _config_state: dict[str, Any] = {"recovered": False, "source": "ok", "error": ""}
@@ -41,6 +51,19 @@ DEFAULTS: dict[str, Any] = {
     "public_name": "Kayock Pocket Companion",
     "lan_http": "http://127.0.0.1:7474",
     "lan_https": "https://127.0.0.1:7475",
+    # Deployment policy. Missing keys default to the safe remote-only policy so
+    # existing lab/Station configs keep their policy after an upgrade. Fresh
+    # installs choose standalone (local inference allowed) or lan in Setup.
+    "deployment": {
+        "mode": "lan",
+        "allow_local_inference": False,
+        "profile": "legacy",
+    },
+    "setup": {
+        "completed": False,
+        "mode": "",
+        "wizard_version": "2.2",
+    },
     "auth": {
         "admin_token": "",
         "require_token_for_chat": False,
@@ -57,9 +80,9 @@ DEFAULTS: dict[str, Any] = {
         # LOOI Ultra: Station runs UI/sessions/memory/reminders only. All inference
         # endpoints must be remote LAN model servers; localhost/Station is rejected.
         "ollama": {
-            "base_url": "http://10.0.0.45:11434",
-            "default_model": "qwen3.5:4b",
-            "skip_models": ["als-bryce-q4km:latest"],
+            "base_url": "",
+            "default_model": "",
+            "skip_models": [],
             "keep_alive": "5m",
             "num_ctx": 2048,
             "max_history_messages": 6,
@@ -75,15 +98,14 @@ DEFAULTS: dict[str, Any] = {
             "first_token_timeout_sec": 45,
             "stream_inactivity_timeout_sec": 45,
             "total_timeout_sec": 120,
-            "require_remote": True,
+            "require_remote": False,
         },
         "llama_cpp": {
-            # Default conversation model: Portable Bryce ALS Q4_K_M (llama.cpp,
-            # OpenAI-compatible /v1/chat/completions). Remote LAN only; no Station fallback.
-            "base_url": "http://10.0.0.45:11435",
-            "default_model": "als-bryce-q4km",
-            "display_name": "Bryce ALS Q4_K_M",
-            "require_remote": True,
+            # OpenAI-compatible llama.cpp server. Generic default is unconfigured.
+            "base_url": "",
+            "default_model": "",
+            "display_name": "",
+            "require_remote": False,
             "max_context_chars": 6000,
             "max_history_messages": 6,
             "max_tokens": 260,
@@ -98,18 +120,19 @@ DEFAULTS: dict[str, Any] = {
         },
         "als": {"base_url": "", "enabled": False, "token": ""},
         "kayock_voice": {
-            # Remote Portable voice (Kokoro/RVC); no Station-local TTS.
-            "base_url": "https://10.0.0.45:8766",
+            # Optional TTS (Kayock Voice or compatible /speak service).
+            "base_url": "",
             "fallback_base_url": "",
             "speak_path": "/speak",
             "health_path": "/v2/health",
             "fallback_health_path": "/health",
-            "default_voice": "am_onyx",
+            "default_voice": "",
             "default_speed": 1.0,
             "app_id": "pocket-companion",
-            "voices_url": "http://10.0.0.45:8768/v1/voices",
-            "portable_speak_url": "https://10.0.0.45:8766/speak",
-            "verify_tls": False,
+            "voices_url": "",
+            "portable_speak_url": "",
+            "verify_tls": True,
+            "require_remote": False,
         },
         "speech_adapter": {
             # Disabled: no Station speech adapter.
@@ -117,13 +140,13 @@ DEFAULTS: dict[str, Any] = {
             "enabled": False,
         },
         "stt": {
-            # Remote Portable worker; token is supplied from the existing worker
-            # token env var (never stored in this repository).
-            "base_url": "http://10.0.0.45:8780",
+            # Optional local or LAN speech-to-text endpoint (OpenAI-compatible).
+            "base_url": "",
             "transcribe_path": "/v1/audio/transcriptions",
             "health_path": "/health",
             "timeout_sec": 60,
             "token_env": "KPC_STT_WORKER_TOKEN",
+            "require_remote": False,
         },
         "samwise_mcp": {
             "base_url": "",
@@ -144,7 +167,7 @@ DEFAULTS: dict[str, Any] = {
             "batch_size": 32,
         },
         "qdrant": {
-            "base_url": "http://127.0.0.1:6333",
+            "base_url": "",
             "enabled": False,
             "collection": "pocket_companion_memory",
             "inject_on_chat": True,
@@ -166,12 +189,13 @@ DEFAULTS: dict[str, Any] = {
         "check_vision_worker": True,
     },
     "vision": {
-        # Portable is the lab baseline. Calls go over the existing SSH key
-        # (stdin/stdout); no new network port is opened on Station or Portable.
-        "enabled": True,
+        # Optional vision/OCR worker. Generic default: disabled until configured.
+        # transport: portable_ssh (SSH stdin/stdout worker) or http (optional).
+        "enabled": False,
         "transport": "portable_ssh",
-        "ssh_host": "kayock@10.0.0.45",
+        "ssh_host": "",
         "worker_path": "~/pocket-vision-worker.py",
+        "base_url": "",
         "max_concurrent": 1,
         "max_queue": 2,
         "queue_timeout_sec": 45,
@@ -181,6 +205,7 @@ DEFAULTS: dict[str, Any] = {
     },
     "tools": {
         # Internet lookup is opt-in: browser toggle sends allow_internet=true.
+        # Offline mode is intentional and is not a failure.
         "internet_enabled": False,
         "weather_location": "",
     },
@@ -235,16 +260,52 @@ def _deep_merge(base: dict[str, Any], overlay: dict[str, Any]) -> dict[str, Any]
 
 
 def ensure_runtime_config() -> Path:
+    """Create a generic config only when none exists. Never overwrite."""
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     if not RUNTIME_CONFIG.exists():
-        src = EXAMPLE_CONFIG if EXAMPLE_CONFIG.exists() else None
+        src = None
+        for candidate in (PORTABLE_EXAMPLE_CONFIG, EXAMPLE_CONFIG):
+            if candidate.exists():
+                src = candidate
+                break
         if src:
             RUNTIME_CONFIG.write_text(src.read_text(encoding="utf-8"), encoding="utf-8")
+            try:
+                os.chmod(RUNTIME_CONFIG, 0o600)
+            except OSError:
+                pass
         else:
             RUNTIME_CONFIG.write_text(
                 yaml.safe_dump(DEFAULTS, sort_keys=False), encoding="utf-8"
             )
     return RUNTIME_CONFIG
+
+
+def backup_runtime_config(label: str = "backup") -> str:
+    """Copy the current config to a timestamped backup before an explicit write."""
+    if not RUNTIME_CONFIG.exists():
+        return ""
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    target = RUNTIME_CONFIG.with_name(f"config.yaml.{label}-{stamp}")
+    n = 1
+    while target.exists():
+        target = RUNTIME_CONFIG.with_name(f"config.yaml.{label}-{stamp}-{n}")
+        n += 1
+    shutil.copy2(RUNTIME_CONFIG, target)
+    try:
+        os.chmod(target, 0o600)
+    except OSError:
+        pass
+    return str(target)
+
+
+def local_inference_allowed(cfg: dict[str, Any] | None) -> bool:
+    """Return True only when the operator chose single-machine inference."""
+    dep = (cfg or {}).get("deployment") or {}
+    val = dep.get("allow_local_inference", False)
+    if isinstance(val, str):
+        return val.strip().lower() in ("1", "true", "yes", "on")
+    return bool(val)
 
 
 def _parse_file(path: Path) -> dict[str, Any]:
@@ -355,6 +416,14 @@ def load_file_config() -> dict[str, Any]:
     return cfg
 
 
+def _coerce_env_value(env_name: str, val: str) -> Any:
+    if env_name in ("KPC_PORT", "KPC_TLS_PORT"):
+        return int(val)
+    if env_name == "KPC_ALLOW_LOCAL_INFERENCE":
+        return val.strip().lower() in ("1", "true", "yes", "on")
+    return val
+
+
 def load_config() -> dict[str, Any]:
     cfg = load_file_config()
     # Environment overrides for deployment (never persisted by save_config).
@@ -372,15 +441,20 @@ def load_config() -> dict[str, Any]:
                 target[k] = {}
             target = target[k]
         try:
-            target[keys[-1]] = int(val) if env_name in ("KPC_PORT", "KPC_TLS_PORT") else val
+            target[keys[-1]] = _coerce_env_value(env_name, val)
         except ValueError:
             pass
     return cfg
 
 
-def save_config(cfg: dict[str, Any]) -> None:
-    """Validate and atomically write config, never persisting env-only values."""
+def save_config(cfg: dict[str, Any], *, backup_label: str = "save") -> str:
+    """Validate and atomically write config, never persisting env-only values.
+
+    A timestamped backup of the previous config is written first. Returns the
+    backup path (empty when there was no previous file).
+    """
     ensure_runtime_config()
+    backup_path = backup_runtime_config(backup_label)
     to_save = copy.deepcopy(cfg)
     # Strip values that came only from the environment; the config file must
     # not capture environment-only secrets or deployment overrides.
@@ -414,6 +488,7 @@ def save_config(cfg: dict[str, Any]) -> None:
         _write_atomic(LAST_KNOWN_GOOD, yaml.safe_dump(to_save, sort_keys=False), 0o600)
     except OSError:
         pass
+    return backup_path
 
 
 def public_config(cfg: dict[str, Any]) -> dict[str, Any]:
@@ -423,11 +498,22 @@ def public_config(cfg: dict[str, Any]) -> dict[str, Any]:
         "public_name": cfg.get("public_name"),
         "lan_http": cfg.get("lan_http"),
         "lan_https": cfg.get("lan_https"),
+        "deployment": {
+            "mode": (cfg.get("deployment") or {}).get("mode", "lan"),
+            "allow_local_inference": local_inference_allowed(cfg),
+            "profile": (cfg.get("deployment") or {}).get("profile", "legacy"),
+        },
+        "setup": {
+            "completed": bool((cfg.get("setup") or {}).get("completed")),
+            "mode": (cfg.get("setup") or {}).get("mode", ""),
+            "wizard_version": (cfg.get("setup") or {}).get("wizard_version", "2.2"),
+        },
         "companion": cfg.get("companion"),
         "animation": cfg.get("animation"),
         "privacy": cfg.get("privacy"),
         "providers": {
             "ollama": {
+                "configured": bool(cfg["providers"]["ollama"].get("base_url")),
                 "default_model": cfg["providers"]["ollama"].get("default_model"),
                 "reachable_probe": "/api/providers/status",
             },

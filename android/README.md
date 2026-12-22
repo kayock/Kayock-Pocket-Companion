@@ -1,4 +1,4 @@
-# Pocket Companion Android client (v2.1.0-rc1)
+# Pocket Companion Android client (v2.2.0-rc1)
 
 A thin, trusted-TLS Android WebView wrapper for the existing Pocket Companion
 PWA. It shares the Pocket server's single authoritative state: profiles,
@@ -14,7 +14,7 @@ It does not keep a second conversation database or run any background capture.
 ## What the wrapper does
 
 - Loads the configured Pocket HTTPS base URL (default example:
-  `https://10.0.0.202:7475`). Change it in the in-app Settings screen.
+  `https://pocket.local:7475` (generic placeholder — enter your own server URL)). Change it in the in-app Settings screen.
 - **Trusted TLS only:** cleartext HTTP is disabled at the manifest and network
   security config levels. The app trusts the Android system CA store and
   owner-installed user CA certificates. `onReceivedSslError` always cancels; it

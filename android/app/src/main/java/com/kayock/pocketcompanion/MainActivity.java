@@ -63,6 +63,7 @@ public class MainActivity extends Activity {
     private PermissionRequest pendingPermissionRequest;
     private String[] pendingPermissionResources;
     private ValueCallback<Uri[]> filePathCallback;
+    private boolean needsInitialSetup = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -97,6 +98,14 @@ public class MainActivity extends Activity {
         if (savedInstanceState != null && webView.restoreState(savedInstanceState) != null) {
             return;
         }
+        // First run: no server URL has been saved yet. Open Settings with clear
+        // guidance instead of failing against a placeholder host.
+        if (!prefs.contains(PocketConfig.KEY_BASE_URL)) {
+            needsInitialSetup = true;
+            statusText.setText(R.string.status_first_run);
+            openSettings();
+            return;
+        }
         loadPocket();
     }
 
@@ -115,7 +124,7 @@ public class MainActivity extends Activity {
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
         settings.setLoadsImagesAutomatically(true);
         settings.setSafeBrowsingEnabled(true);
-        settings.setUserAgentString(settings.getUserAgentString() + " PocketAndroid/2.1");
+        settings.setUserAgentString(settings.getUserAgentString() + " PocketAndroid/2.2");
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             settings.setSafeBrowsingEnabled(true);
@@ -402,7 +411,10 @@ public class MainActivity extends Activity {
                 baseHost = PocketConfig.hostOf(baseUrl);
                 basePort = PocketConfig.portOf(baseUrl);
                 profileLabel = prefs.getString(PocketConfig.KEY_PROFILE, "Android device");
+                needsInitialSetup = false;
                 loadPocket();
+            } else if (needsInitialSetup) {
+                statusText.setText(R.string.status_first_run);
             }
             return;
         }

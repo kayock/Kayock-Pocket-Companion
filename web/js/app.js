@@ -1,5 +1,5 @@
 /**
- * Kayock Pocket Companion v2.1.0 — LOOI Ultra
+ * Kayock Pocket Companion v2.2.0-rc1 — Portable Setup Edition
  * Preserves the v1.4.1 PCM/WAV PTT path, voices, faces and active-model warmup.
  */
 (function () {
@@ -279,7 +279,35 @@
   let lastSelfTest = null;
   let lastSttHealth = null;
   let lastSttProbe = null;
-  const BUILD = { version: "2.1.0", sw_expected: "kpc-shell-v2.1.0" };
+  const BUILD = { version: "2.2.0-rc1", sw_expected: "kpc-shell-v2.2.0-rc1" };
+  // Portable setup status: show a welcoming guide when no model is connected yet.
+  async function loadSetupBanner() {
+    const banner = document.getElementById("setupBanner");
+    if (!banner) return;
+    try {
+      const r = await fetch("/api/capabilities", { cache: "no-store" });
+      if (!r.ok) return;
+      const data = await r.json();
+      const setup = data.setup || {};
+      const chat = (data.capabilities || {}).chat || {};
+      const needsSetup = !setup.completed || chat.state !== "ready";
+      if (needsSetup) {
+        let msg = "Finish setup to connect your own AI model →";
+        if (chat.state === "not_configured") msg = "No chat model connected yet — open Setup →";
+        else if (chat.state === "unavailable") msg = "Chat model offline — open Setup to check →";
+        else if (!setup.completed) msg = "First-run setup: connect your own model →";
+        banner.textContent = msg;
+        banner.hidden = false;
+      } else {
+        banner.hidden = true;
+      }
+    } catch (_) {
+      // Offline shell or older server: keep the banner hidden, never break chat.
+    }
+  }
+  function openSetup() {
+    location.href = "/setup";
+  }
   let lastChatSource = "";
   let modelStatus = null;
   let modelRoute = {
@@ -961,7 +989,7 @@
           name: settings.deviceLabel || navigator.platform || "browser",
           platform: navigator.platform || "browser",
           capabilities: ["voice", "text", "camera", "screen", "gestures"],
-          meta: { mode: settings.mode, ua: navigator.userAgent.slice(0, 120), v: "2.1.0" },
+          meta: { mode: settings.mode, ua: navigator.userAgent.slice(0, 120), v: "2.2.0-rc1" },
         }),
       });
     } catch (e) {
@@ -1691,7 +1719,7 @@
       await refreshSttHealth();
     }
     const lines = [
-      `Version: 2.1.0`,
+      `Version: 2.2.0-rc1`,
       `SW expected: ${BUILD.sw_expected}`,
       `SW controlled: ${JSON.stringify(KPCVoice.swInterceptionStatus())}`,
       `Last Local STT corr_id: ${(lastSttProbe && lastSttProbe.corr_id) || localStt.lastCorrId || "—"}`,
@@ -1916,6 +1944,11 @@
   els.settingsBtn.addEventListener("click", () => {
     location.href = "/settings";
   });
+  const setupBtnEl = document.getElementById("setupBtn");
+  if (setupBtnEl) setupBtnEl.addEventListener("click", openSetup);
+  const setupBannerEl = document.getElementById("setupBanner");
+  if (setupBannerEl) setupBannerEl.addEventListener("click", openSetup);
+  loadSetupBanner();
   els.modeSelect.addEventListener("change", () => applyMode(els.modeSelect.value));
   els.listenBtn.addEventListener("click", () => {
     setContinuousListen(els.listenBtn.dataset.on !== "1");
@@ -1963,7 +1996,7 @@
   setTranscriptOpen(!!settings.showTranscriptDefault);
 
       if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("/sw.js?v=2.1.0").then((reg) => {
+    navigator.serviceWorker.register("/sw.js?v=2.2.0-rc1").then((reg) => {
       reg.update();
     }).catch(() => {});
     if (!sessionStorage.getItem("kpc.sw.cleared.118")) {
@@ -2084,7 +2117,7 @@
     cancelSamwiseTalk,
     sendMessage,
     runVoiceControl,
-    version: "2.1.0",
+    version: "2.2.0-rc1",
     pipe,
     doPrewarm,
     runMicSelfTest,

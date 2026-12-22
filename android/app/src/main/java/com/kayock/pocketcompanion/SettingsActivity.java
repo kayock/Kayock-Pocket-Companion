@@ -109,12 +109,39 @@ public class SettingsActivity extends Activity {
                 final String shownVersion = version;
                 runOnUiThread(() -> showTestResult(getString(R.string.test_ok, shownVersion)));
             } catch (Exception e) {
-                String message = e.getClass().getSimpleName() + ": " + e.getMessage();
+                String message = describeFailure(e);
                 runOnUiThread(() -> showTestResult(getString(R.string.test_failed, message)));
             } finally {
                 if (conn != null) conn.disconnect();
             }
         }, "pocket-settings-check").start();
+    }
+
+    /** Map network/TLS failures to clear, actionable messages (no TLS bypass). */
+    private String describeFailure(Exception e) {
+        Throwable root = e;
+        while (root.getCause() != null && root.getCause() != root) {
+            root = root.getCause();
+        }
+        if (e instanceof javax.net.ssl.SSLException
+                || root instanceof javax.net.ssl.SSLException
+                || e instanceof java.security.cert.CertificateException
+                || root instanceof java.security.cert.CertificateException) {
+            return getString(R.string.test_tls_untrusted);
+        }
+        if (e instanceof java.net.UnknownHostException || root instanceof java.net.UnknownHostException) {
+            return getString(R.string.test_host_not_found);
+        }
+        if (e instanceof java.net.SocketTimeoutException || root instanceof java.net.SocketTimeoutException) {
+            return getString(R.string.test_timeout);
+        }
+        if (e instanceof java.net.ConnectException || root instanceof java.net.ConnectException) {
+            return getString(R.string.test_connect_failed);
+        }
+        if (e instanceof java.io.IOException || root instanceof java.io.IOException) {
+            return getString(R.string.test_network_error) + " (" + root.getClass().getSimpleName() + ")";
+        }
+        return e.getClass().getSimpleName() + ": " + e.getMessage();
     }
 
     private void showTestResult(String text) {

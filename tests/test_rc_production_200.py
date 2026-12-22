@@ -121,6 +121,7 @@ def test_vision_timing_breakdown(monkeypatch):
     monkeypatch.setattr(vis_mod, "_run_ssh", fake_run)
     vis_mod._semaphores.clear()
     cfg = copy.deepcopy(config_mod.DEFAULTS)
+    cfg["vision"]["enabled"] = True
     out = __import__("asyncio").run(
         vis_mod.analyze(cfg, b"\xff\xd8\xff" + b"x" * 64, question="what?", mode="object")
     )

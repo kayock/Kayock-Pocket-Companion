@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#070b14" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="stylesheet" href="/css/app.css?v=2.2.0-rc1" />
+    <link rel="stylesheet" href="/css/setup.css?v=2.2.0-rc1" />
+    <title>Pocket Companion Setup</title>
+  </head>
+  <body class="settings-page setup-page">
+    <div class="setup-wrap">
+      <header class="setup-head">
+        <div>
+          <p class="setup-crumb"><a class="back" href="/">← Back to companion</a> · <a class="back" href="/settings">Settings</a></p>
+          <h1>Pocket Setup <span class="hint">v2.2.0-rc1</span></h1>
+          <p class="hint">Connect your own model, voice and vision services. Nothing is downloaded or sent to a cloud account automatically. Offline mode is intentional.</p>
+        </div>
+        <label class="setup-token-field">Admin token (only if configured)
+          <input id="adminToken" type="password" autocomplete="off" placeholder="optional" />
+        </label>
+      </header>
+
+      <section id="setupBanner" class="setup-banner" role="status" aria-live="polite" hidden></section>
+
+      <section id="dashboard" class="setup-card" aria-labelledby="dashTitle">
+        <div class="setup-row-between">
+          <h2 id="dashTitle">Status dashboard</h2>
+          <span id="setupStateBadge" class="badge">loading…</span>
+        </div>
+        <p id="dashboardHint" class="hint"></p>
+        <div id="capabilitiesGrid" class="cap-grid" role="list"></div>
+        <div class="setup-actions">
+          <button id="openWizardBtn" type="button">Open setup wizard</button>
+          <a class="setup-link-btn" href="/">Open companion</a>
+          <button id="refreshStatusBtn" type="button" class="secondary">Refresh status</button>
+        </div>
+      </section>
+
+      <section id="setupWizard" class="setup-wizard" aria-label="Guided setup">
+        <nav class="setup-steps" aria-label="Setup steps">
+          <a href="#stepMode">1. This computer</a>
+          <a href="#stepModels">2. Model</a>
+          <a href="#stepOptional">3. Voice &amp; vision</a>
+          <a href="#stepReview">4. Test &amp; save</a>
+        </nav>
+
+        <section id="stepMode" class="setup-card">
+          <h2>1. How will Pocket run?</h2>
+          <div class="mode-grid" role="radiogroup" aria-label="Deployment mode">
+            <label class="mode-card">
+              <input type="radio" name="setupMode" id="modeStandalone" value="standalone" />
+              <span>
+                <strong>Single computer</strong>
+                <span class="hint">Pocket and the model service run on this machine. Localhost inference is allowed. Best for a first install.</span>
+              </span>
+            </label>
+            <label class="mode-card">
+              <input type="radio" name="setupMode" id="modeLan" value="lan" />
+              <span>
+                <strong>Distributed LAN</strong>
+                <span class="hint">Pocket runs here and model/voice/vision services run on other machines. Localhost inference is blocked.</span>
+              </span>
+            </label>
+          </div>
+          <div id="resourceCard" class="resource-card">
+            <h3>Detected hardware</h3>
+            <p id="resourceSummary" class="hint">Detecting CPU, memory and GPU…</p>
+            <ul id="resourceList" class="setup-list"></ul>
+            <p id="recommendNote" class="hint"></p>
+          </div>
+        </section>
+
+        <section id="stepModels" class="setup-card">
+          <h2>2. Connect a chat model</h2>
+          <p class="hint">Pocket scans known and configured Ollama and OpenAI-compatible llama.cpp endpoints. It shows only services that answer. Select an existing model — nothing is downloaded.</p>
+          <div class="setup-actions">
+            <button id="scanBtn" type="button">Scan for model servers</button>
+            <input id="manualEndpoint" type="text" placeholder="Add endpoint URL (http://host:port)" aria-label="Manual endpoint URL" />
+            <button id="addEndpointBtn" type="button" class="secondary">Test &amp; add</button>
+          </div>
+          <p id="scanState" class="hint" role="status" aria-live="polite"></p>
+          <div id="endpointList" class="endpoint-list" role="list"></div>
+          <div class="field">
+            <label for="providerSelect">Selected provider</label>
+            <select id="providerSelect">
+              <option value="ollama">Ollama</option>
+              <option value="llama_cpp">OpenAI-compatible (llama.cpp)</option>
+              <option value="none">No model yet (offline tools only)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="baseUrlInput">Model server URL</label>
+            <input id="baseUrlInput" type="text" placeholder="http://127.0.0.1:11434" autocomplete="off" />
+          </div>
+          <div class="field">
+            <label for="modelSelect">Model</label>
+            <select id="modelSelect"><option value="">Scan and pick a server first</option></select>
+          </div>
+          <div class="field" id="displayNameField" hidden>
+            <label for="displayNameInput">Display name (optional)</label>
+            <input id="displayNameInput" type="text" placeholder="My local model" maxlength="64" />
+          </div>
+          <p class="hint">No service installed yet? Install Ollama from ollama.com and run <code>ollama pull llama3.2:3b</code>, or serve a GGUF with llama.cpp. Then scan again.</p>
+        </section>
+
+        <section id="stepOptional" class="setup-card">
+          <h2>3. Optional voice, vision and extras</h2>
+          <p class="hint">Every item here is optional. Pocket works as text-only chat when audio or vision is not configured. Missing optional services are never shown as broken.</p>
+          <div class="optional-block">
+            <label class="check-line"><input id="voiceEnabled" type="checkbox" /> Enable voice output (TTS)</label>
+            <div class="optional-fields" id="voiceFields" hidden>
+              <div class="field"><label for="voiceUrl">TTS service URL</label><input id="voiceUrl" type="text" placeholder="http://127.0.0.1:8880" /></div>
+              <div class="field"><label for="voiceName">Default voice (optional)</label><input id="voiceName" type="text" placeholder="am_onyx" /></div>
+              <p class="hint">Use a compatible <code>/speak</code> service or a local Kokoro-compatible TTS server. The public Kayock Voice repository could not be verified, so generic compatible instructions are provided in the Getting Started guide.</p>
+            </div>
+          </div>
+          <div class="optional-block">
+            <label class="check-line"><input id="sttEnabled" type="checkbox" /> Enable speech input (STT)</label>
+            <div class="optional-fields" id="sttFields" hidden>
+              <div class="field"><label for="sttUrl">STT service URL</label><input id="sttUrl" type="text" placeholder="http://127.0.0.1:8780" /></div>
+              <p class="hint">Optional OpenAI-compatible STT worker. Typing and browser speech still work without it.</p>
+            </div>
+          </div>
+          <div class="optional-block">
+            <label class="check-line"><input id="visionEnabled" type="checkbox" /> Enable vision / OCR worker</label>
+            <div class="optional-fields" id="visionFields" hidden>
+              <div class="field"><label for="visionTransport">Vision transport</label><select id="visionTransport"><option value="portable_ssh">SSH worker (user@host)</option><option value="http">HTTP worker URL</option></select></div>
+              <div class="field"><label for="visionHost">Vision worker SSH host (user@host)</label><input id="visionHost" type="text" placeholder="user@server" /></div>
+              <div class="field" id="visionUrlField" hidden><label for="visionUrl">Vision worker HTTP URL</label><input id="visionUrl" type="text" placeholder="http://127.0.0.1:8090" /></div>
+              <p class="hint">Install <code>tesseract-ocr</code> locally for OCR. Vision models are optional and need more resources.</p>
+            </div>
+          </div>
+          <div class="optional-block">
+            <label class="check-line"><input id="internetEnabled" type="checkbox" /> Enable optional internet lookup and weather</label>
+            <div class="optional-fields" id="internetFields" hidden>
+              <div class="field"><label for="weatherLocation">Weather location (optional)</label><input id="weatherLocation" type="text" placeholder="City, Region" /></div>
+            </div>
+            <p class="hint">Off by default. Offline internet mode is intentional, not a failure: chat, memory, Life tools and games work without it.</p>
+          </div>
+          <div class="card-note hint">
+            <strong>Samwise Bridge (optional):</strong> only needed if you connect a Windows Samwise Bridge. Set <code>KPC_SAMWISE_BRIDGE_TOKEN</code> in your environment and enable it later on the companion page. Pocket works fully without it.
+          </div>
+        </section>
+
+        <section id="stepReview" class="setup-card">
+          <h2>4. Test and save</h2>
+          <div id="reviewBox" class="review-box"></div>
+          <div class="setup-actions">
+            <button id="testBtn" type="button" class="secondary">Test connection</button>
+            <button id="applyBtn" type="button">Save setup</button>
+            <a class="setup-link-btn" href="/">Cancel</a>
+          </div>
+          <pre id="testOutput" class="setup-output" role="status" aria-live="polite"></pre>
+          <p id="saveMsg" class="hint" role="status" aria-live="polite"></p>
+        </section>
+      </section>
+    </div>
+    <script src="/js/setup.js?v=2.2.0-rc1"></script>
+  </body>
+</html>

@@ -10,8 +10,8 @@ public final class PocketConfig {
     public static final String KEY_BASE_URL = "base_url";
     public static final String KEY_PROFILE = "profile";
     public static final String KEY_DEVICE_ID = "device_id";
-    // Documentation/example LAN address. Users should change this in Settings if needed.
-    public static final String DEFAULT_BASE_URL = "https://10.0.0.202:7475";
+    // Generic placeholder. Users must enter their own Pocket HTTPS URL in Settings.
+    public static final String DEFAULT_BASE_URL = "https://pocket.local:7475";
 
     private PocketConfig() {}
 

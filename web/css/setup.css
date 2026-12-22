@@ -1,0 +1,218 @@
+/* Pocket Companion 2.2 — setup wizard and status dashboard */
+.setup-page {
+  background: radial-gradient(circle at 15% 0%, #12203a 0%, #070b14 55%, #050811 100%);
+  min-height: 100vh;
+}
+.setup-wrap {
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 18px 14px 64px;
+}
+.setup-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  justify-content: space-between;
+  align-items: flex-start;
+  margin-bottom: 14px;
+}
+.setup-head h1 { margin: 4px 0 6px; }
+.setup-crumb { margin: 0 0 4px; font-size: 0.9rem; }
+.setup-token-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.8rem;
+  color: var(--muted, #9fb0c8);
+  min-width: 190px;
+}
+.setup-token-field input { min-height: 40px; }
+.setup-banner {
+  border: 1px solid #3a5c8f;
+  background: rgba(35, 70, 120, 0.28);
+  border-radius: 12px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  font-size: 0.92rem;
+}
+.setup-card {
+  background: rgba(12, 20, 36, 0.88);
+  border: 1px solid rgba(120, 160, 220, 0.22);
+  border-radius: 16px;
+  padding: 16px;
+  margin-bottom: 14px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.25);
+}
+.setup-card h2 { margin: 0 0 8px; font-size: 1.18rem; }
+.setup-card h3 { margin: 10px 0 6px; font-size: 1rem; }
+.setup-row-between {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.setup-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 0 0 12px;
+}
+.setup-steps a {
+  flex: 1 1 140px;
+  text-align: center;
+  padding: 9px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(120, 160, 220, 0.28);
+  color: #cfe0ff;
+  text-decoration: none;
+  font-size: 0.86rem;
+  background: rgba(20, 34, 58, 0.7);
+  min-height: 40px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.cap-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px;
+  margin: 10px 0 12px;
+}
+.cap-card {
+  border-radius: 12px;
+  padding: 10px 12px;
+  border: 1px solid rgba(120, 160, 220, 0.2);
+  background: rgba(8, 14, 26, 0.7);
+}
+.cap-card .cap-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-weight: 600;
+}
+.cap-card .cap-detail { font-size: 0.84rem; color: #b9c8de; margin-top: 4px; line-height: 1.35; }
+.cap-card .cap-action { font-size: 0.8rem; color: #8fa8c9; margin-top: 4px; }
+.cap-state {
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 3px 7px;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  white-space: nowrap;
+}
+.cap-state.ready { color: #6ce6a8; }
+.cap-state.not_configured { color: #c8d4e8; }
+.cap-state.unavailable { color: #ff9c8a; }
+.cap-state.intentionally_disabled { color: #8fb5ff; }
+.mode-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  gap: 10px;
+  margin: 8px 0 12px;
+}
+.mode-card {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  border: 1px solid rgba(120, 160, 220, 0.28);
+  border-radius: 12px;
+  padding: 12px;
+  cursor: pointer;
+  background: rgba(8, 14, 26, 0.7);
+}
+.mode-card input { margin-top: 4px; min-width: 18px; min-height: 18px; }
+.mode-card span { display: flex; flex-direction: column; gap: 3px; }
+.resource-card {
+  border-top: 1px solid rgba(120, 160, 220, 0.16);
+  margin-top: 10px;
+  padding-top: 8px;
+}
+.setup-list { margin: 6px 0 4px 18px; padding: 0; font-size: 0.88rem; color: #c6d5ea; }
+.setup-list li { margin-bottom: 4px; }
+.setup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin: 10px 0;
+}
+.setup-actions input[type="text"] { flex: 1 1 240px; min-height: 42px; }
+.setup-actions button,
+.setup-link-btn {
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 10px;
+  border: 1px solid rgba(120, 170, 255, 0.55);
+  background: #2a5dab;
+  color: #fff;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  font-size: 0.92rem;
+}
+.setup-actions button.secondary { background: rgba(20, 34, 58, 0.85); }
+.setup-actions button:disabled { opacity: 0.55; cursor: not-allowed; }
+.setup-link-btn { background: rgba(20, 34, 58, 0.85); }
+.endpoint-list { display: flex; flex-direction: column; gap: 8px; margin: 10px 0; }
+.endpoint-card {
+  border: 1px solid rgba(120, 160, 220, 0.22);
+  border-radius: 12px;
+  padding: 10px 12px;
+  background: rgba(8, 14, 26, 0.7);
+}
+.endpoint-card.selected { border-color: #6be6dd; box-shadow: 0 0 0 1px rgba(107, 230, 221, 0.35); }
+.endpoint-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; }
+.endpoint-meta { font-size: 0.82rem; color: #a9bcd7; margin-top: 3px; }
+.model-chip-row { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.model-chip {
+  border: 1px solid rgba(120, 170, 255, 0.35);
+  background: rgba(20, 40, 72, 0.75);
+  color: #dbe8fb;
+  border-radius: 999px;
+  padding: 7px 11px;
+  min-height: 38px;
+  cursor: pointer;
+  font-size: 0.84rem;
+}
+.model-chip.selected { background: #2a5dab; border-color: #8fc1ff; color: #fff; }
+.optional-block {
+  border: 1px solid rgba(120, 160, 220, 0.16);
+  border-radius: 12px;
+  padding: 10px 12px;
+  margin: 8px 0;
+  background: rgba(8, 14, 26, 0.45);
+}
+.check-line { display: flex; align-items: center; gap: 8px; font-weight: 600; min-height: 40px; cursor: pointer; }
+.check-line input { min-width: 18px; min-height: 18px; }
+.optional-fields { margin-top: 6px; padding-left: 26px; }
+.review-box {
+  border: 1px dashed rgba(120, 160, 220, 0.3);
+  border-radius: 12px;
+  padding: 10px 12px;
+  font-size: 0.9rem;
+  color: #cad9ef;
+  line-height: 1.5;
+  white-space: pre-wrap;
+}
+.setup-output {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: rgba(4, 8, 15, 0.75);
+  border-radius: 10px;
+  padding: 10px;
+  font-size: 0.82rem;
+  color: #c9dcf5;
+  min-height: 44px;
+}
+@media (max-width: 640px) {
+  .setup-wrap { padding: 12px 10px 48px; }
+  .setup-card { padding: 13px; }
+  .setup-steps a { flex: 1 1 45%; }
+  .optional-fields { padding-left: 0; }
+}

@@ -40,6 +40,7 @@ from . import lab as lab_mod
 from . import vision as vis
 from . import tools as tools_mod
 from . import companion as comp_mod
+from . import setup as setup_mod
 
 logging.basicConfig(
     level=logging.INFO,
@@ -83,9 +84,8 @@ def _chat_limits(c: dict[str, Any]) -> dict[str, Any]:
     providers = c.get("providers") or {}
     lc = providers.get("llama_cpp") or {}
     oc = providers.get("ollama") or {}
-    # Effective limits follow the default conversation provider (Bryce/llama.cpp),
-    # falling back to Ollama limits when llama_cpp is not configured.
-    use_lc = bool(str(lc.get("base_url") or "").strip() and str(lc.get("default_model") or "").strip())
+    # Effective limits follow the selected default conversation provider.
+    use_lc = _default_chat_provider(c) == "llama_cpp"
     active = lc if use_lc else oc
     return {
         "max_concurrent": int(active.get("max_concurrent") or 1),
@@ -154,6 +154,23 @@ def cfg() -> dict[str, Any]:
     return _cfg_cache
 
 
+def _default_chat_provider(c: dict[str, Any]) -> str:
+    """Choose the default chat provider. Legacy behavior kept when unset."""
+    setup_provider = str((c.get("setup") or {}).get("chat_provider") or "").strip().lower()
+    providers = c.get("providers") or {}
+    lc = providers.get("llama_cpp") or {}
+    oc = providers.get("ollama") or {}
+    lc_ready = bool(str(lc.get("base_url") or "").strip() and str(lc.get("default_model") or "").strip())
+    ol_ready = bool(str(oc.get("base_url") or "").strip())
+    if setup_provider == "ollama":
+        return "ollama"
+    if setup_provider == "llama_cpp":
+        return "llama_cpp"
+    if setup_provider == "none":
+        return "none" if not (lc_ready or ol_ready) else ("llama_cpp" if lc_ready else "ollama")
+    return "llama_cpp" if lc_ready else "ollama"
+
+
 def reload_cfg() -> dict[str, Any]:
     global _cfg_cache
     _cfg_cache = load_config()
@@ -165,18 +182,27 @@ def reload_cfg() -> dict[str, Any]:
 
 
 def default_conversation_model(c: dict[str, Any] | None = None) -> str:
-    """Default conversation model: Portable Bryce ALS Q4_K_M when configured."""
+    """Default conversation model: selected provider model, legacy Bryce when set."""
     conf = c if c is not None else cfg()
     lc = (conf.get("providers") or {}).get("llama_cpp") or {}
-    lc_model = str(lc.get("default_model") or "").strip()
-    if str(lc.get("base_url") or "").strip() and lc_model:
-        return lc_model
     oc = (conf.get("providers") or {}).get("ollama") or {}
+    lc_model = str(lc.get("default_model") or "").strip()
+    provider = _default_chat_provider(conf)
+    if provider == "llama_cpp" and str(lc.get("base_url") or "").strip() and lc_model:
+        return lc_model
+    if provider == "ollama":
+        oc_model = str(oc.get("default_model") or "").strip()
+        if oc_model:
+            return oc_model
+        profile = intel.resolve_profile(conf)
+        profile_model = str(profile.get("model") or "")
+        if profile_model and profile_model != "als-bryce-q4km":
+            return profile_model
     profile = intel.resolve_profile(conf)
     profile_model = str(profile.get("model") or "")
     if profile_model and profile_model != "als-bryce-q4km":
         return profile_model
-    return str(oc.get("default_model") or "qwen3.5:4b")
+    return str(oc.get("default_model") or "")
 
 
 def conversation_model(c: dict[str, Any] | None = None) -> str:
@@ -203,7 +229,8 @@ def _model_route_options(
     lc = (c.get("providers") or {}).get("llama_cpp") or {}
     lc_base = prov.llama_cpp_base(c)
     lc_model = prov.llama_cpp_model(c)
-    display_name = str(lc.get("display_name") or lc_model or "Bryce ALS Q4_K_M")
+    display_name = str(lc.get("display_name") or lc_model or "llama.cpp")
+    default_provider = _default_chat_provider(c)
     opts: list[dict[str, Any]] = []
     if lc_base and lc_model:
         opts.append(
@@ -214,7 +241,7 @@ def _model_route_options(
                 "provider": "llama_cpp",
                 "host": prov.friendly_host(lc_base),
                 "base_url": lc_base,
-                "default": True,
+                "default": default_provider == "llama_cpp",
                 "available": bool(lc_st.ok),
                 "state": lc_st.state,
             }
@@ -230,7 +257,7 @@ def _model_route_options(
                 "provider": "ollama",
                 "host": prov.friendly_host(prov.ollama_base(c)),
                 "base_url": prov.ollama_base(c),
-                "default": False,
+                "default": default_provider == "ollama" and m == str((c.get("providers") or {}).get("ollama", {}).get("default_model") or ""),
                 "available": bool(ol_st.ok),
                 "state": ol_st.state,
             }
@@ -245,7 +272,9 @@ async def _model_snapshot(c: dict[str, Any], selected: str | None = None) -> dic
     lc_base = prov.llama_cpp_base(c)
     lc_model = prov.llama_cpp_model(c)
     default_model = default_conversation_model(c)
-    default_provider = "llama_cpp" if (lc_base and lc_model) else "ollama"
+    default_provider = _default_chat_provider(c)
+    if default_provider == "none":
+        default_provider = "ollama"
     default_display = str(lc.get("display_name") or lc_model or default_model)
     sel = (selected or "").strip() or default_model
     option = next((o for o in options if o["id"] == sel), None)
@@ -593,12 +622,14 @@ async def health() -> dict[str, Any]:
     return {
         "status": "ok",
         "version": __version__,
-        "candidate_version": "2.1.0",
+        "candidate_version": __version__,
         "uptime_sec": round(time.time() - START_TS, 1),
         "time": time.time(),
         "prewarm": _prewarm_state,
         "chat_runtime": _chat_runtime(),
-        "inference_mode": "remote-lan-only",
+        "inference_mode": "local-allowed" if setup_mod.local_inference_allowed(cfg()) else "remote-lan-only",
+        "deployment": cfg().get("deployment") or {},
+        "setup_completed": setup_mod.setup_status(cfg()).get("completed", False),
         "config_status": cst,
         "state_authority": os.environ.get("KPC_STATE_AUTHORITY", "single-process"),
     }
@@ -636,7 +667,9 @@ async def prewarm() -> dict[str, Any]:
         "display_name": lst.extra.get("display_name"),
     }
     default_model = default_conversation_model(c)
-    default_provider = "llama_cpp" if prov.llama_cpp_base(c) and prov.llama_cpp_model(c) else "ollama"
+    default_provider = _default_chat_provider(c)
+    if default_provider == "none":
+        default_provider = "ollama"
     if default_provider == "llama_cpp":
         if not lst.ok:
             out["ok"] = False
@@ -695,6 +728,91 @@ async def get_public_config() -> dict[str, Any]:
 @app.get("/api/providers/status")
 async def providers_status() -> dict[str, Any]:
     return await prov.gather_status(cfg())
+
+
+# ---------- portable setup / capabilities (2.2) ----------
+
+
+@app.get("/api/capabilities")
+async def api_capabilities() -> dict[str, Any]:
+    c = cfg()
+    status = await prov.gather_status(c)
+    caps = await setup_mod.capabilities(c, status=status)
+    return {
+        "ok": True,
+        "version": __version__,
+        "setup": setup_mod.setup_status(c),
+        "capabilities": caps,
+    }
+
+
+@app.get("/api/setup/resources")
+async def api_setup_resources() -> dict[str, Any]:
+    return {
+        "ok": True,
+        "system": setup_mod.system_resources(),
+        "optional_stack": setup_mod.suggest_optional_stack(cfg()),
+        "setup": setup_mod.setup_status(cfg()),
+    }
+
+
+@app.get("/api/setup/status")
+async def api_setup_status() -> dict[str, Any]:
+    c = cfg()
+    status = await prov.gather_status(c)
+    caps = await setup_mod.capabilities(c, status=status)
+    return {
+        "ok": True,
+        "version": __version__,
+        "setup": setup_mod.setup_status(c),
+        "deployment": {
+            "mode": (c.get("deployment") or {}).get("mode", "lan"),
+            "allow_local_inference": setup_mod.local_inference_allowed(c),
+        },
+        "system": setup_mod.system_resources(),
+        "capabilities": caps,
+        "optional_stack": setup_mod.suggest_optional_stack(c),
+        "tools": {
+            "internet_enabled": bool((c.get("tools") or {}).get("internet_enabled")),
+            "weather_location": (c.get("tools") or {}).get("weather_location") or "",
+            "offline_intentional": not bool((c.get("tools") or {}).get("internet_enabled")),
+        },
+        "current": setup_mod.current_summary(c),
+        "config_status": config_status(),
+    }
+
+
+@app.get("/api/setup/discover")
+async def api_setup_discover(
+    mode: str | None = None, extra: str | None = None, _: None = Depends(require_admin)
+) -> dict[str, Any]:
+    extras = [x.strip() for x in (extra or "").split(",") if x.strip()]
+    return await setup_mod.discover(cfg(), mode=mode, extra=extras)
+
+
+@app.post("/api/setup/discover")
+async def api_setup_discover_post(body: dict[str, Any], _: None = Depends(require_admin)) -> dict[str, Any]:
+    mode = body.get("mode")
+    extras = body.get("endpoints") if isinstance(body.get("endpoints"), list) else []
+    return await setup_mod.discover(cfg(), mode=mode, extra=[str(x) for x in extras])
+
+
+@app.post("/api/setup/test")
+async def api_setup_test(body: dict[str, Any], _: None = Depends(require_admin)) -> dict[str, Any]:
+    return await setup_mod.test_connection(cfg(), body)
+
+
+@app.post("/api/setup/apply")
+async def api_setup_apply(body: dict[str, Any], _: None = Depends(require_admin)) -> dict[str, Any]:
+    try:
+        result = setup_mod.apply_setup(cfg(), body)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    result.pop("config", None)
+    reload_cfg()
+    result["setup"] = setup_mod.setup_status(cfg())
+    result["capabilities"] = await setup_mod.capabilities(cfg())
+    return result
 
 
 @app.get("/api/intelligence/profiles")
@@ -957,6 +1075,12 @@ async def speak(body: SpeakRequest, _: None = Depends(require_chat_auth)):
     except Exception as e:
         if cancel_ev is not None and cancel_ev.is_set():
             raise HTTPException(409, "Samwise request cancelled") from e
+        msg = str(e)
+        if "No remote LAN TTS endpoint" in msg or "not configured" in msg.lower():
+            raise HTTPException(
+                503,
+                "Voice output is not configured. Text chat works normally; connect TTS in Setup if you want speech.",
+            ) from e
         raise HTTPException(502, f"TTS failed: {e}") from e
     finally:
         samwise.state.finish_generation(request_id, cancel_ev)
@@ -1450,7 +1574,7 @@ async def morning_briefing(device_id: str | None = None, profile_id: str | None 
     return {**base, "text": text, "providers": {
         "ollama": providers["ollama"]["ok"],
         "voice": providers["kayock_voice"]["ok"],
-    }, "candidate_version": "2.1.0"}
+    }, "candidate_version": __version__}
 
 
 # ---------- LOOI Ultra: reliable chat, vision, memory, tools, games ----------
@@ -1897,11 +2021,16 @@ async def chat(
     lc_base = prov.llama_cpp_base(c)
     lc_model = prov.llama_cpp_model(c)
     default_model = default_conversation_model(c)
-    default_provider = "llama_cpp" if (lc_base and lc_model) else "ollama"
+    default_provider = _default_chat_provider(c)
     selected_model = (body.model or "").strip() or default_model
-    selected_provider = "llama_cpp" if (lc_base and lc_model and selected_model == lc_model) else "ollama"
-    if not body.model and default_provider == "llama_cpp":
+    if default_provider == "llama_cpp" and lc_base and lc_model and selected_model == lc_model:
         selected_provider = "llama_cpp"
+    elif not body.model and default_provider == "ollama":
+        selected_provider = "ollama"
+    elif body.model and lc_model and selected_model == lc_model and lc_base:
+        selected_provider = "llama_cpp"
+    else:
+        selected_provider = "ollama"
     base = lc_base if selected_provider == "llama_cpp" else ollama_base
     total_timeout = float((lc if selected_provider == "llama_cpp" else oc).get("total_timeout_sec") or 120)
     deadline = time.perf_counter() + total_timeout
@@ -2023,9 +2152,11 @@ async def chat(
         except _StreamCancelled as e:
             raise HTTPException(503, f"LAN chat {e}") from e
         except Exception as e:
-            raise HTTPException(
-                503, f"LAN model backend unavailable (no Station fallback): {e}"
-            ) from e
+            if not setup_mod.local_inference_allowed(c):
+                detail_msg = f"LAN model backend unavailable (no Station fallback): {e}"
+            else:
+                detail_msg = f"Model backend unavailable: {e}. Open Setup to check the model server."
+            raise HTTPException(503, detail_msg) from e
         reply = "".join(chunks).strip() or "(no response)"
         if not _turn_is_current():
             raise HTTPException(409, "turn was superseded by a newer message")
@@ -2225,14 +2356,30 @@ async def chat(
                 return
             err = str(e)
             log.warning("chat stream error: %s", err)
+            _oc_cfg = (c.get("providers") or {}).get("ollama") or {}
+            _lc_cfg = (c.get("providers") or {}).get("llama_cpp") or {}
+            no_model = not (
+                (selected_provider == "ollama" and _oc_cfg.get("base_url"))
+                or (selected_provider == "llama_cpp" and _lc_cfg.get("base_url"))
+            )
             if isinstance(e, prov.LocalInferenceBlocked):
                 fallback = (
-                    "LAN inference is not configured for Ultra; Station will not load a model. "
-                    "Set providers.llama_cpp.base_url (default Bryce) or providers.ollama.base_url to a LAN model server."
+                    "Local inference is not enabled for this deployment. Open Setup and choose "
+                    "single-computer mode, or configure a LAN model server. Offline tools still work."
+                )
+            elif no_model:
+                fallback = (
+                    "No chat model is connected. Open Setup to connect Ollama or an "
+                    "OpenAI-compatible llama.cpp server. Offline tools, games and memory still work."
+                )
+            elif not setup_mod.local_inference_allowed(c):
+                fallback = (
+                    "LAN model backend is busy or offline. I did not fall back to Station. "
+                    f"Detail: {err[:180]}"
                 )
             else:
                 fallback = (
-                    "LAN model backend is busy or offline. I did not fall back to Station. "
+                    "The chat model is busy or offline. Open Setup to check the model server. "
                     f"Detail: {err[:180]}"
                 )
             label_err = "LAN model unavailable"
@@ -2826,7 +2973,7 @@ async def no_cache_shell(request: Request, call_next):
     release is picked up immediately; versioned JS/CSS stay cacheable."""
     response = await call_next(request)
     path = request.url.path
-    if path in ("/", "/settings", "/sw.js", "/manifest.webmanifest", "/product", "/product/"):
+    if path in ("/", "/settings", "/setup", "/sw.js", "/manifest.webmanifest", "/product", "/product/"):
         response.headers["Cache-Control"] = "no-cache, no-store, must-revalidate"
         response.headers["Pragma"] = "no-cache"
     return response
@@ -2841,6 +2988,11 @@ async def index():
 @app.get("/settings")
 async def settings_page():
     return FileResponse(WEB_DIR / "settings.html")
+
+
+@app.get("/setup")
+async def setup_page():
+    return FileResponse(WEB_DIR / "setup.html")
 
 
 @app.get("/product")

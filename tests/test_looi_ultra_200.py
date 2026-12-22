@@ -12,6 +12,17 @@ import pytest
 from fastapi.testclient import TestClient
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def _lab_defaults():
+    """Legacy lab config used by these 2.1 lab-routing tests (2.2 defaults are generic)."""
+    import yaml
+    from server.config import DEFAULTS as _base, LAB_EXAMPLE_CONFIG, _deep_merge
+
+    raw = yaml.safe_load(LAB_EXAMPLE_CONFIG.read_text(encoding="utf-8")) or {}
+    return _deep_merge(_base, raw)
+
+
 MAIN = (ROOT / "server" / "main.py").read_text(encoding="utf-8")
 APP = (ROOT / "web" / "js" / "app.js").read_text(encoding="utf-8")
 VOICE = (ROOT / "web" / "js" / "voice.js").read_text(encoding="utf-8")
@@ -25,7 +36,7 @@ CSS = (ROOT / "web" / "css" / "app.css").read_text(encoding="utf-8")
 def test_version_200():
     from server import __version__
 
-    assert __version__ == "2.1.0"
+    assert __version__ == "2.2.0-rc1"
 
 
 def test_live_ptt_and_voice_preserved():
@@ -90,8 +101,8 @@ def test_memory_tools_ui_contract():
 
 
 def test_text_first_tablet_and_assets():
-    assert "ultra.js?v=2.1.0" in INDEX
-    assert 'CACHE = "kpc-shell-v2.1.0"' in SW
+    assert "ultra.js?v=2.2.0-rc1" in INDEX
+    assert 'CACHE = "kpc-shell-v2.2.0-rc1"' in SW
     assert "@media (max-width: 900px)" in CSS
     assert "font-size: 16px" in CSS
 
@@ -219,7 +230,7 @@ def test_weather_lookup_are_opt_in_and_labeled(monkeypatch):
 def _test_client(tmp_path, monkeypatch):
     from server import main as main_mod
     from server import memory as mem
-    from server.config import DEFAULTS
+    DEFAULTS = _lab_defaults()
 
     monkeypatch.setattr(mem, "DB_PATH", tmp_path / "api.db")
     mem.init_db()
@@ -311,7 +322,7 @@ def test_api_vision_unavailable_does_not_break_voice_chat(tmp_path, monkeypatch)
 def test_remote_only_routing_and_guards(tmp_path, monkeypatch):
     from server import main as main_mod
     from server import providers as prov
-    from server.config import DEFAULTS
+    DEFAULTS = _lab_defaults()
 
     oc = DEFAULTS["providers"]["ollama"]
     vc = DEFAULTS["providers"]["kayock_voice"]
