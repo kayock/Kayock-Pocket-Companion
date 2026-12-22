@@ -1,0 +1,3 @@
+39fd0858fdebeeef060431a2b5194a893e131b26cb07f3955d16118a6dc3b7cf  Kayock-Pocket-Companion-v2.2.0.tar.gz
+380586be864ae5d98315d024871cb8f4fe27cb2fa37c3c704776ad949ef99381  pocket-companion-2.2.0-dev-signed.apk
+0a90dfa4c57e5b257fe78da59235fc07006a701fad7da4e1fa83ec68f01ea002  pocket-companion-2.2.0-debug.apk
