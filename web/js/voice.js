@@ -289,6 +289,8 @@
       this._gen = 0;
       /** Epoch ms — ignore mic results until this time (echo hangover). */
       this.echoMuteUntil = 0;
+      /** Post-TTS mute window; a caller may tune this within safe bounds. */
+      this.echoMuteMs = 450;
       this._firstAudibleMarked = false;
       this._currentSource = null;
       this._currentGain = null;
@@ -307,6 +309,87 @@
       this._audioUnlocked = false;
       /** Raised-finger gesture pauses current speech without discarding it. */
       this._pausedByGesture = false;
+      /** Bounded one-sentence TTS lookahead (2.1). Never plays ahead of current item. */
+      this._prefetchLimit = 1;
+      this._prefetchAbort = null;
+      this._prefetchBytes = 0;
+      this._maxPrefetchBytes = 2 * 1024 * 1024;
+      this._prefetchHits = 0;
+      this._prefetchMisses = 0;
+      this._prefetchInflight = 0;
+    }
+
+    /** Release any lookahead fetch/decode without touching current playback. */
+    _clearPrefetch() {
+      try {
+        if (this._prefetchAbort) this._prefetchAbort.abort();
+      } catch {}
+      this._prefetchAbort = null;
+      this._prefetchInflight = 0;
+      this._prefetchBytes = 0;
+      for (const item of this.queue) {
+        if (item && typeof item === "object" && item._prefetched) item._prefetched = null;
+      }
+    }
+
+    getPrefetchStats() {
+      return {
+        lookahead: this._prefetchLimit,
+        hits: this._prefetchHits,
+        misses: this._prefetchMisses,
+        inflight: this._prefetchInflight,
+        buffered_bytes: this._prefetchBytes,
+        bounded_bytes: this._maxPrefetchBytes,
+      };
+    }
+
+    _prefetchKey(item) {
+      const text = item && typeof item === "object" ? item.text : String(item || "");
+      return `${this.voice}|${this.speed}|${text}`;
+    }
+
+    /** Fetch+decode the next queued sentence while the current one plays. Bounded to 1 item. */
+    _schedulePrefetch(gen) {
+      if (this._prefetchLimit < 1) return;
+      if (gen !== this._gen || this._replayActive) return;
+      if (this._prefetchInflight >= this._prefetchLimit) return;
+      const next = this.queue[0];
+      if (!next || typeof next !== "object") return;
+      if (next.bytes || next._prefetched) return;
+      if (next.noFallback && !next.samwiseRequestId) return;
+      if (!this.audioCtx) return;
+      const key = this._prefetchKey(next);
+      const ac = new AbortController();
+      this._prefetchAbort = ac;
+      this._prefetchInflight = 1;
+      const payload = { text: next.text, voice: this.voice, speed: this.speed != null ? this.speed : 1 };
+      if (next.samwiseRequestId) payload.request_id = next.samwiseRequestId;
+      (async () => {
+        try {
+          const res = await fetch("/api/speak", {
+            method: "POST",
+            headers: this.headers(),
+            signal: ac.signal,
+            body: JSON.stringify(payload),
+          });
+          if (!res.ok) throw new Error("TTS " + res.status);
+          const buf = await res.arrayBuffer();
+          if (gen !== this._gen || ac.signal.aborted) return;
+          if (buf.byteLength > this._maxPrefetchBytes) return;
+          const audioBuf = await this.audioCtx.decodeAudioData(buf.slice(0));
+          if (gen !== this._gen || ac.signal.aborted) return;
+          const stillQueued = this.queue.includes(next);
+          if (!stillQueued || next.bytes || next._prefetched) return;
+          next._prefetched = { key, bytes: buf, audioBuf, at: Date.now() };
+          this._prefetchBytes = buf.byteLength;
+          this.onTiming("tts_prefetch_ready", { text: next.text, bytes: buf.byteLength });
+        } catch {
+          /* best effort: the normal _speakOne path fetches on demand */
+        } finally {
+          if (this._prefetchAbort === ac) this._prefetchAbort = null;
+          if (this._prefetchInflight && gen === this._gen) this._prefetchInflight = 0;
+        }
+      })();
     }
 
     setVoice(v) {
@@ -442,13 +525,15 @@
 
     /** Short post-TTS mute only — never permanent. */
     armEchoMute(ms) {
-      const until = Date.now() + Math.max(0, ms || 450);
+      const base = ms != null ? ms : this.echoMuteMs != null ? this.echoMuteMs : 450;
+      const dur = Math.max(0, Math.min(1200, base));
+      const until = Date.now() + dur;
       this.echoMuteUntil = Math.max(this.echoMuteUntil, until);
       this.onEchoMute(true, this.echoMuteUntil);
       clearTimeout(this._echoTimer);
       this._echoTimer = setTimeout(() => {
         if (!this.echoMuted) this.onEchoMute(false, 0);
-      }, ms + 30);
+      }, dur + 30);
     }
 
     clearEchoMute() {
@@ -466,6 +551,7 @@
         } catch {}
       }
       this._gen++;
+      this._clearPrefetch();
       this.queue = [];
       this.playing = false;
       this._currentItem = null;
@@ -586,6 +672,7 @@
       if (cur && cur.samwiseRequestId === requestId) {
         cancelled = true;
         this._gen++;
+        this._clearPrefetch();
         this._samwiseStartedFor = null;
         try {
           if (this._speakAbort) this._speakAbort.abort();
@@ -660,7 +747,7 @@
         }
         if (this._currentItem === item) this._currentItem = null;
         // Brief mute so recognition does not ingest tail of playback
-        if (gen === this._gen) this.armEchoMute(450);
+        if (gen === this._gen) this.armEchoMute(this.echoMuteMs != null ? this.echoMuteMs : 450);
       }
       if (gen === this._gen) {
         this.playing = false;
@@ -676,21 +763,36 @@
       const ac = new AbortController();
       this._speakAbort = ac;
       try {
-        const payload = {
-          text,
-          voice: this.voice,
-          speed: this.speed != null ? this.speed : 1,
-        };
-        if (item && item.samwiseRequestId) payload.request_id = item.samwiseRequestId;
-        const res = await fetch("/api/speak", {
-          method: "POST",
-          headers: this.headers(),
-          signal: ac.signal,
-          body: JSON.stringify(payload),
-        });
-        if (!res.ok) throw new Error("TTS " + res.status);
-        const buf = await res.arrayBuffer();
-        this.onTiming("tts_audio_ready", { bytes: buf.byteLength });
+        let buf = null;
+        let audioBuf = null;
+        const expectedKey = this._prefetchKey(item || { text });
+        const pre = item && item._prefetched;
+        if (pre && pre.key === expectedKey && gen === this._gen) {
+          buf = pre.bytes;
+          audioBuf = pre.audioBuf;
+          item._prefetched = null;
+          this._prefetchBytes = 0;
+          this._prefetchHits += 1;
+          this.onTiming("tts_prefetch_hit", { text, saved_ms: 0 });
+        } else {
+          if (!item || !item.bytes) this._prefetchMisses += 1;
+          if (item) item._prefetched = null;
+          const payload = {
+            text,
+            voice: this.voice,
+            speed: this.speed != null ? this.speed : 1,
+          };
+          if (item && item.samwiseRequestId) payload.request_id = item.samwiseRequestId;
+          const res = await fetch("/api/speak", {
+            method: "POST",
+            headers: this.headers(),
+            signal: ac.signal,
+            body: JSON.stringify(payload),
+          });
+          if (!res.ok) throw new Error("TTS " + res.status);
+          buf = await res.arrayBuffer();
+          this.onTiming("tts_audio_ready", { bytes: buf.byteLength });
+        }
         if (gen !== this._gen || ac.signal.aborted) return;
         if (item && item.reply) {
           if (!this._pendingReply) this._pendingReply = [];
@@ -705,8 +807,11 @@
         if (!pausedNow && this.audioCtx.state !== "running") {
           throw new Error("Browser audio is blocked; click Enable Samwise in the tab");
         }
-        const audioBuf = await this.audioCtx.decodeAudioData(buf.slice(0));
+        if (!audioBuf) audioBuf = await this.audioCtx.decodeAudioData(buf.slice(0));
         if (gen !== this._gen || ac.signal.aborted) return;
+        // Start bounded lookahead only when current audio is about to play,
+        // so decoding the next sentence never delays the current one.
+        this._schedulePrefetch(gen);
         await this._playBuffer(audioBuf, gen, false, item);
       } finally {
         if (this._speakAbort === ac) this._speakAbort = null;
@@ -2236,6 +2341,10 @@
       bargeThreshold,
       bargeMs,
       bargePrerollMs,
+      deviceId,
+      onDeviceLost,
+      maxUtteranceSec,
+      partialIntervalMs,
     }) {
       this.headers = headers || (() => ({}));
       this.sttUrl = sttUrl || "/api/stt";
@@ -2251,6 +2360,10 @@
       this.bargeThreshold = bargeThreshold != null ? bargeThreshold : 0.045;
       this.bargeMs = bargeMs != null ? bargeMs : 140;
       this.bargePrerollMs = bargePrerollMs != null ? bargePrerollMs : 420;
+      this.deviceId = deviceId || null;
+      this.onDeviceLost = onDeviceLost || (() => {});
+      this.maxUtteranceSec = maxUtteranceSec != null ? Math.max(5, Math.min(30, maxUtteranceSec)) : 20;
+      this.partialIntervalMs = partialIntervalMs != null ? Math.max(500, partialIntervalMs) : 1400;
       this.stream = null;
       this.ctx = null;
       this.node = null;
@@ -2278,16 +2391,34 @@
       this._startToken = (this._startToken || 0) + 1;
       const myToken = this._startToken;
       try {
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-          video: false,
-        });
+        const baseAudio = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+        const preferred = this.deviceId
+          ? { audio: { ...baseAudio, deviceId: { exact: this.deviceId } }, video: false }
+          : { audio: baseAudio, video: false };
+        let stream;
+        try {
+          stream = await navigator.mediaDevices.getUserMedia(preferred);
+        } catch (e) {
+          // Device unplugged/stale id/overconstrained: fall back to the default mic.
+          if (!this.deviceId) throw e;
+          stream = await navigator.mediaDevices.getUserMedia({ audio: baseAudio, video: false });
+          this.deviceId = null;
+        }
         // Stop called while permission prompt was pending: release and abort.
         if (myToken !== this._startToken) {
           try { stream.getTracks().forEach((t) => t.stop()); } catch {}
           return false;
         }
         this.stream = stream;
+        try {
+          for (const t of stream.getTracks ? stream.getTracks() : []) {
+            t.onended = () => {
+              if (this.running && this.stream === stream) {
+                try { this.onDeviceLost(t); } catch {}
+              }
+            };
+          }
+        } catch {}
         this.ctx = new (window.AudioContext || window.webkitAudioContext)();
         this.inputRate = this.ctx.sampleRate || 48000;
         if (this.ctx.state === "suspended") await this.ctx.resume();
@@ -2390,17 +2521,18 @@
         this.speaking = true;
         this.speechChunks.push(c);
         this.speechSamples += c.length;
-        // Bound long utterances: cap retained audio at ~20s, then finish/upload.
-        if (this.speechSamples > this.inputRate * 20) {
-          const keep = Math.floor(this.inputRate * 20);
+        // Bound long utterances: cap retained audio, then finish/upload.
+        const maxUtteranceSamples = Math.floor(this.inputRate * this.maxUtteranceSec);
+        if (this.speechSamples > maxUtteranceSamples) {
+          const keep = maxUtteranceSamples;
           while (this.speechSamples > keep && this.speechChunks.length > 1) {
             this.speechSamples -= this.speechChunks.shift().length;
           }
           if (!this.finalInFlight) this._finishUtterance();
         }
         this._speechWasActive = true;
-        // Streaming partial every ~1.4s while speech continues.
-        if (!this.partialInFlight && now - this.lastPartialAt > 1400 && this.speechSamples > this.inputRate * 0.9) {
+        // Streaming partial at a bounded interval while speech continues.
+        if (!this.partialInFlight && now - this.lastPartialAt > this.partialIntervalMs && this.speechSamples > this.inputRate * 0.9) {
           this.lastPartialAt = now;
           this._uploadPartial();
         }
