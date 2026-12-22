@@ -157,6 +157,10 @@ def cfg() -> dict[str, Any]:
 def reload_cfg() -> dict[str, Any]:
     global _cfg_cache
     _cfg_cache = load_config()
+    try:
+        mem.configure_embeddings(_cfg_cache)
+    except Exception:
+        pass
     return _cfg_cache
 
 
@@ -589,7 +593,7 @@ async def health() -> dict[str, Any]:
     return {
         "status": "ok",
         "version": __version__,
-        "candidate_version": "2.1.0-dev1",
+        "candidate_version": "2.1.0-rc1",
         "uptime_sec": round(time.time() - START_TS, 1),
         "time": time.time(),
         "prewarm": _prewarm_state,
@@ -1446,7 +1450,7 @@ async def morning_briefing(device_id: str | None = None, profile_id: str | None 
     return {**base, "text": text, "providers": {
         "ollama": providers["ollama"]["ok"],
         "voice": providers["kayock_voice"]["ok"],
-    }, "candidate_version": "2.1.0-dev1"}
+    }, "candidate_version": "2.1.0-rc1"}
 
 
 # ---------- LOOI Ultra: reliable chat, vision, memory, tools, games ----------
@@ -1843,7 +1847,7 @@ async def chat(
     hist_limit = min(6, max(2, int(intel_profile.get("max_history_messages") or 6)))
     history = prev_turns[-hist_limit:]
     memory_block = mem.relevant_facts_prompt_block(
-        text, profile_id=profile_id, limit=6, max_chars=800
+        text, profile_id=profile_id, limit=6, max_chars=800, cfg=c
     )
     conv_block = mem.conversation_prompt_block(conv_id, text)
     vision_ctx = mem.get_vision_context(conv_id) if conv_id else ""

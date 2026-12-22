@@ -66,22 +66,31 @@ def bench_memory():
         )
         mem.add_turn(conv, role, text, device_id="bench", profile_id="default")
 
-    # Labeled queries: each targets a fact by unique token/number plus a paraphrase token.
+    # Labeled queries: each targets a default-profile fact by unique number plus
+    # a paraphrase token. Facts at i%5==0 belong to the "other" profile and are
+    # intentionally excluded by profile isolation, so pick default-profile facts.
     queries = []
     for k in range(12):
         i = k * 13 + 2
+        if i % 5 == 0:
+            i += 1
         p = projects[i % len(projects)]
         it = items[(i * 5) % len(items)]
         queries.append((f"where is the {p} {it} label {i}", f"label {i}"))
+    # Explicit profile-isolation probes (targets live in the other profile).
+    isolation_queries = []
+    for i in (80, 145):
+        p = projects[i % len(projects)]
+        it = items[(i * 5) % len(items)]
+        isolation_queries.append((f"where is the {p} {it} label {i}", f"label {i}"))
     for k in range(6):
         i = k * 20 + 5
-        conv = f"conv-{i // 20}"
         queries.append((f"what did we decide about {items[(i * 3) % len(items)]} in session {i}", f"Session note {i}:"))
 
     hits = 0
     mrr = 0.0
     fts_ms = []
-    like_hits = 0
+    liked = 0
     for q, marker in queries:
         t0 = time.perf_counter()
         res = mem.recall_search(q, profile_id="default", limit=5)
@@ -89,11 +98,20 @@ def bench_memory():
         # naive baseline: substring match on the full query string
         like_rows = [f for f in mem.list_facts(limit=1000, profile_id="default") if q.lower() in f["content"].lower()]
         if any(marker in (r["content"] or "") for r in like_rows[:5]):
-            like_hits += 1
+            liked += 1
         rank = next((idx + 1 for idx, r in enumerate(res) if marker in (r["content"] or "")), None)
         if rank:
             hits += 1
             mrr += 1.0 / rank
+    # Profile isolation: queries for "other"-profile facts must return nothing from default.
+    isolation_leaks = 0
+    for q, marker in isolation_queries:
+        res = mem.recall_search(q, profile_id="default", limit=5)
+        if any(marker in (r["content"] or "") for r in res):
+            isolation_leaks += 1
+        res_other = mem.recall_search(q, profile_id="other", limit=5)
+        if not any(marker in (r["content"] or "") for r in res_other):
+            isolation_leaks += 1
 
     # Repeat queries for latency distribution (warm cache / prepared statements).
     q = queries[0][0]
@@ -119,7 +137,9 @@ def bench_memory():
         "recall": {
             "fts_hit_at_5": f"{hits}/{len(queries)}",
             "fts_mrr": round(mrr / len(queries), 3),
-            "naive_like_hit_at_5": f"{like_hits}/{len(queries)}",
+            "naive_like_hit_at_5": f"{liked}/{len(queries)}",
+            "profile_isolation_probes": len(isolation_queries),
+            "profile_isolation_failures": isolation_leaks,
             "fts_ms_p50": pct(fts_ms, 50),
             "fts_ms_p95": pct(fts_ms, 95),
             "warm_fts_ms_p50": pct(lat, 50),

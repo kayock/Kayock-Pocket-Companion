@@ -9,11 +9,17 @@ LOOI Ultra keeps live conversation context separate from durable memories:
 
 from __future__ import annotations
 
+import hashlib
+import ipaddress
 import json
+import math
 import re
+import socket
 import sqlite3
 import threading
 import time
+import urllib.parse
+import urllib.request
 import uuid
 from typing import Any
 
@@ -159,8 +165,28 @@ def init_db() -> None:
                        kind UNINDEXED, ref_id UNINDEXED, profile_id UNINDEXED,
                        conversation_id UNINDEXED, content, tokenize='unicode61 remove_diacritics 2')"""
             )
+            conn.execute(
+                """CREATE TABLE IF NOT EXISTS memory_embeddings (
+                       kind TEXT NOT NULL, ref_id TEXT NOT NULL,
+                       profile_id TEXT NOT NULL DEFAULT 'default',
+                       content_hash TEXT NOT NULL, dim INTEGER NOT NULL,
+                       vector_json TEXT NOT NULL, updated_at REAL NOT NULL,
+                       PRIMARY KEY (kind, ref_id))"""
+            )
             conn.executescript(
                 """
+                CREATE TRIGGER IF NOT EXISTS emb_facts_ad AFTER DELETE ON facts BEGIN
+                    DELETE FROM memory_embeddings WHERE kind='fact' AND ref_id=old.id;
+                END;
+                CREATE TRIGGER IF NOT EXISTS emb_facts_au AFTER UPDATE OF content ON facts BEGIN
+                    DELETE FROM memory_embeddings WHERE kind='fact' AND ref_id=old.id;
+                END;
+                CREATE TRIGGER IF NOT EXISTS emb_msg_ad AFTER DELETE ON messages BEGIN
+                    DELETE FROM memory_embeddings WHERE kind='turn' AND ref_id=old.id;
+                END;
+                CREATE TRIGGER IF NOT EXISTS emb_msg_au AFTER UPDATE OF content ON messages BEGIN
+                    DELETE FROM memory_embeddings WHERE kind='turn' AND ref_id=old.id;
+                END;
                 CREATE TRIGGER IF NOT EXISTS fts_facts_ai AFTER INSERT ON facts BEGIN
                     INSERT INTO memory_fts(kind,ref_id,profile_id,conversation_id,content)
                     VALUES('fact',new.id,COALESCE(new.profile_id,'default'),new.conversation_id,new.content);
@@ -431,6 +457,7 @@ def add_fact(
                 ),
             )
             conn.commit()
+            _schedule_embedding_index()
             return {
                 "id": fid,
                 "subject": subject,
@@ -878,6 +905,7 @@ def add_turn(
         finally:
             conn.close()
     _maintain_summary(conv_id)
+    _schedule_embedding_index()
     # Structured digest updates on every turn (entities, decisions, preferences, open loops).
     try:
         from . import companion as comp_mod
@@ -1099,46 +1127,77 @@ def recall_search(
     tokens = [w for w in _WORD_RE.findall((query or "").lower()) if len(w) > 1 and w not in _STOP]
     if not tokens:
         return []
-    # Quoted prefix terms joined with OR gives useful recall for paraphrases and
-    # avoids FTS syntax errors from arbitrary user punctuation.
-    match = " OR ".join('"' + t.replace('"', '') + '"*' for t in tokens[:12])
-    clauses = ["memory_fts MATCH ?"]
-    params: list[Any] = [match]
+    tokens = tokens[:12]
+
+    def _match(joiner: str) -> str:
+        return f" {joiner} ".join('"' + t.replace('"', '') + '"*' for t in tokens)
+
+    base_clauses: list[str] = []
+    base_params: list[Any] = []
     if profile_id:
-        clauses.append("COALESCE(m.profile_id,'default')=?")
-        params.append(profile_id)
+        base_clauses.append("COALESCE(m.profile_id,'default')=?")
+        base_params.append(profile_id)
     if conversation_id:
-        clauses.append("m.conversation_id=?")
-        params.append(conversation_id)
+        base_clauses.append("m.conversation_id=?")
+        base_params.append(conversation_id)
     if kinds:
         placeholders = ",".join("?" for _ in kinds)
-        clauses.append(f"m.kind IN ({placeholders})")
-        params.extend(kinds)
-    params.append(max(1, int(limit)))
+        base_clauses.append(f"m.kind IN ({placeholders})")
+        base_params.extend(kinds)
+    scope = (" AND " + " AND ".join(base_clauses)) if base_clauses else ""
+    want = max(1, int(limit))
     with _lock:
         conn = _connect()
         try:
-            rows = conn.execute(
-                f"""SELECT m.kind, m.ref_id, COALESCE(m.profile_id,'default') AS profile_id,
-                           m.conversation_id, m.content, bm25(memory_fts) AS rank,
-                           snippet(memory_fts, 4, '', '', '…', 18) AS snippet
-                    FROM memory_fts m
-                    WHERE {' AND '.join(clauses)}
-                    ORDER BY rank LIMIT ?""",
-                tuple(params),
-            ).fetchall()
-            return [
-                {
-                    "kind": r["kind"],
-                    "ref_id": r["ref_id"],
-                    "profile_id": r["profile_id"],
-                    "conversation_id": r["conversation_id"],
-                    "content": r["content"],
-                    "snippet": r["snippet"],
-                    "rank": r["rank"],
-                }
-                for r in rows
-            ]
+            def _fetch(match: str, cap: int) -> list[sqlite3.Row]:
+                return conn.execute(
+                    f"""SELECT m.kind, m.ref_id, COALESCE(m.profile_id,'default') AS profile_id,
+                               m.conversation_id, m.content, bm25(memory_fts) AS rank,
+                               snippet(memory_fts, 4, '', '', '…', 18) AS snippet
+                        FROM memory_fts m
+                        WHERE memory_fts MATCH ?{scope}
+                        ORDER BY rank LIMIT ?""",
+                    tuple([match, *base_params, cap]),
+                ).fetchall()
+
+            # All-token query first (exact constraints like a unique label),
+            # then broad OR candidates re-ranked by rarity-weighted coverage.
+            strict = _fetch(_match("AND"), max(want * 2, 10))
+            broad = _fetch(_match("OR"), 160)
+            seen: dict[tuple[str, str], dict[str, Any]] = {}
+            for r in strict:
+                seen[(r["kind"], r["ref_id"])] = dict(r)
+            for r in broad:
+                seen.setdefault((r["kind"], r["ref_id"]), dict(r))
+            if not seen:
+                return []
+            token_re = {t: re.compile(r"\b" + re.escape(t)) for t in tokens}
+            qnums = {t for t in tokens if t.isdigit()}
+            df = {t: 0 for t in tokens}
+            texts: dict[tuple[str, str], str] = {}
+            for key, row in seen.items():
+                low = (row.get("content") or "").lower()
+                texts[key] = low
+                for t in tokens:
+                    if token_re[t].search(low):
+                        df[t] += 1
+            n_docs = len(seen) + 1
+            phrase = " ".join(tokens)
+            scored: list[tuple[float, float, dict[str, Any]]] = []
+            for key, row in seen.items():
+                low = texts[key]
+                score = 0.0
+                for t in tokens:
+                    if token_re[t].search(low):
+                        score += 1.0 + math.log(1.0 + n_docs / (1.0 + df[t]))
+                        if t in qnums:
+                            score += 4.0
+                if len(tokens) > 1 and phrase in low:
+                    score += 3.0
+                row["score"] = round(score, 4)
+                scored.append((-score, float(row.get("rank") or 0.0), row))
+            scored.sort(key=lambda x: (x[0], x[1]))
+            return [row for _, _, row in scored[:want]]
         except sqlite3.OperationalError:
             # Old database before init_db FTS migration: fall back to LIKE bounded scan.
             like = "%" + tokens[0] + "%"
@@ -1152,12 +1211,288 @@ def recall_search(
             conn.close()
 
 
+# ---------- optional remote embeddings / semantic recall ----------
+
+_EMBED_CFG: dict[str, Any] = {"enabled": False}
+
+
+def embeddings_settings(cfg: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Read explicit remote-only embedding config (never localhost/Station)."""
+    c = cfg if isinstance(cfg, dict) else _EMBED_CFG
+    emb = ((c.get("providers") or {}).get("embeddings") or {}) if isinstance(c, dict) else {}
+    base = str(emb.get("base_url") or "").rstrip("/")
+    model = str(emb.get("model") or emb.get("embed_model") or "").strip()
+    return {
+        "enabled": bool(emb.get("enabled")) and bool(base) and bool(model),
+        "base_url": base,
+        "model": model,
+        "timeout_sec": float(emb.get("timeout_sec") or 12.0),
+        "max_docs": int(emb.get("max_docs") or 5000),
+        "batch_size": max(1, min(64, int(emb.get("batch_size") or 32))),
+    }
+
+
+def configure_embeddings(cfg: dict[str, Any] | None) -> dict[str, Any]:
+    """Set process-level embedding config from the app config."""
+    global _EMBED_CFG
+    _EMBED_CFG = cfg if isinstance(cfg, dict) else {"enabled": False}
+    return embeddings_settings(_EMBED_CFG)
+
+
+def _remote_embed_url(base_url: str) -> str:
+    u = urllib.parse.urlparse(base_url)
+    host = (u.hostname or "").lower()
+    if u.scheme not in ("http", "https") or not host:
+        raise ValueError("embeddings base_url must be http(s) with a host")
+    if host in ("localhost", "127.0.0.1", "::1", "0.0.0.0"):
+        raise ValueError("embeddings must use a remote LAN host, not localhost")
+    try:
+        addrs = {info[4][0] for info in socket.getaddrinfo(host, None)}
+        local = {info[4][0] for info in socket.getaddrinfo(socket.gethostname(), None)}
+    except OSError:
+        addrs, local = set(), set()
+    for a in addrs:
+        try:
+            ip = ipaddress.ip_address(a)
+        except ValueError:
+            continue
+        if ip.is_loopback or a in local:
+            raise ValueError("embeddings must not point at this Station")
+    path = (u.path.rstrip("/") or "") + "/api/embed"
+    return urllib.parse.urlunparse((u.scheme, u.netloc, path, "", "", ""))
+
+
+def _embed_texts(cfg: dict[str, Any], texts: list[str]) -> list[list[float]]:
+    es = embeddings_settings(cfg)
+    if not es["enabled"]:
+        raise RuntimeError("embeddings disabled")
+    url = _remote_embed_url(es["base_url"])
+    out: list[list[float]] = []
+    for i in range(0, len(texts), es["batch_size"]):
+        batch = texts[i : i + es["batch_size"]]
+        body = json.dumps({"model": es["model"], "input": batch}).encode("utf-8")
+        req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=es["timeout_sec"]) as r:
+            data = json.loads(r.read().decode("utf-8"))
+        vecs = data.get("embeddings")
+        if vecs is None and "embedding" in data:
+            vecs = [data["embedding"]]
+        if not isinstance(vecs, list) or len(vecs) != len(batch):
+            raise RuntimeError("embedding worker returned unexpected shape")
+        out.extend([[float(x) for x in v] for v in vecs])
+    return out
+
+
+def _content_hash(text: str) -> str:
+    return hashlib.sha256((text or "").encode("utf-8")).hexdigest()[:32]
+
+
+def index_pending_embeddings(cfg: dict[str, Any] | None = None, *, limit: int = 256) -> dict[str, Any]:
+    """Embed facts/turns that lack a current vector. Best effort; bounded."""
+    es = embeddings_settings(cfg if cfg is not None else _EMBED_CFG)
+    if not es["enabled"]:
+        return {"enabled": False, "embedded": 0}
+    use_cfg = cfg if isinstance(cfg, dict) else _EMBED_CFG
+    pending: list[tuple[str, str, str, str]] = []
+    with _lock:
+        conn = _connect()
+        try:
+            has_table = conn.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='memory_embeddings'"
+            ).fetchone()
+            if not has_table:
+                return {"enabled": True, "embedded": 0, "error": "memory_embeddings table missing"}
+            existing = {
+                (r["kind"], r["ref_id"]): r["content_hash"]
+                for r in conn.execute("SELECT kind,ref_id,content_hash FROM memory_embeddings")
+            }
+            rows = conn.execute(
+                """SELECT 'fact' AS kind, id AS ref_id, profile_id, content FROM facts
+                   WHERE COALESCE(content,'')<>''
+                   UNION ALL
+                   SELECT 'turn' AS kind, id AS ref_id, profile_id, content FROM messages
+                   WHERE COALESCE(content,'')<>'' AND COALESCE(role,'') IN ('user','assistant')
+                   LIMIT ?""",
+                (max(1, min(5000, int(es["max_docs"]))),),
+            ).fetchall()
+            for r in rows:
+                h = _content_hash(r["content"])
+                if existing.get((r["kind"], r["ref_id"])) != h:
+                    pending.append((r["kind"], r["ref_id"], r["profile_id"] or "default", r["content"]))
+                    if len(pending) >= max(1, int(limit)):
+                        break
+        finally:
+            conn.close()
+    if not pending:
+        return {"enabled": True, "embedded": 0, "model": es["model"]}
+    try:
+        vecs = _embed_texts(use_cfg, [p[3] for p in pending])
+    except Exception as e:
+        return {"enabled": True, "embedded": 0, "error": f"{type(e).__name__}: {e}", "model": es["model"]}
+    now = time.time()
+    with _lock:
+        conn = _connect()
+        try:
+            for (kind, ref_id, prof, content), vec in zip(pending, vecs):
+                conn.execute(
+                    """INSERT INTO memory_embeddings(kind,ref_id,profile_id,content_hash,dim,vector_json,updated_at)
+                       VALUES(?,?,?,?,?,?,?) ON CONFLICT(kind,ref_id) DO UPDATE SET
+                       profile_id=excluded.profile_id, content_hash=excluded.content_hash,
+                       dim=excluded.dim, vector_json=excluded.vector_json, updated_at=excluded.updated_at""",
+                    (kind, ref_id, prof, _content_hash(content), len(vec), json.dumps(vec), now),
+                )
+            conn.commit()
+        finally:
+            conn.close()
+    return {"enabled": True, "embedded": len(pending), "model": es["model"]}
+
+
+def _cosine(a: list[float], b: list[float]) -> float:
+    if not a or not b or len(a) != len(b):
+        return -1.0
+    dot = sum(x * y for x, y in zip(a, b))
+    na = math.sqrt(sum(x * x for x in a))
+    nb = math.sqrt(sum(y * y for y in b))
+    return dot / (na * nb) if na and nb else -1.0
+
+
+def semantic_search(
+    query: str,
+    *,
+    cfg: dict[str, Any] | None = None,
+    profile_id: str | None = None,
+    conversation_id: str | None = None,
+    kinds: tuple[str, ...] | None = None,
+    limit: int = 5,
+    min_score: float = 0.25,
+) -> list[dict]:
+    """Semantic recall over locally stored remote embeddings (no raw input stored)."""
+    use_cfg = cfg if isinstance(cfg, dict) else _EMBED_CFG
+    es = embeddings_settings(use_cfg)
+    if not es["enabled"] or not (query or "").strip():
+        return []
+    try:
+        qvec = _embed_texts(use_cfg, [query.strip()[:1000]])[0]
+    except Exception:
+        return []
+    clauses = ["e.profile_id<>''"]
+    params: list[Any] = []
+    if profile_id:
+        clauses.append("e.profile_id=?")
+        params.append(profile_id)
+    if kinds:
+        clauses.append("e.kind IN (" + ",".join("?" for _ in kinds) + ")")
+        params.extend(kinds)
+    with _lock:
+        conn = _connect()
+        try:
+            rows = conn.execute(
+                f"""SELECT e.kind, e.ref_id, e.profile_id, e.vector_json, e.content_hash,
+                           COALESCE(f.content, m.content) AS content,
+                           COALESCE(f.conversation_id, m.conversation_id) AS conversation_id
+                    FROM memory_embeddings e
+                    LEFT JOIN facts f ON e.kind='fact' AND f.id=e.ref_id
+                    LEFT JOIN messages m ON e.kind='turn' AND m.id=e.ref_id
+                    WHERE {' AND '.join(clauses)}""",
+                tuple(params),
+            ).fetchall()
+            scored: list[tuple[float, dict[str, Any]]] = []
+            for r in rows:
+                content = r["content"]
+                if not content or _content_hash(content) != r["content_hash"]:
+                    continue
+                if conversation_id and r["conversation_id"] != conversation_id:
+                    continue
+                try:
+                    vec = json.loads(r["vector_json"])
+                except (TypeError, ValueError):
+                    continue
+                s = _cosine(qvec, vec)
+                if s < min_score:
+                    continue
+                scored.append((s, {
+                    "kind": r["kind"], "ref_id": r["ref_id"],
+                    "profile_id": r["profile_id"], "conversation_id": r["conversation_id"],
+                    "content": content, "snippet": _short(content, 120),
+                    "rank": 0.0, "score": round(s, 4), "source": "semantic",
+                }))
+            scored.sort(key=lambda x: -x[0])
+            return [row for _, row in scored[: max(1, int(limit))]]
+        except sqlite3.OperationalError:
+            return []
+        finally:
+            conn.close()
+
+
+def recall_hybrid(
+    query: str,
+    *,
+    cfg: dict[str, Any] | None = None,
+    profile_id: str | None = None,
+    conversation_id: str | None = None,
+    kinds: tuple[str, ...] | None = None,
+    limit: int = 8,
+) -> list[dict]:
+    """Reciprocal-rank fusion of FTS5 and (when configured) semantic hits."""
+    fts = recall_search(query, profile_id=profile_id, conversation_id=conversation_id, kinds=kinds, limit=limit * 2)
+    sem = semantic_search(query, cfg=cfg, profile_id=profile_id, conversation_id=conversation_id, kinds=kinds, limit=limit * 2)
+    if not sem:
+        return fts[:limit]
+    fused: dict[tuple[str, str], dict[str, Any]] = {}
+    scores: dict[tuple[str, str], float] = {}
+    for rank, h in enumerate(fts, 1):
+        key = (h["kind"], h["ref_id"])
+        fused[key] = h | {"source": "fts"}
+        scores[key] = scores.get(key, 0.0) + 1.0 / (60 + rank)
+    for rank, h in enumerate(sem, 1):
+        key = (h["kind"], h["ref_id"])
+        fused.setdefault(key, h)
+        fused[key]["semantic_score"] = h.get("score")
+        scores[key] = scores.get(key, 0.0) + 1.0 / (60 + rank)
+    order = sorted(scores, key=lambda k: -scores[k])[:limit]
+    out = []
+    for k in order:
+        row = fused[k]
+        row["hybrid_score"] = round(scores[k], 5)
+        out.append(row)
+    return out
+
+
+_embed_thread_lock = threading.Lock()
+_embed_thread_running = False
+
+
+def _schedule_embedding_index() -> None:
+    """Best-effort background embedding index when remote embeddings are enabled."""
+    global _embed_thread_running
+    if not embeddings_settings(_EMBED_CFG)["enabled"]:
+        return
+    with _embed_thread_lock:
+        if _embed_thread_running:
+            return
+        _embed_thread_running = True
+    def _work() -> None:
+        global _embed_thread_running
+        try:
+            index_pending_embeddings(_EMBED_CFG, limit=64)
+        except Exception:
+            pass
+        finally:
+            with _embed_thread_lock:
+                _embed_thread_running = False
+    threading.Thread(target=_work, name="kpc-embed-index", daemon=True).start()
+
+
 def recall_prompt_block(
-    query: str, *, profile_id: str | None = None, limit: int = 5, max_chars: int = 900
+    query: str, *, profile_id: str | None = None, limit: int = 5, max_chars: int = 900,
+    cfg: dict[str, Any] | None = None,
 ) -> str:
     if not memory_enabled():
         return ""
-    hits = recall_search(query, profile_id=profile_id, limit=limit)
+    if embeddings_settings(cfg if isinstance(cfg, dict) else _EMBED_CFG)["enabled"]:
+        hits = recall_hybrid(query, cfg=cfg, profile_id=profile_id, limit=limit)
+    else:
+        hits = recall_search(query, profile_id=profile_id, limit=limit)
     if not hits:
         return ""
     lines = ["Indexed recall (ranked matches with references):"]
@@ -1168,7 +1503,8 @@ def recall_prompt_block(
 
 
 def relevant_facts_prompt_block(
-    query: str, *, profile_id: str | None = None, limit: int = 6, max_chars: int = 800
+    query: str, *, profile_id: str | None = None, limit: int = 6, max_chars: int = 800,
+    cfg: dict[str, Any] | None = None,
 ) -> str:
     """Bounded saved-fact block: pinned + query-relevant facts only."""
     if not memory_enabled():
@@ -1192,7 +1528,11 @@ def relevant_facts_prompt_block(
     # Add indexed full-text recall (deduplicated by content) for earlier turns/facts.
     seen = {f.get("content", "").lower()[:80] for f in selected}
     try:
-        hits = [h for h in recall_search(query, profile_id=profile_id, limit=limit + 2) if h["kind"] == "fact"]
+        if embeddings_settings(cfg if isinstance(cfg, dict) else _EMBED_CFG)["enabled"]:
+            raw_hits = recall_hybrid(query, cfg=cfg, profile_id=profile_id, limit=limit + 4)
+        else:
+            raw_hits = recall_search(query, profile_id=profile_id, limit=limit + 2)
+        hits = [h for h in raw_hits if h["kind"] == "fact"]
         extra_lines = []
         for h in hits:
             key = (h.get("content") or "").lower()[:80]

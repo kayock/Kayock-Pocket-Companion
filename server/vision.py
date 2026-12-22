@@ -96,6 +96,37 @@ async def _reap(proc: asyncio.subprocess.Process | None) -> None:
                 pass
 
 
+async def cancel_remote(cfg: dict[str, Any], *, timeout: float = 4.0) -> bool:
+    """Best-effort stop of the single active Portable worker after cancellation.
+
+    Closing the local SSH channel does not always terminate the remote Python
+    process, so a bounded remote pkill is sent. Guarded by the caller holding
+    the vision slot (max_concurrent=1 by default).
+    """
+    vs = _settings(cfg)
+    if not vs["enabled"]:
+        return False
+    cmd = [
+        "ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=3",
+        "-o", "StrictHostKeyChecking=accept-new", vs["ssh_host"],
+        "pkill -f 'pocket-vision-worker.py' 2>/dev/null || true",
+    ]
+    proc = None
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *cmd, stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL
+        )
+        try:
+            await asyncio.wait_for(proc.wait(), timeout=timeout)
+            return True
+        except asyncio.TimeoutError:
+            await _reap(proc)
+            return False
+    except Exception:
+        await _reap(proc)
+        return False
+
+
 async def _run_ssh(cfg: dict[str, Any], payload: dict[str, Any] | None, timeout: float) -> dict[str, Any]:
     vs = _settings(cfg)
     proc = await asyncio.create_subprocess_exec(

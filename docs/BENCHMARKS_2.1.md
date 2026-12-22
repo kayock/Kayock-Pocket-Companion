@@ -110,3 +110,71 @@ Headless Chromium (Playwright), 390×844 viewport, preview `:7476`:
 | Firmware host mock tests | **176 passed, 0 failed** |
 | Firmware compile (existing project) | success; RAM 190,312/327,680 B; flash 1,218,517/3,342,336 B |
 | Firmware binary SHA-256 | `85aebc62cfbb57c7e5ef23ce5be363c7d070386603412424b5929850dbd17137` |
+
+## 6. Release-candidate (2.1.0-rc1) measurements
+
+All times from Station on 2026-12-22. Synthetic workloads are labelled; the
+semantic benchmark calls the real Portable embedding worker explicitly.
+
+### FTS5 recall after two-stage re-ranking
+
+| Metric | 2.1.0-dev1 | 2.1.0-rc1 |
+|---|---|---|
+| Hit@5 (valid default-profile queries) | 15/18* | **18/18** |
+| MRR | 0.833 | **0.972** |
+| Naive full-phrase LIKE baseline | 0/18 | 0/18 |
+| Profile-isolation probes / failures | — | 2 / **0** |
+| Recall warm p50 / p95 | 1.43 / 1.80 ms | 4.62 / 5.08 ms |
+| Single-pass cold p50 / p95 | — | 6.45 / 7.28 ms |
+
+\*Two of the original dev1 “misses” were targets intentionally stored in the
+`other` profile; profile isolation must exclude them. The benchmark now picks
+valid default-profile targets and reports profile-isolation probes separately.
+Warm latency rose ~3 ms because a second FTS pass + rarity/coverage re-ranking
+runs; p95 stays under 8 ms.
+
+### Semantic recall (optional, real Portable `nomic-embed-text:v1.5`)
+
+Command: `python scripts/benchmark_semantic_2_1.py --base-url http://10.0.0.45:11434 --model nomic-embed-text:v1.5`
+
+| Metric | Result |
+|---|---|
+| Synthetic facts indexed | 10 in 368.1 ms (one remote batch) |
+| Paraphrased queries (little lexical overlap) | 10 |
+| FTS5 hit@5 on those queries | 3/10 |
+| Semantic hit@5 on those queries | **9/10** |
+| Semantic query latency p50 / p95 | 47.2 / 60.2 ms (includes remote embed call) |
+| Embeddings disabled | 0 semantic results, no network call, FTS5 unchanged |
+| Localhost/Station endpoint | rejected by guard |
+| Preview reindex (32 records) | 2.8 s; hybrid recall returns FTS + semantic hits |
+
+### Live Portable vision Compare Observations (synthetic PNGs)
+
+| Metric | Result |
+|---|---|
+| Two-frame live compare (red square vs red+blue square) | HTTP 200, correctly reported blue square as new |
+| Total / first / second | 35,663 ms / 19,045 ms / 16,617 ms |
+| Uncertainty flag | `true` |
+| Images saved / retained | `false` / `false`; no image files in preview data |
+| Explicit cancel (`X-KPC-Request-Id` + `/api/vision/cancel`) | HTTP 499 in <2 s, `active_jobs` 0, Portable worker process gone |
+
+### Soak (12 s, 8 req/s, preview vs production, preview restarted first)
+
+| Target | Requests | Errors | p50 | p95 | Max |
+|---|---|---|---|---|---|
+| Preview 2.1.0-rc1 (6 read paths) | 91 | 0 | 6.61 ms | 29.58 ms | 804.8 ms (cold start) |
+| Production 2.0.1 (2 paths) | 96 | 0 | 11.98 ms | 15.95 ms | 168.9 ms |
+
+### Baseline test/artifact counts
+
+| Check | Result |
+|---|---|
+| `pytest -q` | **183 passed** |
+| Node suites | **7/7 pass** |
+| Android static checks | **30/30** |
+| Android build | debug + release success; v2 signature verified; rc1 versionName 20100/2.1.0-rc1 |
+| Firmware host mock tests | **246 passed, 0 failed** |
+| Firmware compile (not flashed) | RAM 191,176/327,680 B (58.3%); flash 1,221,461/3,342,336 B (36.5%); binary SHA-256 `4bda1b495bb887f8f2e57f48e37883fab4ef514a51fac08e96c30424a155537e` |
+
+Gesture/landmark and voice prefetch benchmarks are in `docs/GESTURES_2.1.md`
+and `docs/VOICE_2.1.md` (headless Chromium / synthetic Node timings).

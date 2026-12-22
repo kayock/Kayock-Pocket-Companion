@@ -1,8 +1,8 @@
 # Kayock Pocket Companion
 
-**v2.0.1 LOOI Ultra stabilization (production) · v2.1.0-dev1 candidate on `feature/v2.1` preview `:7476`** — local-first animated AI companion for iPhone, Android, tablets, and desktop browsers.
+**v2.0.1 LOOI Ultra stabilization (production) · v2.1.0-rc1 release candidate on `feature/v2.1` preview `:7476`** — local-first animated AI companion for iPhone, Android, tablets, and desktop browsers.
 
-> Phase 2.1 candidate is available on the isolated preview `:7476`; production `:7475` remains v2.0.1. See [docs/PHASE_2.1_RESULTS.md](docs/PHASE_2.1_RESULTS.md), [docs/BENCHMARKS_2.1.md](docs/BENCHMARKS_2.1.md), [docs/RELEASE_ROLLBACK_2.1.md](docs/RELEASE_ROLLBACK_2.1.md), [docs/MEDIA_AND_AUDIO_EVALUATION.md](docs/MEDIA_AND_AUDIO_EVALUATION.md), [docs/ATTRIBUTION.md](docs/ATTRIBUTION.md), and the Android/Cardputer deliverables (`android/`, `docs/ANDROID_2.1.md`, `firmware/cardputer-adv/`).
+> Phase 2.1 candidate is available on the isolated preview `:7476`; production `:7475` remains v2.0.1. See [docs/PHASE_2.1_RC_RESULTS.md](docs/PHASE_2.1_RC_RESULTS.md), [docs/PHASE_2.1_RESULTS.md](docs/PHASE_2.1_RESULTS.md), [docs/PHYSICAL_TEST_CHECKLIST_2.1.md](docs/PHYSICAL_TEST_CHECKLIST_2.1.md), [docs/BENCHMARKS_2.1.md](docs/BENCHMARKS_2.1.md), [docs/RELEASE_ROLLBACK_2.1.md](docs/RELEASE_ROLLBACK_2.1.md), [docs/MEDIA_AND_AUDIO_EVALUATION.md](docs/MEDIA_AND_AUDIO_EVALUATION.md), [docs/ATTRIBUTION.md](docs/ATTRIBUTION.md), and the Android/Cardputer deliverables (`android/`, `docs/ANDROID_2.1.md`, `firmware/cardputer-adv/`).
 
 
 Inspired by LOOI, EMO, and Stack-chan — **no robotic hardware required**. Mount a phone

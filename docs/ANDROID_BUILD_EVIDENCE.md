@@ -1,4 +1,4 @@
-# Android build evidence — Pocket Companion Ultra 2.1.0-dev1
+# Android build evidence — Pocket Companion Ultra 2.1.0-rc1
 
 Date: 2026-12-22 (Station, Linux x86_64). Branch: `feature/v2.1`.
 
@@ -52,15 +52,15 @@ unsigned APK. No keystore or password is stored in the repository; the
 | `scripts/static_check.py` | 30/30 pass (see below) |
 | `apksigner verify` debug APK | Verifies, APK Signature Scheme v2 |
 | `apksigner verify` dev-signed release APK | Verifies, APK Signature Scheme v2, 1 signer |
-| `aapt dump badging` | `com.kayock.pocketcompanion`, versionCode 20100, versionName `2.1.0-dev1`, minSdk 26, targetSdk/compileSdk 34 |
+| `aapt dump badging` | `com.kayock.pocketcompanion`, versionCode 20100, versionName `2.1.0-rc1`, minSdk 26, targetSdk/compileSdk 34 |
 | Manifest permissions | INTERNET, ACCESS_NETWORK_STATE, RECORD_AUDIO, CAMERA, MODIFY_AUDIO_SETTINGS, WAKE_LOCK only |
 
 Artifacts copied to `releases/android/`:
 
-- `pocket-companion-2.1.0-dev1-debug.apk` — 30,857 bytes, SHA-256
-  `1c31f6800e0eb9a93a8d3d6f93213826029cbaff2b4f255fa889b67c89091f52`
-- `pocket-companion-2.1.0-dev1-dev-signed.apk` — 27,925 bytes, SHA-256
-  `e455b66275f5511cc683ca556930133a0b1a072c77834b5845dc7b1af2678615`
+- `pocket-companion-2.1.0-rc1-debug.apk` — 30,853 bytes, SHA-256
+  `815e75c9bc3b87ee6df4d54f498628e27d95f10987f7eb32d711b63d4dc832d3`
+- `pocket-companion-2.1.0-rc1-dev-signed.apk` — 27,921 bytes, SHA-256
+  `8d4c153d38aab1e2c0b41988e248e8285839ac9392d3ceaf18fd3f96afdd5c08`
 
 The debug APK uses application id `com.kayock.pocketcompanion.debug`; the
 release dev-signed APK uses `com.kayock.pocketcompanion`.
@@ -73,10 +73,10 @@ Android 14) was booted headless with `-no-window -no-audio -gpu
 swiftshader_indirect -no-snapshot` (KVM available).
 
 ```bash
-adb install -r releases/android/pocket-companion-2.1.0-dev1-dev-signed.apk
+adb install -r releases/android/pocket-companion-2.1.0-rc1-dev-signed.apk
 adb shell am start -n com.kayock.pocketcompanion/.MainActivity
 adb logcat -s PocketCompanion
-adb install -r releases/android/pocket-companion-2.1.0-dev1-debug.apk
+adb install -r releases/android/pocket-companion-2.1.0-rc1-debug.apk
 ```
 
 Observed on the emulator:
@@ -105,7 +105,7 @@ physical-device testing. Lint warnings are non-blocking
 
 ```bash
 adb devices
-adb install -r releases/android/pocket-companion-2.1.0-dev1-dev-signed.apk
+adb install -r releases/android/pocket-companion-2.1.0-rc1-dev-signed.apk
 adb logcat -s PocketCompanion
 ```
 

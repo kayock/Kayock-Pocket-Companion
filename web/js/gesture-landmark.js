@@ -318,6 +318,15 @@
     };
   }
 
+  let _activeStore = null;
+  function setActiveStore(store) {
+    _activeStore = store || null;
+    return _activeStore;
+  }
+  function getActiveStore() {
+    return _activeStore || createStore();
+  }
+
   const state = {
     landmarker: null,
     loadInfo: null,
@@ -378,6 +387,7 @@
    */
   function detect(input, opts = {}) {
     if (!state.landmarker) throw new Error("landmark model is not loaded (call load() after opt-in)");
+    if (!opts.store && !opts.storage && _activeStore) opts = { ...opts, store: _activeStore };
     const t0 = (typeof performance !== "undefined" ? performance.now() : Date.now());
     const res = state.landmarker.detect(input);
     const t1 = (typeof performance !== "undefined" ? performance.now() : Date.now());
@@ -411,7 +421,7 @@
   // Classification (custom calibrated gestures first, then built-in classifier)
   // ---------------------------------------------------------------------------
   function classify(landmarks, opts = {}) {
-    const store = opts.store || createStore(opts.storage);
+    const store = opts.store || _activeStore || createStore(opts.storage);
     const custom = classifyCustom(landmarks, store.getCalibrations(), opts);
     if (custom && custom.matched) {
       return {
@@ -472,6 +482,8 @@
   const api = {
     STORAGE,
     DETECTOR_MODES,
+    setActiveStore,
+    getActiveStore,
     BUILTIN_ACTIONS,
     assetUrls,
     featureVector,

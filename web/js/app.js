@@ -293,6 +293,7 @@
   let activeRecognizer = "classic";
   let speakSafetyTimer = null;
   let localStt = null;
+  let experimentalWake = null;
   let samwiseTalkHandler = null;
   let lastRecDiag = null;
   let cameraStats = null;
@@ -797,11 +798,32 @@
     } catch {}
   }
 
+  // 2.1 opt-in landmark gesture prototype. Contour stays the default; a
+  // landmark reading is used only when the model is loaded and selected.
+  let gestureLandmarkStore = null;
+  try {
+    if (window.KPCGestureLandmark) {
+      gestureLandmarkStore = window.KPCGestureLandmark.createStore();
+      window.KPCGestureLandmark.setActiveStore(gestureLandmarkStore);
+    }
+  } catch {}
+
   if (window.KPCGestures) {
     gestureController = new window.KPCGestures.GestureController({
       video: els.video,
       enabled: settings.cameraGestures !== false,
       fpsCap: 8,
+      classify: (video) => {
+        const gl = window.KPCGestureLandmark;
+        if (!gl || !gestureLandmarkStore) return null;
+        if (gestureLandmarkStore.getSettings().detector !== "landmark") return null;
+        if (!gl.status().loaded) return null;
+        try {
+          const out = gl.detect(video);
+          window.__kpcLastLandmark = out;
+          return gl.toReading(out);
+        } catch { return null; }
+      },
       onGesture: handleGesture,
       onAttention: (a) => {
         if (expressions) {
@@ -2070,6 +2092,27 @@
     setCameraEnabled,
     freeCameraForMic,
     localStt,
+    gestureLandmarkStore: () => gestureLandmarkStore,
+    getVideo: () => els.video,
+    setExperimentalWake: async (on) => {
+      if (!window.KPCVoiceEnhance || !window.KPCVoiceEnhance.WakeWordScout) return { ok: false, detail: "not available" };
+      if (experimentalWake) { try { experimentalWake.stop(); } catch {} experimentalWake = null; }
+      if (!on) return { ok: true, enabled: false };
+      const Ctor = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!Ctor) return { ok: false, detail: "SpeechRecognition unavailable in this browser" };
+      experimentalWake = new window.KPCVoiceEnhance.WakeWordScout({
+        optIn: true,
+        SpeechRecognitionCtor: Ctor,
+        language: "en-US",
+        canStart: () => !classic.continuousListen && !(localStt && localStt.continuousListen) && !(window.KPCUltra && window.KPCUltra.isHandsFree && window.KPCUltra.isHandsFree()),
+        onWake: (remainder) => { if (remainder) sendMessage(remainder); else setStatus("Experimental wake word heard — say your question"); },
+        onStatus: (s, d) => setStatus(s === "wake_scout_listening" ? "Experimental wake listening" : s === "wake_unsupported" ? "Wake-word scout unsupported here" : ""),
+        onBlocked: () => {},
+        onError: (e) => setStatus("Wake scout: " + e),
+      });
+      const ok = experimentalWake.setEnabled(true);
+      return { ok: !!ok, enabled: !!ok, experimental: true, detail: ok ? "Experimental wake listening started" : "Another capture owner is active or recognition is unsupported" };
+    },
     interrupt,
     api,
     headers,
@@ -2102,6 +2145,38 @@
       refreshModelStatus();
     }
   }, 20000);
+  // 2.1 microphone device recovery: watch devicechange without holding a mic
+  // stream. Active capture sessions (hands-free) listen and reopen on the
+  // current/default device; idle screens keep the mic fully released.
+  try {
+    if (navigator.mediaDevices && typeof navigator.mediaDevices.addEventListener === "function") {
+      let pendingMicChange = null;
+      const onMicDevices = () => {
+        clearTimeout(pendingMicChange);
+        pendingMicChange = setTimeout(async () => {
+          const active = (classic && classic.continuousListen) || (localStt && localStt.continuousListen) || (window.KPCUltra && window.KPCUltra.isHandsFree && window.KPCUltra.isHandsFree());
+          if (!active) return;
+          setStatus("Microphone changed — recovering…");
+          let saved = null;
+          try { saved = localStorage.getItem("kpc.voice.micDevice") || null; } catch {}
+          try {
+            if (saved && navigator.mediaDevices.enumerateDevices) {
+              const devs = await navigator.mediaDevices.enumerateDevices();
+              if (!devs.some((d) => d.kind === "audioinput" && d.deviceId === saved)) {
+                try { localStorage.removeItem("kpc.voice.micDevice"); } catch {}
+                setStatus("Saved microphone missing — switching to default microphone");
+              }
+            }
+          } catch {}
+          try { window.dispatchEvent(new CustomEvent("kpc-mic-device-changed", { detail: { deviceId: saved } })); } catch {}
+        }, 350);
+      };
+      navigator.mediaDevices.addEventListener("devicechange", onMicDevices);
+    }
+  } catch {}
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden && experimentalWake) { try { experimentalWake.stop(); } catch {} experimentalWake = null; }
+  });
   window.addEventListener("online", () => refreshModelStatus());
   window.addEventListener("offline", () => setModelRoute({ selected: selectedModel(), state: "offline" }));
   window.addEventListener("pageshow", () => {

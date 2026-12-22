@@ -25,13 +25,13 @@ with original drawn shapes and no external assets or audio.
 
 ## Evaluated but not shipped
 
-- **MediaPipe Hands / Hand Landmarker** (Apache-2.0 upstream, Google AI Edge):
-  evaluated conceptually for optional local hand landmarks; no model/WASM asset
-  was downloaded, bundled or verified in this pass. See
-  `MEDIA_AND_AUDIO_EVALUATION.md`. References: MediaPipe documentation and
-  repository (`https://developers.google.com/mediapipe` and
-  `https://github.com/google-ai-edge/mediapipe`); licence text is in the
-  upstream repository and must be included with any future bundled asset.
+- **MediaPipe Tasks Vision 1.5.0 + Hand Landmarker model** (Apache-2.0,
+  Copyright Google LLC): bundled locally as an **opt-in, off-by-default**
+  prototype in `web/vendor/mediapipe/` (`vision_bundle.mjs`, wasm runtime,
+  `hand_landmarker.task` float16 v1, `LICENSE`, `NOTICE`, `VERSION.json` with
+  SHA-256 pins). Exact upstream URLs, tarball/model hashes and prompt-snippet
+  integration notes are in `docs/GESTURES_2.1.md`. The existing contour detector
+  remains the default. No runtime CDN or download is used.
 - **Audio streaming/wake-word libraries:** none selected or bundled; decision
   and blockers are documented in `MEDIA_AND_AUDIO_EVALUATION.md`.
 

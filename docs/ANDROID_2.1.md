@@ -13,11 +13,11 @@ Eric's tablet and Tim's Android phone are still required.
 
 | File | Purpose | SHA-256 |
 | --- | --- | --- |
-| `releases/android/pocket-companion-2.1.0-dev1-dev-signed.apk` | Release build signed with the development key (install this one for testing) | `e455b66275f5511cc683ca556930133a0b1a072c77834b5845dc7b1af2678615` |
-| `releases/android/pocket-companion-2.1.0-dev1-debug.apk` | Debug build, Android debug key, app id suffix `.debug` | `1c31f6800e0eb9a93a8d3d6f93213826029cbaff2b4f255fa889b67c89091f52` |
+| `releases/android/pocket-companion-2.1.0-rc1-dev-signed.apk` | Release build signed with the development key (install this one for testing) | `8d4c153d38aab1e2c0b41988e248e8285839ac9392d3ceaf18fd3f96afdd5c08` |
+| `releases/android/pocket-companion-2.1.0-rc1-debug.apk` | Debug build, Android debug key, app id suffix `.debug` | `815e75c9bc3b87ee6df4d54f498628e27d95f10987f7eb32d711b63d4dc832d3` |
 
 Both are 27–31 KB, minSdk 26 (Android 8.0+), target/compileSdk 34, version
-`2.1.0-dev1` (versionCode 20100). The development key lives at
+`2.1.0-rc1` (versionCode 20100). The development key lives at
 `/home/kayock/android-toolchain/dev-keystore.jks` and is **not** in Git. Do not
 ship a release with the development key; build with the owner's own keystore.
 
@@ -114,7 +114,7 @@ export POCKET_KEY_PASSWORD=...
 
 # Install on a connected device (USB debugging enabled)
 adb devices
-adb install -r ../releases/android/pocket-companion-2.1.0-dev1-dev-signed.apk
+adb install -r ../releases/android/pocket-companion-2.1.0-rc1-dev-signed.apk
 adb logcat -s PocketCompanion
 ```
 

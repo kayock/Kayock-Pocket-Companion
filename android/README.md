@@ -1,4 +1,4 @@
-# Pocket Companion Android client (v2.1.0-dev1)
+# Pocket Companion Android client (v2.1.0-rc1)
 
 A thin, trusted-TLS Android WebView wrapper for the existing Pocket Companion
 PWA. It shares the Pocket server's single authoritative state: profiles,

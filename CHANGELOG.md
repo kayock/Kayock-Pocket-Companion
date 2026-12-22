@@ -2,6 +2,67 @@
 
 All notable changes to Kayock Pocket Companion are documented here.
 
+## [2.1.0-rc1] — 2026-12-22 — Phase 2.1 release candidate (NOT production)
+
+Release candidate on `feature/v2.1` / preview `:7476`; production `:7475`
+remains v2.0.1. `candidate_version` is `2.1.0-rc1`; `server.__version__` stays
+`2.0.1` for legacy tests. Continues the `v2.1.0-dev1` candidate.
+
+### Added
+- **Vision:** real Portable-worker Compare Observations verified with synthetic
+  images (neutral per-image prompts, stopword-filtered changes, uncertainty,
+  transient/non-retained frames, timing, explicit Stop/cancel with worker reap);
+  Vision Lab with Workbench Detective, I-Spy, visual scavenger hunt and Screen
+  pair-reader (explicit sharing, dialog risk flags, reliable Stop).
+- **Gestures:** verified Apache-2.0 MediaPipe Tasks Vision 1.5.0 + Hand
+  Landmarker assets bundled offline under `web/vendor/mediapipe/`; opt-in
+  landmark detector, 5-sample calibration, custom gesture-to-action mapping;
+  contour detector remains default; Life → Access controls; capability guard.
+- **Voice:** bounded one-sentence TTS prefetch (cancellable, 2 MiB bound),
+  microphone device-change recovery without holding an idle stream, explicit
+  per-device echo/noise calibration, bounded streaming STT scheduler, double
+  opt-in experimental wake-word scout (browser SpeechRecognition, off by
+  default); existing PTT/hands-free/Stop preserved.
+- **Memory:** two-stage FTS5 re-ranking (18/18 hit@5, MRR 0.972, profile
+  isolation probes 0 failures); optional remote-only semantic recall using
+  Portable `nomic-embed-text:v1.5` (9/10 vs 3/10 FTS on paraphrased queries),
+  local vector table with update/delete cleanup, localhost guard, explicit
+  config and FTS fallback; preview embeddings enabled via preview-only config.
+- **Android:** isolated JDK 17/Android SDK/Gradle build; signed development
+  APK and debug APK for `2.1.0-rc1` with v2 signature; Android 14 emulator
+  launch verified previously (TLS refusal correct); build evidence and LAN/TLS
+  install instructions updated.
+- **Cardputer ADV:** bounded reconnect/backoff, single turn gate with
+  cancel/timeout, audio budgets, paced incremental display redraw, safe
+  microSD/RAM fallback, keyboard help/scroll shortcuts, offline recovery/storage
+  reference entries; 246 host mock tests; compile-only binary rebuilt (not
+  flashed); recovery and first-boot docs updated.
+- **Multi-device & games:** server-authoritative co-op game rooms
+  (`story_chain`, `trivia`, `rhythm`) with create/join, turn ownership, shared
+  scores, single-active-speaker voice contributions, optimistic version
+  conflict, idempotent offline action replay and profile isolation; Life →
+  Devices co-op card with offline queue; tested with three simulated devices.
+- **Docs/tests:** `docs/PHASE_2.1_RC_RESULTS.md`,
+  `docs/PHYSICAL_TEST_CHECKLIST_2.1.md`, `docs/GESTURES_2.1.md`,
+  `docs/VOICE_2.1.md`, `docs/ANDROID_BUILD_EVIDENCE.md`,
+  `scripts/benchmark_semantic_2_1.py`, `tests/test_phase_2_1_rc.py`; pytest 183
+  passed, 7 Node suites pass.
+
+### Fixed
+- Compare Observations previously sent a two-frame question to each single
+  image, producing false “identical” answers; neutral describe prompts and
+  stopword filtering now produce reliable change reports.
+- Compare cancellation now stops/reaps the Portable worker (explicit cancel
+  endpoint keyed by `X-KPC-Request-Id`, plus disconnect polling).
+- Android release signing is configurable via environment variables with no
+  committed keystore/secrets.
+
+### Preserved
+- Production `:7475`/`:7474` v2.0.1 untouched; existing faces/voices, six
+  gestures, camera privacy, PTT/hands-free/wake/Stop, Bridge approval flow,
+  profile isolation, `als-bryce-q4km` default on Portable, no Station inference,
+  no paid calls, no hardware flashing.
+
 ## [2.1.0-dev1] — 2026-12-22 — Phase 2.1 candidate (NOT production)
 
 Development candidate on `feature/v2.1` / preview `:7476` only. Production

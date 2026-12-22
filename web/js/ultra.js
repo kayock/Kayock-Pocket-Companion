@@ -1882,9 +1882,16 @@
     try { K.classic.stopSession(); } catch {}
     K.freeCameraForMic();
     hfLastSpoken = "";
+    let savedMic = null;
+    try { savedMic = localStorage.getItem("kpc.voice.micDevice") || null; } catch {}
     hf = new KPCVoice.HandsFreeSession({
       headers: K.headers,
       sttUrl: "/api/stt",
+      deviceId: savedMic,
+      onDeviceLost: (detail) => {
+        const s = document.getElementById("hfState");
+        if (s) s.textContent = "Microphone changed — recovering…";
+      },
       onPartial: (t) => {
         document.getElementById("hfPartial").textContent = "“" + t + "”";
         const sub = document.getElementById("subtitle");
@@ -1974,6 +1981,17 @@
   btns.hfBtn.addEventListener("click", () => {
     if (hfActive) stopHandsFree(true);
     else startHandsFree();
+  });
+  // Device unplug/default change during hands-free: stop cleanly and reopen on the
+  // current default microphone (bounded; never leaves two capture streams open).
+  window.addEventListener("kpc-mic-device-changed", async () => {
+    if (!hfActive || document.hidden) return;
+    const wasActive = hfActive;
+    try {
+      await stopHandsFree(false);
+      await new Promise((r) => setTimeout(r, 250));
+      if (wasActive && !hfActive) await startHandsFree();
+    } catch {}
   });
   // PTT takes priority over hands-free without leaving two mic streams open.
   const pttBtn = document.getElementById("ptt");

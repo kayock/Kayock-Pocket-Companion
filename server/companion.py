@@ -15,6 +15,7 @@ routine output.
 """
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import re
@@ -27,7 +28,7 @@ from datetime import datetime
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Request, UploadFile
 from pydantic import BaseModel, Field
 
 from . import memory as mem
@@ -236,6 +237,33 @@ def _ensure(conn: sqlite3.Connection) -> None:
             result_status TEXT NOT NULL DEFAULT 'sent',
             detail TEXT NOT NULL DEFAULT '',
             created_at REAL NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS coop_rooms (
+            code TEXT PRIMARY KEY,
+            game TEXT NOT NULL,
+            profile_id TEXT NOT NULL DEFAULT 'default',
+            host_device TEXT NOT NULL,
+            state_json TEXT NOT NULL DEFAULT '{}',
+            version INTEGER NOT NULL DEFAULT 0,
+            created_at REAL NOT NULL,
+            updated_at REAL NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS coop_members (
+            room_code TEXT NOT NULL,
+            device_id TEXT NOT NULL,
+            label TEXT NOT NULL DEFAULT '',
+            score INTEGER NOT NULL DEFAULT 0,
+            joined_at REAL NOT NULL,
+            last_seen REAL NOT NULL,
+            PRIMARY KEY(room_code, device_id)
+        );
+        CREATE TABLE IF NOT EXISTS coop_actions (
+            room_code TEXT NOT NULL,
+            idem_key TEXT NOT NULL,
+            device_id TEXT NOT NULL,
+            result_json TEXT NOT NULL,
+            created_at REAL NOT NULL,
+            PRIMARY KEY(room_code, idem_key)
         );
         """
     )
@@ -1962,6 +1990,287 @@ class PresenceIn(BaseModel):
     expected_updated_at: float | None = None
 
 
+class CoopCreateIn(BaseModel):
+    game: str = "story_chain"
+    device_id: str
+    profile_id: str = "default"
+    label: str = ""
+    prompt: str = ""
+
+
+class CoopJoinIn(BaseModel):
+    device_id: str
+    profile_id: str = "default"
+    label: str = ""
+
+
+class CoopActionIn(BaseModel):
+    device_id: str
+    profile_id: str = "default"
+    action: str
+    payload: dict[str, Any] = Field(default_factory=dict)
+    version: int | None = None
+    idempotency_key: str | None = None
+
+
+# ---------- cooperative household game rooms ----------
+
+COOP_GAMES = {"story_chain", "trivia", "rhythm"}
+COOP_ACTIONS = {"set_prompt", "contribute", "voice_contribute", "score", "next_turn", "finish", "reset"}
+
+
+def _coop_code() -> str:
+    for _ in range(20):
+        code = "".join(secrets.choice(string.ascii_uppercase + string.digits) for _ in range(6))
+        if not _one("SELECT code FROM coop_rooms WHERE code=?", (code,)):
+            return code
+    raise RuntimeError("could not allocate co-op room code")
+
+
+def _coop_members(code: str) -> list[dict]:
+    return _q(
+        "SELECT device_id,label,score,joined_at,last_seen FROM coop_members WHERE room_code=? ORDER BY joined_at ASC",
+        (code,),
+    )
+
+
+def coop_payload(code: str) -> dict:
+    row = _one("SELECT * FROM coop_rooms WHERE code=?", (code,))
+    if not row:
+        raise KeyError("co-op room not found")
+    return {
+        "ok": True, "code": row["code"], "game": row["game"], "profile_id": row["profile_id"],
+        "host_device": row["host_device"], "state": _loads(row["state_json"], {}),
+        "version": row["version"], "created_at": row["created_at"], "updated_at": row["updated_at"],
+        "members": _coop_members(code),
+    }
+
+
+def create_coop_room(game: str, device_id: str, profile_id: str = "default", label: str = "", prompt: str = "") -> dict:
+    game = (game or "story_chain").strip().lower()
+    if game not in COOP_GAMES:
+        raise ValueError("unknown co-op game")
+    if not (device_id or "").strip():
+        raise ValueError("device_id is required")
+    prof = _profile(profile_id)
+    dev = device_id.strip()[:100]
+    code = _coop_code()
+    now = time.time()
+    state = {
+        "game": game, "prompt": (prompt or "").strip()[:240], "turn_device": dev,
+        "contributions": [], "score": 0, "round": 0, "finished": False, "log": [],
+        "beats": 0, "bpm": 96,
+    }
+    with mem._lock:
+        conn = _conn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute(
+                """INSERT INTO coop_rooms(code,game,profile_id,host_device,state_json,version,created_at,updated_at)
+                   VALUES(?,?,?,?,?,0,?,?)""",
+                (code, game, prof, dev, json.dumps(state), now, now),
+            )
+            conn.execute(
+                """INSERT INTO coop_members(room_code,device_id,label,score,joined_at,last_seen)
+                   VALUES(?,?,?,0,?,?)""",
+                (code, dev, (label or "")[:100], now, now),
+            )
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+    return coop_payload(code)
+
+
+def join_coop_room(code: str, device_id: str, profile_id: str = "default", label: str = "") -> dict:
+    if not (device_id or "").strip():
+        raise ValueError("device_id is required")
+    prof = _profile(profile_id)
+    dev = device_id.strip()[:100]
+    now = time.time()
+    with mem._lock:
+        conn = _conn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT * FROM coop_rooms WHERE code=?", (code.upper(),)).fetchone()
+            if not row:
+                raise KeyError("co-op room not found")
+            if (row["profile_id"] or "default") != prof:
+                raise PermissionError("co-op room belongs to another profile")
+            conn.execute(
+                """INSERT INTO coop_members(room_code,device_id,label,score,joined_at,last_seen)
+                   VALUES(?,?,?,0,?,?)
+                   ON CONFLICT(room_code,device_id) DO UPDATE SET
+                     label=CASE WHEN excluded.label<>'' THEN excluded.label ELSE coop_members.label END,
+                     last_seen=excluded.last_seen""",
+                (code.upper(), dev, (label or "")[:100], now, now),
+            )
+            conn.execute("UPDATE coop_rooms SET updated_at=? WHERE code=?", (now, code.upper()))
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+    return coop_payload(code.upper())
+
+
+def coop_action(code: str, device_id: str, profile_id: str, action: str, payload: dict, version: int | None = None, idempotency_key: str | None = None) -> dict:
+    code = code.upper()
+    action = (action or "").strip().lower()
+    if action not in COOP_ACTIONS:
+        raise ValueError("unknown co-op action")
+    if not (device_id or "").strip():
+        raise ValueError("device_id is required")
+    dev = device_id.strip()[:100]
+    prof = _profile(profile_id)
+    idem = (idempotency_key or "").strip()[:120]
+    now = time.time()
+    with mem._lock:
+        conn = _conn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            row = conn.execute("SELECT * FROM coop_rooms WHERE code=?", (code,)).fetchone()
+            if not row:
+                raise KeyError("co-op room not found")
+            if (row["profile_id"] or "default") != prof:
+                raise PermissionError("co-op room belongs to another profile")
+            if idem:
+                prev = conn.execute(
+                    "SELECT result_json FROM coop_actions WHERE room_code=? AND idem_key=?", (code, idem)
+                ).fetchone()
+                if prev:
+                    conn.rollback()
+                    return json.loads(prev["result_json"]) | {"duplicate": True, "idempotent": True}
+            member = conn.execute(
+                "SELECT * FROM coop_members WHERE room_code=? AND device_id=?", (code, dev)
+            ).fetchone()
+            if not member:
+                raise PermissionError("join the co-op room before acting")
+            if version is not None and int(version) != int(row["version"]):
+                conn.rollback()
+                raise RuntimeError(f"stale co-op state: current version {row['version']}")
+            state = _loads(row["state_json"], {})
+            if state.get("finished") and action not in ("reset", "score"):
+                raise ValueError("co-op game is finished; reset to play again")
+            members = [dict(r) for r in conn.execute(
+                "SELECT device_id,label,score FROM coop_members WHERE room_code=? ORDER BY joined_at ASC", (code,)
+            ).fetchall()]
+            dids = [m["device_id"] for m in members]
+            host = row["host_device"]
+            active = conn.execute(
+                "SELECT device_id FROM device_presence WHERE profile_id=? AND active_speaker=1", (prof,)
+            ).fetchone()
+            active_dev = active["device_id"] if active else None
+            detail: dict[str, Any] = {}
+            if action == "set_prompt":
+                if dev not in (host, active_dev):
+                    raise PermissionError("only the host or active speaker can set the prompt")
+                state["prompt"] = str(payload.get("prompt") or "").strip()[:240]
+            elif action == "contribute":
+                if state.get("turn_device") and dev != state["turn_device"]:
+                    raise PermissionError(f"it is {state['turn_device']}'s turn")
+                text = str(payload.get("text") or payload.get("answer") or "").strip()[:300]
+                if not text:
+                    raise ValueError("contribution text is required")
+                state.setdefault("contributions", []).append({"device_id": dev, "text": text, "at": now})
+                state["contributions"] = state["contributions"][-40:]
+                state["score"] = int(state.get("score") or 0) + 1
+                conn.execute(
+                    "UPDATE coop_members SET score=score+1, last_seen=? WHERE room_code=? AND device_id=?",
+                    (now, code, dev),
+                )
+                # Round-robin turn ownership among members.
+                cur_i = dids.index(dev) if dev in dids else -1
+                state["turn_device"] = dids[(cur_i + 1) % len(dids)] if dids else dev
+                state["round"] = int(state.get("round") or 0) + 1
+                detail = {"contribution": text}
+            elif action == "voice_contribute":
+                if active_dev and active_dev != dev:
+                    raise PermissionError(json.dumps({"error": "speaker_conflict", "active_speaker": active_dev}))
+                if active_dev is None:
+                    raise PermissionError("claim active speaker before voice contribution")
+                if state.get("turn_device") and dev != state["turn_device"]:
+                    raise PermissionError(f"it is {state['turn_device']}'s turn")
+                text = str(payload.get("text") or "").strip()[:300]
+                if not text:
+                    raise ValueError("contribution text is required")
+                state.setdefault("contributions", []).append({"device_id": dev, "text": text, "at": now, "voice": True})
+                state["contributions"] = state["contributions"][-40:]
+                state["score"] = int(state.get("score") or 0) + 1
+                conn.execute(
+                    "UPDATE coop_members SET score=score+1, last_seen=? WHERE room_code=? AND device_id=?",
+                    (now, code, dev),
+                )
+                cur_i = dids.index(dev) if dev in dids else -1
+                state["turn_device"] = dids[(cur_i + 1) % len(dids)] if dids else dev
+                state["round"] = int(state.get("round") or 0) + 1
+                detail = {"contribution": text, "voice": True}
+            elif action == "score":
+                try:
+                    delta = int(payload.get("delta") or 1)
+                except (TypeError, ValueError):
+                    delta = 1
+                delta = max(-10, min(10, delta))
+                state["score"] = int(state.get("score") or 0) + delta
+                state["beats"] = int(state.get("beats") or 0) + 1
+                conn.execute(
+                    "UPDATE coop_members SET score=score+?, last_seen=? WHERE room_code=? AND device_id=?",
+                    (delta, now, code, dev),
+                )
+                detail = {"delta": delta}
+            elif action == "next_turn":
+                cur_i = dids.index(state.get("turn_device")) if state.get("turn_device") in dids else dids.index(dev)
+                state["turn_device"] = dids[(cur_i + 1) % len(dids)]
+            elif action == "finish":
+                if dev not in (host, active_dev):
+                    raise PermissionError("only the host or active speaker can finish")
+                state["finished"] = True
+            elif action == "reset":
+                if dev != host:
+                    raise PermissionError("only the host can reset the room")
+                state["finished"] = False
+                state["contributions"] = []
+                state["score"] = 0
+                state["round"] = 0
+                state["turn_device"] = host
+                state["beats"] = 0
+                conn.execute("UPDATE coop_members SET score=0 WHERE room_code=?", (code,))
+            state.setdefault("log", []).append({"device_id": dev, "action": action, "at": now})
+            state["log"] = state["log"][-30:]
+            new_version = int(row["version"]) + 1
+            cur = conn.execute(
+                "UPDATE coop_rooms SET state_json=?, version=?, updated_at=? WHERE code=? AND version=?",
+                (json.dumps(state), new_version, now, code, int(row["version"])),
+            )
+            if cur.rowcount == 0:
+                raise RuntimeError("co-op state conflict")
+            conn.execute(
+                "UPDATE coop_members SET last_seen=? WHERE room_code=? AND device_id=?", (now, code, dev)
+            )
+            result = {
+                "ok": True, "code": code, "action": action, "version": new_version,
+                "state": state, "members": _coop_members(code), "detail": detail,
+            }
+            if idem:
+                conn.execute(
+                    "INSERT INTO coop_actions(room_code,idem_key,device_id,result_json,created_at) VALUES(?,?,?,?,?)",
+                    (code, idem, dev, json.dumps(result), now),
+                )
+            conn.commit()
+            return result
+        except Exception:
+            try:
+                conn.rollback()
+            except Exception:
+                pass
+            raise
+        finally:
+            conn.close()
+
+
 def _http(e: Exception) -> HTTPException:
     if isinstance(e, KeyError):
         return HTTPException(404, str(e).strip("'"))
@@ -1985,15 +2294,46 @@ def create_router(cfg_getter, require_chat_auth, require_admin) -> APIRouter:
     r = APIRouter()
 
     @r.get("/api/memory/recall")
-    async def memory_recall(q: str = "", profile_id: str | None = None, conversation_id: str | None = None, limit: int = 8):
+    async def memory_recall(
+        q: str = "", profile_id: str | None = None, conversation_id: str | None = None,
+        limit: int = 8, semantic: bool = False,
+    ):
         if not mem.memory_enabled():
             return {"query": q, "results": [], "memory_enabled": False}
-        kinds = None
+        es = mem.embeddings_settings(cfg_getter())
+        lim = min(max(1, limit), 25)
+        if semantic and es["enabled"]:
+            results = mem.recall_hybrid(
+                q, cfg=cfg_getter(), profile_id=profile_id, conversation_id=conversation_id,
+                kinds=None, limit=lim,
+            )
+            mode = "hybrid"
+        else:
+            results = mem.recall_search(
+                q, profile_id=profile_id, conversation_id=conversation_id, kinds=None, limit=lim
+            )
+            mode = "fts5"
         return {
-            "query": q, "profile_id": _profile(profile_id), "results": mem.recall_search(
-                q, profile_id=profile_id, conversation_id=conversation_id, kinds=kinds, limit=min(max(1, limit), 25)
-            ), "memory_enabled": True,
+            "query": q, "profile_id": _profile(profile_id), "results": results,
+            "memory_enabled": True, "mode": mode,
+            "semantic_enabled": es["enabled"], "embedding_model": es["model"] if es["enabled"] else "",
         }
+
+    @r.post("/api/memory/embeddings/reindex")
+    async def memory_embeddings_reindex(limit: int = 256, _: None = Depends(require_chat_auth)):
+        es = mem.embeddings_settings(cfg_getter())
+        if not es["enabled"]:
+            return {"enabled": False, "embedded": 0, "mode": "fts5", "note": "embeddings disabled; FTS5 remains active"}
+        result = mem.index_pending_embeddings(cfg_getter(), limit=min(max(1, limit), 1000))
+        with mem._lock:
+            conn = mem._connect()
+            try:
+                total = conn.execute("SELECT COUNT(*) FROM memory_embeddings").fetchone()[0]
+            except Exception:
+                total = 0
+            finally:
+                conn.close()
+        return result | {"total_indexed": total, "model": es["model"], "mode": "hybrid"}
 
     @r.get("/api/memory/proposals")
     async def proposals_get(profile_id: str | None = None, status: str | None = None):
@@ -2309,6 +2649,37 @@ def create_router(cfg_getter, require_chat_auth, require_admin) -> APIRouter:
             raise HTTPException(404, "handoff code not found")
         return {"ok": True, "code": row["code"], "status": row["status"], "conversation_id": row["conversation_id"], "profile_id": row["profile_id"], "expires_at": row["expires_at"], "accepted_by": row.get("accepted_by")}
 
+    @r.post("/api/coop/rooms")
+    async def coop_create(body: CoopCreateIn, _: None = Depends(require_chat_auth)):
+        try:
+            return create_coop_room(body.game, body.device_id, body.profile_id, body.label, body.prompt)
+        except Exception as e:
+            raise _http(e)
+
+    @r.post("/api/coop/rooms/{code}/join")
+    async def coop_join(code: str, body: CoopJoinIn, _: None = Depends(require_chat_auth)):
+        try:
+            return join_coop_room(code, body.device_id, body.profile_id, body.label)
+        except Exception as e:
+            raise _http(e)
+
+    @r.get("/api/coop/rooms/{code}")
+    async def coop_get(code: str, profile_id: str | None = None):
+        try:
+            payload = coop_payload(code.upper())
+        except Exception as e:
+            raise _http(e)
+        if profile_id and payload["profile_id"] != _profile(profile_id):
+            raise HTTPException(403, "co-op room belongs to another profile")
+        return payload
+
+    @r.post("/api/coop/rooms/{code}/action")
+    async def coop_post_action(code: str, body: CoopActionIn, _: None = Depends(require_chat_auth)):
+        try:
+            return coop_action(code, body.device_id, body.profile_id, body.action, body.payload, body.version, body.idempotency_key)
+        except Exception as e:
+            raise _http(e)
+
     @r.post("/api/handoff/accept")
     async def handoff_accept(body: HandoffAcceptIn, _: None = Depends(require_chat_auth)):
         try:
@@ -2342,8 +2713,20 @@ def create_router(cfg_getter, require_chat_auth, require_admin) -> APIRouter:
             "chars": len(text),
         }
 
+    _vision_cancel_keys: set[str] = set()
+
+    @r.post("/api/vision/cancel")
+    async def vision_cancel(key: str = "", _: None = Depends(require_chat_auth)):
+        k = (key or "").strip()[:120]
+        if k:
+            _vision_cancel_keys.add(k)
+            return {"ok": True, "cancelled": True, "key": k}
+        return {"ok": False, "detail": "cancel key required"}
+
     @r.post("/api/vision/compare")
     async def vision_compare(
+        request: Request,
+        x_kpc_request_id: str = Header(default=""),
         image_a: UploadFile = File(...),
         image_b: UploadFile = File(...),
         question: str = Form(default="What changed between these two snapshots?"),
@@ -2377,26 +2760,83 @@ def create_router(cfg_getter, require_chat_auth, require_admin) -> APIRouter:
             }
             return out
         t0 = time.time()
+        # Describe each still image on its own (neutral prompt) so the worker
+        # never receives a single frame with a two-frame "what changed" prompt.
+        describe = {
+            "screen": "List the visible windows, dialogs, buttons, labels and text in this screen image. Be concise and factual.",
+            "label": "Read the visible labels and text in this image. Be concise and factual.",
+        }.get(worker_mode, "Describe the visible objects, colors, text and positions in this image in 1-2 short sentences. Be factual and concise.")
+        cancel_key = (x_kpc_request_id or "").strip()[:120]
+
+        async def _cancellable(coro):
+            task = asyncio.create_task(coro)
+            reason = ""
+            try:
+                while not task.done():
+                    done, _ = await asyncio.wait({task}, timeout=0.15)
+                    if done:
+                        break
+                    if cancel_key and cancel_key in _vision_cancel_keys:
+                        reason = "cancelled by Stop request; vision compare worker reaped"
+                        break
+                    if await request.is_disconnected():
+                        reason = "client disconnected; vision compare cancelled and worker reaped"
+                        break
+                if reason:
+                    task.cancel()
+                    try:
+                        await task
+                    except BaseException:
+                        pass
+                    await vis.cancel_remote(cfg)
+                    raise HTTPException(499, reason)
+                return task.result()
+            except asyncio.CancelledError:
+                task.cancel()
+                try:
+                    await task
+                except BaseException:
+                    pass
+                raise
+            finally:
+                if cancel_key:
+                    _vision_cancel_keys.discard(cancel_key)
+
         try:
-            first = await vis.analyze(cfg, raw_a, question=q, mode=worker_mode, context="First snapshot for explicit comparison", ocr=True)
-            second = await vis.analyze(cfg, raw_b, question=q, mode=worker_mode, context="Second snapshot for explicit comparison", ocr=True)
+            first = await _cancellable(vis.analyze(cfg, raw_a, question=describe, mode=worker_mode, context=q, ocr=True))
+            second = await _cancellable(vis.analyze(cfg, raw_b, question=describe, mode=worker_mode, context=q, ocr=True))
+        except HTTPException:
+            raise
         except Exception as e:
             raise HTTPException(503, f"Vision comparison unavailable: {type(e).__name__}: {e}")
 
+        _stop = {
+            "the", "and", "for", "are", "but", "not", "with", "from", "that", "this", "these", "those",
+            "there", "their", "they", "them", "then", "than", "into", "onto", "over", "under", "between",
+            "have", "has", "had", "was", "were", "been", "being", "will", "would", "could", "should",
+            "can", "may", "might", "must", "same", "both", "each", "also", "only", "other", "another",
+            "image", "images", "snapshot", "snapshots", "photo", "photos", "picture", "pictures", "photo-",
+            "visible", "appears", "appear", "seems", "seem", "looks", "look", "shows", "show", "shown",
+            "nothing", "changed", "change", "changes", "color", "colour", "position", "size", "identical",
+            "detected", "remain", "remains", "described", "description", "see", "seen", "view", "frame",
+            "first", "second", "one", "two", "still", "left", "right", "top", "bottom", "near", "very",
+            "about", "after", "before", "while", "when", "what", "which", "where", "whose", "that's",
+        }
+
         def _words(v: dict) -> set[str]:
             text = " ".join(str(x or "") for x in (v.get("answer"), v.get("ocr_text")))
-            return {w for w in re.findall(r"[a-z0-9']+", text.lower()) if len(w) > 2}
+            return {w for w in re.findall(r"[a-z0-9']+", text.lower()) if len(w) > 2 and w not in _stop}
 
         wa, wb = _words(first), _words(second)
         added = sorted(wb - wa)[:8]
         removed = sorted(wa - wb)[:8]
         changes: list[str] = []
         if added:
-            changes.append("Visible in the second snapshot but not the first: " + ", ".join(added) + ".")
+            changes.append("Reported only for the second snapshot: " + ", ".join(added) + ".")
         if removed:
-            changes.append("Visible in the first snapshot but not the second: " + ", ".join(removed) + ".")
+            changes.append("Reported only for the first snapshot: " + ", ".join(removed) + ".")
         if not changes:
-            changes.append("The descriptions are very similar; no clear visible change is established.")
+            changes.append("The two descriptions have no clear wording difference; a real change is not established.")
         answer = (
             "First snapshot: " + str(first.get("answer") or first.get("ocr_text") or "no clear observation") + "\n"
             "Second snapshot: " + str(second.get("answer") or second.get("ocr_text") or "no clear observation") + "\n"
@@ -2424,6 +2864,8 @@ def create_router(cfg_getter, require_chat_auth, require_admin) -> APIRouter:
                 "memory_conflicts", "memory_expiry", "continuity_butler", "teach_me",
                 "allowlisted_routines", "timers_tasks", "briefing_v2", "flashcards_spaced_repetition",
                 "notes", "device_handoff", "compare_observations", "bridge_receipts",
+                "vision_lab", "coop_game_rooms", "gesture_landmark_opt_in", "voice_prefetch_recovery",
+                "semantic_recall_optional",
             ],
             "profile_id": prof,
             "counts": {
@@ -2441,9 +2883,13 @@ def create_router(cfg_getter, require_chat_auth, require_admin) -> APIRouter:
             "quiet_hours": quiet_hours(cfg_getter()),
             "memory_enabled": mem.memory_enabled(),
             "semantic_recall": {
-                "enabled": bool((((cfg_getter().get("providers") or {}).get("qdrant") or {}).get("enabled"))),
-                "mode": "optional remote LAN only; falls back to FTS5 keyword recall",
+                "enabled": bool(mem.embeddings_settings(cfg_getter())["enabled"]),
+                "model": mem.embeddings_settings(cfg_getter())["model"],
+                "mode": "optional remote LAN embeddings + local vectors; falls back to FTS5 keyword recall",
             },
+            "gesture_landmarks": "opt-in prototype (MediaPipe local assets); contour default",
+            "vision_lab": ["workbench_detective", "i_spy", "scavenger_hunt", "screen_pair_reader"],
+            "coop_games": "household game rooms with simulated-device tests",
         }
 
     @r.get("/api/companion/bridge/receipts")

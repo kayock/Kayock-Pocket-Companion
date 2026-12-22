@@ -226,6 +226,7 @@
     ["cards", "Flashcards"],
     ["devices", "Devices & Handoff"],
     ["compare", "Compare"],
+    ["vision", "Vision Lab"],
     ["access", "Access"],
   ];
   let activeTab = "briefing";
@@ -247,6 +248,7 @@
     root.hidden = true;
     document.body.dataset.lifePanel = "0";
     stopCompareStream();
+    stopVisionLabStream();
     if (returnFocus && document.contains(returnFocus)) { try { returnFocus.focus(); } catch {} }
   }
   closeBtn.addEventListener("click", closePanel);
@@ -791,6 +793,106 @@
     const claim = button("Take active speaker", async () => { try { await api("/api/devices/presence", { method: "POST", body: JSON.stringify({ device_id: deviceId(), profile_id: profileId(), label: S.deviceLabel || deviceId(), conversation_id: K.getConversationId ? K.getConversationId() : null, active_speaker: true }) }); toast("This device is active speaker"); selectTab("devices"); } catch (e) { toast("Another device is active: " + e.message); } });
     const release = button("Release speaker", async () => { try { await api("/api/devices/presence", { method: "POST", body: JSON.stringify({ device_id: deviceId(), profile_id: profileId(), label: S.deviceLabel || deviceId(), active_speaker: false }) }); toast("Speaker released"); selectTab("devices"); } catch (e) { toast(e.message); } });
     box.appendChild(card("Active device & speaker", [row([claim, release, button("Refresh", () => selectTab("devices"))]), presenceBox]));
+    // ---- Cooperative game rooms (shared household play + offline action queue) ----
+    const COOP_KEY = "kpc.coop.room.v1";
+    const COOP_Q = "kpc.coop.queue.v1";
+    const coopGame = el("select", { "aria-label": "Co-op game" }, [
+      el("option", { value: "story_chain", text: "Story Chain (take turns)" }),
+      el("option", { value: "trivia", text: "Shared trivia score" }),
+      el("option", { value: "rhythm", text: "Beat Keeper co-op" }),
+    ]);
+    const coopCode = input({ placeholder: "Room code (e.g. ABC123)", "aria-label": "Co-op room code" });
+    const coopPrompt = input({ placeholder: "Story prompt (optional)", "aria-label": "Story prompt" });
+    const coopText = input({ placeholder: "Your story line or answer", "aria-label": "Co-op contribution" });
+    const coopStatus = el("div", { class: "life-live", "aria-live": "polite", text: "No co-op room yet. Create one or join with a code." });
+    const coopBox = el("div", { class: "life-result-box", "aria-live": "polite" });
+    let coopState = null;
+    let coopRoom = load(COOP_KEY, "");
+    function coopRender(r) {
+      coopState = r;
+      if (!r) { coopBox.textContent = ""; return; }
+      const s = r.state || {};
+      const lines = r.members.map((m) => `${m.label || m.device_id}${m.device_id === deviceId() ? " (you)" : ""}: ${m.score}`).join(" · ");
+      const contrib = (s.contributions || []).slice(-4).map((c) => `${c.device_id}: ${c.text}`).join(" | ");
+      coopBox.textContent = `Room ${r.code} (${r.game}) · v${r.version}\nMembers: ${lines}\nShared score: ${s.score || 0} · prompt: ${s.prompt || "(none)"}\nTurn: ${s.turn_device || "?"}${s.finished ? " · FINISHED" : ""}\n${contrib}`;
+    }
+    async function coopLoad() {
+      if (!coopRoom) return;
+      try {
+        const r = await api(`/api/coop/rooms/${encodeURIComponent(coopRoom)}?profile_id=${encodeURIComponent(profileId())}`);
+        coopRender(r); coopStatus.textContent = "Connected to room " + coopRoom;
+      } catch (e) { coopStatus.textContent = "Room offline: " + e.message; }
+    }
+    function queueOffline(room, action, payload) {
+      const q = load(COOP_Q, []);
+      const item = { room, idempotency_key: "off-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8), action, payload, version: coopState ? coopState.version : undefined };
+      q.push(item); save(COOP_Q, q);
+      coopStatus.textContent = `Saved offline (${q.length} queued). It will sync when the server is reachable.`;
+    }
+    async function coopFlush() {
+      const q = load(COOP_Q, []);
+      if (!q.length) return;
+      const left = [];
+      for (const item of q) {
+        try {
+          const r = await api(`/api/coop/rooms/${encodeURIComponent(item.room)}/action`, { method: "POST", body: JSON.stringify({ device_id: deviceId(), profile_id: profileId(), action: item.action, payload: item.payload, version: item.version, idempotency_key: item.idempotency_key }) });
+          coopRender(r);
+        } catch (e) {
+          if (/stale|conflict/i.test(e.message)) { item.version = undefined; left.push(item); } else left.push(item);
+        }
+      }
+      save(COOP_Q, left);
+      coopStatus.textContent = left.length ? `${left.length} queued action(s) still offline.` : "Offline actions synced.";
+    }
+    async function coopAct(action, payload) {
+      if (!coopRoom) { toast("Create or join a room first"); return; }
+      try {
+        await coopFlush();
+        const q = load(COOP_Q, []);
+        const item = q.find((x) => x.room === coopRoom && x.action === action);
+        let version = item ? item.version : (coopState ? coopState.version : undefined);
+        const idem = "act-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8);
+        try {
+          const r = await api(`/api/coop/rooms/${encodeURIComponent(coopRoom)}/action`, { method: "POST", body: JSON.stringify({ device_id: deviceId(), profile_id: profileId(), action, payload, version, idempotency_key: idem }) });
+          coopRender(r); coopStatus.textContent = "Synced room " + coopRoom;
+        } catch (e) {
+          if (e.message && /Failed to fetch|NetworkError|offline/i.test(e.message)) queueOffline(coopRoom, action, payload);
+          else { coopStatus.textContent = "Action rejected: " + e.message; if (/stale/i.test(e.message)) coopLoad(); }
+        }
+      } catch (e) { coopStatus.textContent = e.message; }
+    }
+    box.appendChild(card("Co-op game rooms", [
+      el("p", { class: "life-hint", text: "Play together on desktop, phone, tablet or Cardputer. The server owns room state and turn order; offline actions are queued with idempotent keys and synced once. Voice contributions require the active-speaker lease." }),
+      row([coopGame, coopPrompt]),
+      row([
+        button("Create room", async () => {
+          try {
+            const r = await api("/api/coop/rooms", { method: "POST", body: JSON.stringify({ game: coopGame.value, device_id: deviceId(), profile_id: profileId(), label: S.deviceLabel || deviceId(), prompt: coopPrompt.value }) });
+            coopRoom = r.code; save(COOP_KEY, coopRoom); coopCode.value = r.code; coopRender(r);
+            coopStatus.textContent = "Created room " + r.code + ". Share the code.";
+          } catch (e) { coopStatus.textContent = e.message; }
+        }),
+        coopCode,
+        button("Join room", async () => {
+          try {
+            const code = coopCode.value.trim().toUpperCase();
+            const r = await api(`/api/coop/rooms/${encodeURIComponent(code)}/join`, { method: "POST", body: JSON.stringify({ device_id: deviceId(), profile_id: profileId(), label: S.deviceLabel || deviceId() }) });
+            coopRoom = code; save(COOP_KEY, coopRoom); coopRender(r);
+            coopStatus.textContent = "Joined room " + code + ".";
+          } catch (e) { coopStatus.textContent = "Join failed: " + e.message; }
+        }),
+      ]),
+      row([coopText, button("Send line", () => coopAct("contribute", { text: coopText.value })), button("Pass turn", () => coopAct("next_turn", {})), button("Add point", () => coopAct("score", { delta: 1 }))]),
+      row([
+        button("Sync now", async () => { await coopFlush(); await coopLoad(); }),
+        button("Refresh", coopLoad),
+        button("Finish", () => coopAct("finish", {})),
+        button("Reset", () => coopAct("reset", {})),
+      ]),
+      coopStatus, coopBox,
+    ]));
+    if (coopRoom) { coopCode.value = coopRoom; coopLoad(); }
+    if (typeof window !== "undefined") window.addEventListener("online", () => { coopFlush(); });
     box.appendChild(card("Bridge receipts", [
       row([bridgeText, button("Preview Samwise send", async () => { try { const r = await api("/api/companion/bridge/preview", { method: "POST", body: JSON.stringify({ text: bridgeText.value }) }); toast("Will send via Samwise Bridge: " + r.text.slice(0, 80) + " (requires approval)"); } catch (e) { toast(e.message); } })]),
       receiptBox,
@@ -816,6 +918,7 @@
   let compareA = null;
   let compareB = null;
   let compareSource = "camera";
+  let compareKey = "";
   function stopCompareStream() {
     try { if (compareStream) compareStream.getTracks().forEach((t) => t.stop()); } catch {}
     compareStream = null;
@@ -898,10 +1001,18 @@
             fd.append("mode", mode.value);
             fd.append("profile_id", profileId());
             fd.append("device_id", deviceId());
-            const r = await api("/api/vision/compare", { method: "POST", body: fd });
+            compareKey = "cmp-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8);
+            const r = await api("/api/vision/compare", { method: "POST", body: fd, headers: { "X-KPC-Request-Id": compareKey } });
+            compareKey = "";
             result.textContent = r.answer || "No change description returned.";
             status.textContent = "Compare complete · frames not retained · hardware released." + (r.identical ? " Identical image data." : "");
-          } catch (e) { status.textContent = "Compare failed: " + e.message; result.textContent = ""; }
+          } catch (e) { compareKey = ""; status.textContent = "Compare failed: " + e.message; result.textContent = ""; }
+        }),
+        button("Cancel compare", async () => {
+          try {
+            if (compareKey) await api("/api/vision/cancel?key=" + encodeURIComponent(compareKey), { method: "POST" });
+            status.textContent = "Cancel sent — worker will be stopped and reaped.";
+          } catch (e) { status.textContent = "Cancel failed: " + e.message; }
         }),
         button("Clear & stop", () => {
           stopCompareStream(); compareA = null; compareB = null; snapA.hidden = true; snapB.hidden = true; snapA.removeAttribute("src"); snapB.removeAttribute("src"); result.textContent = ""; status.textContent = "Cleared. Hardware released; nothing stored."; compareVideo = null;
@@ -910,6 +1021,264 @@
       status, preview, videoHost, result,
     ]));
   };
+
+  // ---------- Vision Lab: Workbench Detective, I-Spy, Scavenger Hunt, Screen Pair-Reader ----------
+  let visionLabStream = null;
+  let visionLabVideo = null;
+  function stopVisionLabStream() {
+    try { if (visionLabStream) visionLabStream.getTracks().forEach((t) => { try { t.stop(); } catch {} }); } catch {}
+    visionLabStream = null;
+    if (visionLabVideo) { try { visionLabVideo.srcObject = null; } catch {} }
+  }
+  async function visionLabSnapshot(source) {
+    try {
+      if (!navigator.mediaDevices) throw new Error("Media devices unavailable");
+      if (source === "screen") {
+        if (!navigator.mediaDevices.getDisplayMedia) throw new Error("Screen sharing unavailable in this browser");
+        visionLabStream = await navigator.mediaDevices.getDisplayMedia({ video: true, audio: false });
+      } else {
+        if (!navigator.mediaDevices.getUserMedia) throw new Error("Camera unavailable in this browser");
+        visionLabStream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1024 } }, audio: false });
+      }
+      const video = el("video", { playsinline: true, muted: true, autoplay: true, class: "life-compare-video" });
+      visionLabVideo = video;
+      video.srcObject = visionLabStream;
+      await video.play().catch(() => {});
+      for (let i = 0; i < 40 && !video.videoWidth; i++) await sleep(100);
+      if (!video.videoWidth) throw new Error("No video frame available");
+      await sleep(250);
+      const canvas = document.createElement("canvas");
+      const scale = Math.min(1, 1024 / Math.max(video.videoWidth, video.videoHeight));
+      canvas.width = Math.round(video.videoWidth * scale);
+      canvas.height = Math.round(video.videoHeight * scale);
+      canvas.getContext("2d").drawImage(video, 0, 0, canvas.width, canvas.height);
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.86));
+      if (!blob) throw new Error("Could not encode snapshot");
+      return blob;
+    } finally {
+      stopVisionLabStream();
+    }
+  }
+  async function visionLabAsk(blob, question, mode, source) {
+    const fd = new FormData();
+    fd.append("file", blob, source === "screen" ? "screen.jpg" : "snapshot.jpg");
+    fd.append("question", question);
+    fd.append("mode", mode || "object");
+    fd.append("source", source === "screen" ? "screen" : "camera");
+    fd.append("no_save", "true");
+    fd.append("profile_id", profileId());
+    fd.append("device_id", deviceId());
+    return api("/api/vision/analyze", { method: "POST", body: fd });
+  }
+  function visionVerdict(answer) {
+    const t = String(answer || "").toLowerCase();
+    const yes = /\b(yes|found|visible|present|there is|there's|shown|appears)\b/.test(t) && !/\b(no|not|none|cannot|can't|don't see|does not)\b/.test(t.slice(0, 60));
+    const no = /\b(no|not found|not visible|not present|cannot see|can't see|do not see|doesn't show|does not show|nothing)\b/.test(t);
+    return no ? "no" : yes ? "yes" : "unsure";
+  }
+  renderers.vision = async (box) => {
+    if (!renderers._visionLab) {
+      // Fresh state per opened panel (kept in memory only).
+      renderers._visionLab = { target: "", found: {}, seen: [] };
+    }
+    const state = renderers._visionLab;
+    const globalStatus = el("div", { class: "life-live", "aria-live": "polite", text: "Vision Lab: snapshots are explicit, sent only on Capture, transient, and never saved." });
+    const stopRow = row([
+      button("Stop camera/screen now", () => { stopVisionLabStream(); stopCompareStream(); globalStatus.textContent = "Stopped. Camera/screen released."; }, { id: "visionLabStop", "aria-label": "Stop camera and screen capture" }),
+    ]);
+    box.appendChild(card("Vision Lab — explicit capture only", [
+      el("p", { class: "life-hint", text: "Each Capture opens the camera (or a chosen screen/tab) for one frame, then stops the hardware. Nothing is stored. Stop releases hardware at any time. Results are cautious: the vision model can be wrong." }),
+      stopRow, globalStatus,
+    ]));
+
+    // 1) Workbench Detective
+    const detectiveStatus = el("div", { class: "life-live", "aria-live": "polite", text: "Pick a target, then capture your workbench." });
+    const detectiveResult = el("div", { class: "life-result-box", "aria-live": "polite" });
+    const detectiveTarget = el("select", { "aria-label": "Workbench Detective target" }, [
+      "a screwdriver or hand tool", "a cable or connector", "a label with readable text", "a battery or power source", "a small loose part", "a measuring tool"
+    ].map((t) => el("option", { value: t, text: t })));
+    let detectiveScore = 0, detectiveRound = 0;
+    const scoreLine = el("div", { class: "life-meta", text: "Round 0 · found 0" });
+    box.appendChild(card("Workbench Detective", [
+      el("p", { class: "life-hint", text: "Find the requested item on your workbench, capture a snapshot, and Pocket checks whether it is visible. Local game score only." }),
+      detectiveTarget, scoreLine,
+      row([
+        button("Capture & check workbench", async () => {
+          const target = detectiveTarget.value;
+          try {
+            detectiveStatus.textContent = "Capturing workbench snapshot…";
+            const blob = await visionLabSnapshot("camera");
+            detectiveStatus.textContent = "Checking for " + target + " on Portable…";
+            const r = await visionLabAsk(blob, `Does this workbench snapshot clearly show ${target}? Answer Yes or No first, then in one short sentence say where it is or what you see instead.`, "object", "camera");
+            const verdict = visionVerdict(r.answer);
+            detectiveRound += 1;
+            if (verdict === "yes") detectiveScore += 1;
+            scoreLine.textContent = `Round ${detectiveRound} · found ${detectiveScore}`;
+            detectiveResult.textContent = `Target: ${target}\nVerdict: ${verdict.toUpperCase()} (uncertain — based on one still image)\n${r.answer || ""}`;
+            detectiveStatus.textContent = "Snapshot released; hardware stopped. " + (verdict === "yes" ? "Found it!" : "Not clearly found — try a closer angle.");
+          } catch (e) { detectiveStatus.textContent = "Detective run failed: " + e.message; }
+        }),
+        button("Next target", () => {
+          const opts = Array.from(detectiveTarget.options).map((o) => o.value);
+          detectiveTarget.value = opts[(opts.indexOf(detectiveTarget.value) + 1) % opts.length];
+          detectiveStatus.textContent = "New target: " + detectiveTarget.value;
+        }),
+      ]),
+      detectiveStatus, detectiveResult,
+    ]));
+
+    // 2) I-Spy
+    const ISPY = ["something blue", "something round", "something with text or letters", "a cable or wire", "a tool", "a plant or leaf", "something metallic", "a soft object"];
+    let ispyTarget = ISPY[Math.floor(Math.random() * ISPY.length)];
+    const ispyStatus = el("div", { class: "life-live", "aria-live": "polite", text: "I-Spy: " + ispyTarget });
+    const ispyResult = el("div", { class: "life-result-box", "aria-live": "polite" });
+    const ispyScore = { rounds: 0, yes: 0 };
+    const ispyScoreLine = el("div", { class: "life-meta", text: "Rounds 0 · spotted 0" });
+    box.appendChild(card("I-Spy", [
+      el("p", { class: "life-hint", text: "Pocket gives a clue. Point the camera at something that matches and capture one frame. You can also change the clue." }),
+      ispyScoreLine,
+      row([
+        button("Capture & answer clue", async () => {
+          try {
+            ispyStatus.textContent = "Capturing for clue: " + ispyTarget + "…";
+            const blob = await visionLabSnapshot("camera");
+            ispyStatus.textContent = "Checking clue on Portable…";
+            const r = await visionLabAsk(blob, `In this image, is there ${ispyTarget}? Answer Yes or No first, then briefly say what you see.`, "object", "camera");
+            const verdict = visionVerdict(r.answer);
+            ispyScore.rounds += 1;
+            if (verdict === "yes") ispyScore.yes += 1;
+            ispyScoreLine.textContent = `Rounds ${ispyScore.rounds} · spotted ${ispyScore.yes}`;
+            ispyResult.textContent = `Clue: ${ispyTarget}\nVerdict: ${verdict.toUpperCase()} (uncertain)\n${r.answer || ""}`;
+            ispyStatus.textContent = "Hardware stopped; snapshot not saved.";
+          } catch (e) { ispyStatus.textContent = "I-Spy failed: " + e.message; }
+        }),
+        button("New clue", () => {
+          const next = ISPY.filter((x) => x !== ispyTarget);
+          ispyTarget = next[Math.floor(Math.random() * next.length)];
+          ispyStatus.textContent = "I-Spy: " + ispyTarget;
+        }),
+      ]),
+      ispyStatus, ispyResult,
+    ]));
+
+    // 3) Visual Scavenger Hunt
+    const HUNT = ["something blue", "a power cable or plug", "a label with readable text", "a tool or screwdriver", "a cup or bottle", "a plant or leaf"];
+    if (!state.found) state.found = {};
+    const huntStatus = el("div", { class: "life-live", "aria-live": "polite", text: "Scavenger hunt: capture snapshots to check items." });
+    const huntList = el("ul", { class: "life-list", "aria-label": "Scavenger hunt checklist" });
+    function renderHunt() {
+      huntList.innerHTML = "";
+      for (const item of HUNT) huntList.appendChild(el("li", { text: (state.found[item] ? "✔ " : "☐ ") + item }));
+    }
+    renderHunt();
+    const huntResult = el("div", { class: "life-result-box", "aria-live": "polite" });
+    box.appendChild(card("Visual scavenger hunt", [
+      el("p", { class: "life-hint", text: "Find all six things around you. Each capture checks one item at a time, starting with the first unchecked item." }),
+      huntList,
+      row([
+        button("Capture & check next item", async () => {
+          const item = HUNT.find((x) => !state.found[x]);
+          if (!item) { huntStatus.textContent = "Hunt complete! All items found."; return; }
+          try {
+            huntStatus.textContent = "Capturing for: " + item + "…";
+            const blob = await visionLabSnapshot("camera");
+            huntStatus.textContent = "Checking " + item + " on Portable…";
+            const r = await visionLabAsk(blob, `Does this image contain ${item}? Answer Yes or No first, then say briefly what you see.`, "object", "camera");
+            const verdict = visionVerdict(r.answer);
+            if (verdict === "yes") state.found[item] = true;
+            renderHunt();
+            huntResult.textContent = `Checked: ${item}\nVerdict: ${verdict.toUpperCase()} (uncertain)\n${r.answer || ""}`;
+            huntStatus.textContent = verdict === "yes" ? "Item checked off. Hardware stopped." : "Not clearly found. Try a different angle or item.";
+          } catch (e) { huntStatus.textContent = "Hunt capture failed: " + e.message; }
+        }),
+        button("Reset hunt", () => { state.found = {}; renderHunt(); huntResult.textContent = ""; huntStatus.textContent = "Hunt reset."; }),
+      ]),
+      huntStatus, huntResult,
+    ]));
+
+    // 4) Screen Pair-Reader: explicit screen sharing, two frames, dialog flagging, reliable Stop
+    let pairA = null;
+    let pairKey = "";
+    const pairStatus = el("div", { class: "life-live", "aria-live": "polite", text: "Screen pair-reader: share a screen explicitly, read dialog A, then dialog B." });
+    const pairResult = el("div", { class: "life-result-box", "aria-live": "polite" });
+    const pairFlags = el("div", { class: "life-result-box", "aria-live": "assertive" });
+    const pairPreview = el("div", { class: "life-compare-previews" });
+    const pairImgA = el("img", { alt: "Screen A (memory only)", class: "life-thumb", hidden: true });
+    const pairImgB = el("img", { alt: "Screen B (memory only)", class: "life-thumb", hidden: true });
+    pairPreview.appendChild(el("div", {}, [el("div", { class: "life-meta", text: "Screen A · first dialog" }), pairImgA]));
+    pairPreview.appendChild(el("div", {}, [el("div", { class: "life-meta", text: "Screen B · second dialog / after" }), pairImgB]));
+    function showPair(blob, img) {
+      if (img.src) { try { URL.revokeObjectURL(img.src); } catch {} }
+      img.src = URL.createObjectURL(blob); img.hidden = false;
+    }
+    const RISK_RE = /\b(password|passcode|permission|allow|deny|delete|erase|remove|format|install|uninstall|reset|trust|accept|agree|continue|sign in|login|log in|open|run|execute|disable|enable|update|download)\b/gi;
+    function flagDialog(text) {
+      const found = Array.from(new Set((String(text || "").match(RISK_RE) || []).map((w) => w.toLowerCase())));
+      pairFlags.textContent = found.length
+        ? "Flagged wording in this dialog: " + found.join(", ") + ". Check what it will change before you approve or navigate. Do not type passwords while sharing to Pocket."
+        : "No common risky dialog words were detected. Still check the screen before you continue.";
+      return found;
+    }
+    box.appendChild(card("Screen pair-reader (explicit sharing)", [
+      el("p", { class: "life-hint", text: "Only while you press Share does the browser ask which screen or tab to share. Pocket captures one frame per step and stops the shared track right away. Stop cancels and releases sharing immediately." }),
+      row([
+        button("Share screen & read dialog A", async () => {
+          try {
+            pairStatus.textContent = "Choose a screen/tab to share for dialog A…";
+            const blob = await visionLabSnapshot("screen");
+            pairA = blob; showPair(blob, pairImgA);
+            pairStatus.textContent = "Reading dialog A on Portable…";
+            const r = await visionLabAsk(blob, "Read this dialog or screen. List the dialog title, button labels and main text. Be concise and factual. Do not guess text that is not visible.", "screen", "screen");
+            pairResult.textContent = "Dialog A:\n" + (r.answer || "");
+            flagDialog(r.answer);
+            pairStatus.textContent = "Dialog A read. Screen sharing stopped. Share again for B to compare.";
+          } catch (e) { pairStatus.textContent = "Screen share for A failed or was cancelled: " + e.message; stopVisionLabStream(); }
+        }),
+        button("Read dialog B & compare", async () => {
+          if (!pairA) { toast("Read dialog A first"); return; }
+          try {
+            pairStatus.textContent = "Choose a screen/tab to share for dialog B…";
+            const blobB = await visionLabSnapshot("screen");
+            showPair(blobB, pairImgB);
+            pairStatus.textContent = "Comparing A and B on Portable…";
+            const fd = new FormData();
+            fd.append("image_a", pairA, "dialog-a.jpg");
+            fd.append("image_b", blobB, "dialog-b.jpg");
+            fd.append("question", "What changed between these two dialogs/screens, and which buttons or text are new?");
+            fd.append("mode", "screen");
+            fd.append("profile_id", profileId());
+            fd.append("device_id", deviceId());
+            pairKey = "pair-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8);
+            const r = await api("/api/vision/compare", { method: "POST", body: fd, headers: { "X-KPC-Request-Id": pairKey } });
+            pairKey = "";
+            pairResult.textContent = r.answer || "No change description returned.";
+            flagDialog(r.answer);
+            pairStatus.textContent = "Pair read complete. Screen sharing stopped. Nothing stored.";
+          } catch (e) { pairKey = ""; pairStatus.textContent = "Screen share for B failed or was cancelled: " + e.message; stopVisionLabStream(); }
+        }),
+        button("Stop sharing & clear", async () => {
+          try { if (pairKey) await api("/api/vision/cancel?key=" + encodeURIComponent(pairKey), { method: "POST" }); } catch {}
+          pairKey = "";
+          stopVisionLabStream(); stopCompareStream();
+          if (pairImgA.src) { try { URL.revokeObjectURL(pairImgA.src); } catch {} }
+          if (pairImgB.src) { try { URL.revokeObjectURL(pairImgB.src); } catch {} }
+          pairA = null; pairImgA.hidden = true; pairImgB.hidden = true;
+          pairImgA.removeAttribute("src"); pairImgB.removeAttribute("src");
+          pairResult.textContent = ""; pairFlags.textContent = "";
+          pairStatus.textContent = "Stopped. Screen share tracks released; frames cleared.";
+        }, { id: "pairReaderStop", "aria-label": "Stop screen sharing and clear frames" }),
+      ]),
+      pairStatus, pairFlags, pairPreview, pairResult,
+    ]));
+  };
+
+  // Stop any preview streams when the tab/page is hidden.
+  if (typeof document !== "undefined") {
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) { stopCompareStream(); stopVisionLabStream(); }
+    });
+    if (typeof window !== "undefined") window.addEventListener("pagehide", () => { stopCompareStream(); stopVisionLabStream(); });
+  }
 
   // ---------- Accessibility & modes ----------
   renderers.access = async (box) => {
@@ -943,6 +1312,139 @@
       ]),
       el("p", { class: "life-hint", text: "Keyboard: Tab moves between controls, Enter/Space activates buttons, Escape closes this panel or the active drawer. All buttons have real actions." }),
     ]));
+    // ---- 2.1 sensors & voice: opt-in landmark detector, calibration, mapping, echo calibration, experimental wake ----
+    const sensorStatus = el("div", { class: "life-live", "aria-live": "polite", text: "Gesture detector: contour (default). Voice: safe defaults." });
+    const gestureDetector = el("select", { "aria-label": "Gesture detector mode" }, [
+      el("option", { value: "contour", text: "Contour detector (default, lightweight)" }),
+      el("option", { value: "landmark", text: "Hand landmarks (opt-in local MediaPipe)" }),
+    ]);
+    const customGesture = input({ placeholder: "Custom gesture name (e.g. wave_two)", "aria-label": "Custom gesture name" });
+    const ACTION_OPTS = ["wave_back", "celebrate", "disappointed", "wink", "pause_speech", "snapshot_focus", "none"];
+    const actionSel = el("select", { "aria-label": "Gesture action mapping" }, ACTION_OPTS.map((a) => el("option", { value: a, text: a })));
+    const mapSel = el("select", { "aria-label": "Gesture to map" }, [
+      ...["wave", "open_palm", "thumbs_up", "thumbs_down", "victory", "raised_finger"].map((g) => el("option", { value: g, text: g })),
+    ]);
+    const echoStatus = el("div", { class: "life-meta", text: "Echo/noise calibration uses the current microphone for ~1.5 s (explicit only)." });
+    const wakeBox = el("input", { type: "checkbox", "aria-label": "Enable experimental wake-word scout" });
+    function syncSensorUi() {
+      try {
+        const store = KPC.gestureLandmarkStore && KPC.gestureLandmarkStore();
+        if (store) {
+          const s = store.getSettings();
+          gestureDetector.value = s.detector || "contour";
+          const g = window.KPCGestureLandmark;
+          const cal = store.getCalibrations();
+          const map = store.getMapping();
+          const loaded = g && g.status().loaded;
+          sensorStatus.textContent = `Gesture detector: ${s.detector}${s.detector === "landmark" ? (loaded ? " (model loaded)" : " (model not loaded)") : " (default)"} · calibrated gestures: ${cal.length} · mapped actions: ${Object.keys(map).filter((k) => !k.endsWith("__label")).length}`;
+          for (const c of cal) {
+            if (!Array.from(mapSel.options).some((o) => o.value === c.gesture)) mapSel.appendChild(el("option", { value: c.gesture, text: c.gesture }));
+          }
+        }
+      } catch {}
+    }
+    let calSession = null;
+    async function ensureLandmark() {
+      const g = window.KPCGestureLandmark;
+      if (!g) throw new Error("Landmark module not loaded");
+      const store = KPC.gestureLandmarkStore && KPC.gestureLandmarkStore();
+      if (!store) throw new Error("Gesture store unavailable");
+      const r = await g.load();
+      store.setSettings({ detector: "landmark", enabled: true });
+      try { KPC.setCameraEnabled && KPC.setCameraEnabled(true); } catch {}
+      return { r, store, g };
+    }
+    box.appendChild(card("Gesture landmarks, calibration & mapping (opt-in)", [
+      el("p", { class: "life-hint", text: "Contour stays the default. Hand landmarks load only after you press Load — the model files are bundled locally (no network, no frame upload). Custom gestures are stored in this browser as numeric samples only." }),
+      row([gestureDetector, button("Apply detector", async () => {
+        try {
+          const store = KPC.gestureLandmarkStore && KPC.gestureLandmarkStore();
+          if (!store) throw new Error("Gesture store unavailable");
+          if (gestureDetector.value === "landmark") { await ensureLandmark(); toast("Landmark detector enabled (explicit opt-in)"); }
+          else { store.setSettings({ detector: "contour", enabled: false }); try { window.KPCGestureLandmark && window.KPCGestureLandmark.close(); } catch {} toast("Contour detector is default again"); }
+          syncSensorUi();
+        } catch (e) { toast("Detector change failed: " + e.message); }
+      })]),
+      row([button("Load landmark model (opt-in)", async () => { try { sensorStatus.textContent = "Loading local hand landmark model…"; const x = await ensureLandmark(); sensorStatus.textContent = "Landmark model loaded: " + Math.round((x.r.load_ms || 0)) + " ms"; syncSensorUi(); } catch (e) { sensorStatus.textContent = "Landmark load failed — contour stays active: " + e.message; } })]),
+      row([customGesture, actionSel]),
+      row([
+        button("Start 5-sample calibration", async () => {
+          try {
+            const x = await ensureLandmark();
+            const name = (customGesture.value || "my_gesture").trim();
+            calSession = x.g.createCalibrationSession(x.store);
+            const res = calSession.start("custom_" + name.replace(/[^a-z0-9_]+/gi, "_").toLowerCase(), { samples: 5, action: actionSel.value });
+            sensorStatus.textContent = `Calibration started for ${res.gesture}. Hold the pose, press Capture sample ${res.target} times.`;
+          } catch (e) { sensorStatus.textContent = "Calibration unavailable: " + e.message; }
+        }),
+        button("Capture sample", async () => {
+          try {
+            const g = window.KPCGestureLandmark;
+            if (!g || !g.status().loaded) throw new Error("Load landmark model first");
+            if (!calSession) throw new Error("Start calibration first");
+            const video = KPC.getVideo && KPC.getVideo();
+            if (!video || !video.videoWidth) throw new Error("Camera not active — turn Camera on first");
+            const out = g.detect(video, { store: KPC.gestureLandmarkStore() });
+            if (!out.hand || !out.landmarks || out.landmarks.length < 21) throw new Error("No hand landmarks in view");
+            const r = calSession.addSample(out.landmarks);
+            sensorStatus.textContent = r && r.complete ? "Calibration complete — saving and mapping." : `Sample saved (${r.collected}/${r.target}).`;
+            if (r && r.complete) {
+              const rec = calSession.finish();
+              const store = KPC.gestureLandmarkStore();
+              store.setMapping(rec.gesture, actionSel.value, { label: customGesture.value || rec.gesture });
+              calSession = null; syncSensorUi(); toast("Calibrated " + rec.gesture + " → " + actionSel.value);
+            }
+          } catch (e) { sensorStatus.textContent = "Sample failed: " + e.message; }
+        }),
+      ]),
+      row([
+        mapSel, actionSel,
+        button("Save mapping", () => {
+          try {
+            const store = KPC.gestureLandmarkStore && KPC.gestureLandmarkStore();
+            if (!store) throw new Error("Gesture store unavailable");
+            store.setMapping(mapSel.value, actionSel.value); toast(mapSel.value + " → " + actionSel.value); syncSensorUi();
+          } catch (e) { toast(e.message); }
+        }),
+        button("Remove custom gesture", () => { try { KPC.gestureLandmarkStore().removeCalibration(mapSel.value); syncSensorUi(); toast("Removed " + mapSel.value); } catch (e) { toast(e.message); } }),
+      ]),
+      sensorStatus,
+    ]));
+    box.appendChild(card("Voice: microphone recovery, echo calibration, experimental wake", [
+      el("p", { class: "life-hint", text: "Push-to-talk and hands-free/Stop are unchanged. Microphone unplug/change recovers automatically. Echo calibration is explicit and stored per device." }),
+      row([
+        button("Calibrate echo/noise now", async () => {
+          try {
+            const VE = window.KPCVoiceEnhance;
+            if (!VE) throw new Error("Voice enhancements unavailable");
+            echoStatus.textContent = "Measuring ambient noise for 1.5 s…";
+            const { stream } = await VE.acquireMicWithFallback(navigator.mediaDevices);
+            const ctx = new (window.AudioContext || window.webkitAudioContext)();
+            const src = ctx.createMediaStreamSource(stream);
+            const analyser = ctx.createAnalyser();
+            src.connect(analyser);
+            const cal = new VE.EchoCalibration({ deviceId: (KPC.settings && KPC.settings.micDevice) || "default" });
+            const samples = await cal.measureAmbient({ ctx, analyser, durationMs: 1500 });
+            const result = cal.calibrate(samples);
+            if (K.speech) K.speech.echoMuteMs = result.echoMuteMs;
+            VE.stopStream(stream); await ctx.close();
+            echoStatus.textContent = `Calibrated: noise floor ${Math.round((result.noiseFloor || 0) * 1000) / 1000}, VAD ${result.vadThreshold}, barge ${result.bargeThreshold}, echo mute ${result.echoMuteMs} ms. Stored for this device.`;
+            toast("Echo calibration saved");
+          } catch (e) { echoStatus.textContent = "Calibration not saved: " + e.message; }
+        }),
+        button("Clear calibration", () => { try { new window.KPCVoiceEnhance.EchoCalibration({ deviceId: (KPC.settings && KPC.settings.micDevice) || "default" }).reset(); echoStatus.textContent = "Calibration cleared; safe defaults restored."; } catch (e) { echoStatus.textContent = e.message; } }),
+      ]),
+      el("label", {}, [wakeBox, " Experimental opt-in wake-word scout (browser speech recognition, off by default; releases mic on Stop/tab hide)"]),
+      row([button("Apply wake scout", async () => {
+        try {
+          const r = await KPC.setExperimentalWake(!!wakeBox.checked);
+          if (!r.ok) { wakeBox.checked = false; toast(r.detail || "Not available"); }
+          else toast(wakeBox.checked ? "Experimental wake listening on — say 'Hey Samwise'" : "Experimental wake off");
+        } catch (e) { wakeBox.checked = false; toast(e.message); }
+      })]),
+      echoStatus,
+    ]));
+    syncSensorUi();
     box.appendChild(card("Expressiveness per device", [
       el("p", { class: "life-hint", text: "Emotion and attention settings are saved per device. Camera frames never enter memory." }),
       row([
@@ -984,6 +1486,6 @@
     units: UNITS,
     grades: SRS_GRADES,
     offlineNotes: getNotes,
-    version: "2.1.0-dev1",
+    version: "2.1.0-rc1",
   };
 })(typeof window !== "undefined" ? window : globalThis);

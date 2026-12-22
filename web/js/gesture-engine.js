@@ -686,6 +686,9 @@
       this.onGesture = opts.onGesture || (() => {});
       this.onAttention = opts.onAttention || (() => {});
       this.onStatus = opts.onStatus || (() => {});
+      // Optional custom reading source (e.g. opt-in landmark detector). Returns
+      // null/falsy to fall back to the built-in contour classifier.
+      this.classify = typeof opts.classify === "function" ? opts.classify : null;
       this.enabled = opts.enabled !== false;
       this._wantActive = false;
       this._active = false;
@@ -915,7 +918,11 @@
         return;
       }
       // Ephemeral analysis only: classify immediately, then discard pixels.
-      const reading = classifyFrame(image, {});
+      let reading = null;
+      if (this.classify) {
+        try { reading = this.classify(v, now); } catch { reading = null; }
+      }
+      if (!reading) reading = classifyFrame(image, {});
       this._clearCanvas();
       image = null;
       this._frames++;

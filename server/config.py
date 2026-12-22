@@ -132,6 +132,17 @@ DEFAULTS: dict[str, Any] = {
             "allow_memory_writes": False,
         },
         "samwise_memory": {"base_url": "", "enabled": False},
+        "embeddings": {
+            # Optional remote LAN embedding worker for semantic memory recall.
+            # Disabled by default; localhost/Station URLs are rejected. Falls back
+            # to FTS5 keyword recall when unreachable. No raw input is stored.
+            "enabled": False,
+            "base_url": "",
+            "model": "nomic-embed-text:v1.5",
+            "timeout_sec": 12.0,
+            "max_docs": 5000,
+            "batch_size": 32,
+        },
         "qdrant": {
             "base_url": "http://127.0.0.1:6333",
             "enabled": False,

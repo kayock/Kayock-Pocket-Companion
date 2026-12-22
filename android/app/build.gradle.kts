@@ -11,7 +11,7 @@ android {
         minSdk = 26
         targetSdk = 34
         versionCode = 20100
-        versionName = "2.1.0-dev1"
+        versionName = "2.1.0-rc1"
     }
 
     // Development/release signing is supplied only through environment variables so
