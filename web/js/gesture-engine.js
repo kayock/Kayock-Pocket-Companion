@@ -98,6 +98,13 @@
       dist(thumb.tip, middle.mcp) > palm * 0.62;
     const okClose = dist(thumb.tip, index.tip) < palm * 0.38;
     const victorySpread = dist(index.tip, middle.tip) > palm * 0.34;
+    // Reject implausible 21-point blobs (e.g. random/noisy coordinates that are
+    // not a hand skeleton): the four finger chains must have bounded total
+    // length relative to the palm, and a fist needs compact folded fingers.
+    const chain = (f) => dist(f.mcp, f.pip) + dist(f.pip, f.dip) + dist(f.dip, f.tip);
+    const chainRatio = mean([chain(index), chain(middle), chain(ring), chain(pinky)]) / palm;
+    const foldedCompact = [index, middle, ring, pinky].every((f) => dist(f.tip, f.mcp) < palm * 0.85);
+    const plausibleHand = chainRatio >= 0.22 && chainRatio <= 2.6;
 
     // Thumbs up/down is a screen-vertical semantic: compare the thumb tip to
     // the palm centre so both a wrist-below fist and a wrist-above fist work.
@@ -120,7 +127,7 @@
       else add("ambiguous", 0.56);
     }
     // Thumbs up/down: fist (no four fingers) with thumb clearly aligned up/down.
-    if (!indexExt && !middleExt && !ringExt && !pinkyExt && thumbExt) {
+    if (plausibleHand && !indexExt && !middleExt && !ringExt && !pinkyExt && thumbExt && foldedCompact) {
       if (thumbVertical > 0.24) add("thumbs_up", 0.91);
       else if (thumbVertical < -0.22) add("thumbs_down", 0.91);
       else add("ambiguous", 0.5);
@@ -132,6 +139,11 @@
     }
     // Any other count is an unknown/ambiguous pose and must do nothing.
     const extCount = [indexExt, middleExt, ringExt, pinkyExt].filter(Boolean).length;
+    if (!plausibleHand && candidates.length) {
+      // Discard matches from an implausible point set.
+      candidates.length = 0;
+      add("unknown", 0.3);
+    }
     if (!candidates.length && extCount > 0) {
       add(extCount === 2 || extCount === 3 ? "ambiguous" : "unknown", 0.42);
     }
