@@ -778,6 +778,41 @@ async def transcribe_wav(
     raise err
 
 
+async def _resolve_speak_voice_alias(client: httpx.AsyncClient, url: str, voice: str) -> str | None:
+    """Resolve a Portable profile name (e.g. fenrir) to its engine voice (am_fenrir).
+
+    Some Portable /speak builds accept only raw Kokoro voice ids while /voices
+    exposes profile aliases. Only called after a remote 404 "Unknown voice" so
+    live routes that already accept the profile name are untouched.
+    """
+    if not voice or "/" in voice:
+        return None
+    base = url.rsplit("/speak", 1)[0] if url.endswith("/speak") else url.rsplit("/", 1)[0]
+    for path in ("/voices", "/api/v1/voices"):
+        try:
+            r = await client.get(f"{base}{path}")
+            if r.status_code >= 400:
+                continue
+            data = r.json() or {}
+            profiles = data.get("profiles") if isinstance(data, dict) else None
+            if isinstance(profiles, dict):
+                entry = profiles.get(voice)
+                if isinstance(entry, dict):
+                    alias = str(entry.get("voice") or "").strip()
+                    if alias and alias != voice:
+                        return alias
+            rows = data.get("voices") if isinstance(data, dict) else None
+            if isinstance(rows, list):
+                for row in rows:
+                    if isinstance(row, dict) and row.get("id") == voice:
+                        alias = str(row.get("voice") or row.get("engine_voice") or "").strip()
+                        if alias and alias != voice:
+                            return alias
+        except Exception as e:
+            log.info("Voice alias lookup failed at %s%s: %s", base, path, e)
+    return None
+
+
 async def speak_wav(cfg: dict, text: str, voice: str | None = None, speed: float | None = None) -> bytes:
     vc = (cfg.get("providers") or {}).get("kayock_voice", {})
     path = vc.get("speak_path") or "/speak"
@@ -817,6 +852,14 @@ async def speak_wav(cfg: dict, text: str, voice: str | None = None, speed: float
         for url in candidates:
             try:
                 r = await client.post(url, json=payload)
+                # Compatible profile-name fallback for Portable TTS builds whose
+                # /speak only accepts raw engine voices. No config or live route change.
+                if r.status_code == 404 and "unknown voice" in (r.text or "").lower():
+                    alias = await _resolve_speak_voice_alias(client, url, str(payload.get("voice") or ""))
+                    if alias:
+                        log.info("Portable TTS voice alias fallback: %s -> %s", payload.get("voice"), alias)
+                        retry_payload = {**payload, "voice": alias}
+                        r = await client.post(url, json=retry_payload)
                 r.raise_for_status()
                 return r.content
             except Exception as e:

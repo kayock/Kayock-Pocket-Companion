@@ -108,6 +108,7 @@
       this.reducedMotion =
         !!(opts.reducedMotion) ||
         (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+      this.expressionEngine = null;
       this.fixedSize = opts.fixedSize || null; // {w,h} for gallery thumbnails
       this.onResize = this.resize.bind(this);
       if (!this.fixedSize) window.addEventListener("resize", this.onResize);
@@ -199,6 +200,26 @@
       else if (state === "wake") this.setEmotion("wake");
       else if (state === "idle" && (this.targetEmotion === "speaking" || this.targetEmotion === "wake"))
         this.setEmotion("neutral");
+      if (this.expressionEngine && typeof this.expressionEngine.setHostState === "function") {
+        this.expressionEngine.setHostState(state);
+      }
+    }
+
+    setExpressionEngine(engine) {
+      this.expressionEngine = engine && typeof engine.update === "function" ? engine : null;
+      if (this.expressionEngine) {
+        if (typeof this.expressionEngine.setReducedMotion === "function") {
+          this.expressionEngine.setReducedMotion(this.reducedMotion);
+        }
+        if (typeof this.expressionEngine.setHostState === "function") {
+          this.expressionEngine.setHostState(this.state);
+        }
+      }
+      return this.expressionEngine;
+    }
+
+    getExpressionEngine() {
+      return this.expressionEngine;
     }
 
     setGaze(x, y) {
@@ -297,6 +318,10 @@
         custom: { ...this.custom },
         palette: { ...this.palette },
         reducedMotion: this.reducedMotion,
+        expression:
+          this.expressionEngine && typeof this.expressionEngine.snapshot === "function"
+            ? this.expressionEngine.snapshot()
+            : null,
       };
     }
 
@@ -355,6 +380,10 @@
         }
       }
       if (this.curiosityHold > 0) this.curiosityHold -= dt;
+
+      if (this.expressionEngine && typeof this.expressionEngine.update === "function") {
+        this.expressionEngine.update(dt, this);
+      }
 
       for (const r of this.touchRipples) {
         r.r += dt * 0.55;

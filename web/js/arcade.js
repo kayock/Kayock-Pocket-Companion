@@ -1743,6 +1743,11 @@
     const restartBtn = overlay.querySelector("#arcadeRestart");
     clearSpeech();
     document.body.dataset.arcade = "1";
+    try {
+      if (global.KPC && typeof global.KPC.setExpressionContext === "function") {
+        global.KPC.setExpressionContext("games", { holdSeconds: 3600 });
+      }
+    } catch {}
     title.textContent = GAME_META[id].title;
     help.textContent = GAME_META[id].help;
     ui = {
@@ -1832,6 +1837,11 @@
     if (ui.extraBtn) ui.extraBtn.hidden = true;
     delete document.body.dataset.arcade;
     ui = null;
+    try {
+      if (global.KPC && typeof global.KPC.setExpressionContext === "function") {
+        global.KPC.setExpressionContext("idle");
+      }
+    } catch {}
     if (!silent) {
       react("neutral");
       try {

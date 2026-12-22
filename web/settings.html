@@ -6,7 +6,7 @@
     <meta name="theme-color" content="#070b14" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <link rel="manifest" href="/manifest.webmanifest" />
-    <link rel="stylesheet" href="/css/app.css?v=2.0.0-arcade3" />
+    <link rel="stylesheet" href="/css/app.css?v=2.0.0-gestures2" />
     <title>Pocket Companion Settings</title>
   </head>
   <body class="settings-page">
@@ -173,6 +173,26 @@
         <label for="faceScale">Face scale <span id="scaleVal"></span></label>
         <input id="faceScale" type="range" min="0.7" max="1.25" step="0.01" value="1" />
       </div>
+
+      <h2>Expressive behavior · Eyes Only</h2>
+      <p class="hint">
+        Procedural Eyes Only reactions combine eye shape, gaze, blink speed, breathing, brightness,
+        asymmetry, tilt, squash/stretch and timing. Presets scale the overall intensity and idle
+        variety; all seven faces remain available.
+      </p>
+      <div class="field">
+        <label for="expressionPreset">Expression preset</label>
+        <select id="expressionPreset">
+          <option value="off">Off</option>
+          <option value="subtle">Subtle</option>
+          <option value="normal">Normal</option>
+          <option value="lively">Lively</option>
+        </select>
+      </div>
+      <div id="reactionGallery" class="reaction-gallery" role="group" aria-label="Reaction gallery"></div>
+      <p id="reactionHint" class="hint">
+        Tap a reaction to preview it on the Eyes Only card. Preset Off disables procedural reactions.
+      </p>
       <div class="row">
         <div class="field">
           <label for="faceModeDesktop">Desktop face</label>
@@ -276,6 +296,9 @@
         <label><input id="gazeTracking" type="checkbox" /> Gaze tracking from camera</label>
       </div>
       <div class="field">
+        <label><input id="cameraGestures" type="checkbox" /> Local hand gestures (opt-in camera session; no frame storage)</label>
+      </div>
+      <div class="field">
         <label
           ><input id="faceRecognition" type="checkbox" /> Facial recognition (explicit
           enrollment)</label
@@ -322,9 +345,10 @@
       </div>
       <p id="saveMsg" class="hint"></p>
     </div>
-    <script src="/js/face-sdk.js?v=2.0.0-arcade3"></script>
-    <script src="/js/face-themes.js?v=2.0.0-arcade3"></script>
-    <script src="/js/face.js?v=2.0.0-arcade3"></script>
+    <script src="/js/face-sdk.js?v=2.0.0-gestures2"></script>
+    <script src="/js/face-themes.js?v=2.0.0-gestures2"></script>
+    <script src="/js/expression-engine.js?v=2.0.0-gestures2"></script>
+    <script src="/js/face.js?v=2.0.0-gestures2"></script>
     <script>
       const KEY = "kpc.v1";
       const defaults = {
@@ -370,6 +394,7 @@
         faceAnimIntensity: 1,
         faceIdleFrequency: 1,
         faceScale: 1,
+        expressionPreset: "normal",
         faceByMode: { desktop: "", bedside: "", portable: "", starship: "" },
         adminToken: "",
         showSubtitles: true,
@@ -395,6 +420,7 @@
       let faceVoiceDefaults = Object.assign({}, defaults.voiceByFace);
       const $ = (id) => document.getElementById(id);
       const facePreviews = [];
+      const reactionEngines = [];
       function fill() {
         $("deviceId").value = s.deviceId || "";
         $("deviceLabel").value = s.deviceLabel || "";
@@ -423,6 +449,7 @@
         $("wakeWord").checked = !!s.wakeWord;
         $("cameraEnabled").checked = !!s.cameraEnabled;
         $("gazeTracking").checked = s.gazeTracking !== false;
+        $("cameraGestures").checked = s.cameraGestures !== false;
         $("faceRecognition").checked = !!s.faceRecognition;
         $("colorIris").value = s.colorIris || "#5ec8ff";
         $("colorMouth").value = s.colorMouth || "#ff7a9a";
@@ -436,6 +463,7 @@
         $("idleVal").textContent = Number($("faceIdle").value).toFixed(2);
         $("faceScale").value = s.faceScale ?? 1;
         $("scaleVal").textContent = Number($("faceScale").value).toFixed(2);
+        $("expressionPreset").value = s.expressionPreset || "normal";
         $("adminToken").value = s.adminToken || "";
         $("showSubtitles").checked = s.showSubtitles !== false;
         $("showTranscriptDefault").checked = !!s.showTranscriptDefault;
@@ -466,6 +494,19 @@
         refreshFaceCustom();
       };
       $("faceAccent").oninput = () => refreshFaceCustom();
+      $("expressionPreset").onchange = () => {
+        s.expressionPreset = $("expressionPreset").value || "normal";
+        for (const eng of reactionEngines) {
+          if (eng && typeof eng.setPreset === "function") eng.setPreset(s.expressionPreset);
+        }
+        const hint = $("reactionHint");
+        if (hint) {
+          hint.textContent =
+            s.expressionPreset === "off"
+              ? "Preset Off — Eyes Only procedural reactions are disabled. Choose Subtle, Normal or Lively to preview the gallery."
+              : "Tap a reaction to preview it on the Eyes Only card. Current preset: " + s.expressionPreset.charAt(0).toUpperCase() + s.expressionPreset.slice(1) + ".";
+        }
+      };
 
       function themeList() {
         return (window.KayockFaceSDK && KayockFaceSDK.listThemes()) || [
@@ -516,6 +557,7 @@
         if (!gallery || !window.CompanionFace) return;
         gallery.innerHTML = "";
         facePreviews.length = 0;
+        reactionEngines.length = 0;
         for (const t of themeList()) {
           const btn = document.createElement("button");
           btn.type = "button";
@@ -572,13 +614,66 @@
           });
           face.setEmotion("curiosity", true);
           face.setState("idle");
+          if (window.KPCExpressions) {
+            const eng = new KPCExpressions.ExpressionEngine({
+              preset: s.expressionPreset || "normal",
+              reducedMotion: face.reducedMotion,
+            });
+            eng.setSeed(100 + reactionEngines.length);
+            face.setExpressionEngine(eng);
+            reactionEngines.push(eng);
+          }
           face.start();
           facePreviews.push(face);
           wrap.remove();
         }
         syncFaceModeSelects();
       }
+      function buildReactionGallery() {
+        const box = $("reactionGallery");
+        if (!box || !window.KPCExpressions) return;
+        box.innerHTML = "";
+        const reactions = KPCExpressions.listReactions();
+        const groups = [
+          ["gesture", "Gesture reactions"],
+          ["context", "Context reactions"],
+          ["idle", "Playful idle reactions"],
+        ];
+        for (const [group, title] of groups) {
+          const rows = reactions.filter((r) => r.group === group);
+          if (!rows.length) continue;
+          const label = document.createElement("div");
+          label.className = "reaction-group-label";
+          label.textContent = title;
+          box.appendChild(label);
+          for (const r of rows) {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "reaction-chip";
+            btn.dataset.reaction = r.id;
+            btn.title = r.blurb || r.label;
+            btn.textContent = r.label;
+            btn.onclick = () => {
+              const preset = s.expressionPreset || "normal";
+              const hint = $("reactionHint");
+              if (preset === "off") {
+                if (hint) hint.textContent = "Preset Off — choose Subtle, Normal or Lively to preview reactions.";
+                return;
+              }
+              let fired = 0;
+              for (const eng of reactionEngines) {
+                if (eng && eng.trigger(r.id)) fired++;
+              }
+              if (hint) {
+                hint.textContent = `Previewing “${r.label}” on ${fired} face card(s) — ${r.blurb || ""} (preset: ${preset}).`;
+              }
+            };
+            box.appendChild(btn);
+          }
+        }
+      }
       buildFaceGallery();
+      buildReactionGallery();
 
       function headers() {
         const h = { "Content-Type": "application/json" };
@@ -811,6 +906,8 @@
         s.wakeWord = $("wakeWord").checked;
         s.cameraEnabled = $("cameraEnabled").checked;
         s.gazeTracking = $("gazeTracking").checked;
+        s.cameraGestures = $("cameraGestures").checked;
+        s.expressionPreset = $("expressionPreset").value || "normal";
         s.faceRecognition = $("faceRecognition").checked;
         s.colorIris = $("colorIris").value;
         s.colorMouth = $("colorMouth").value;

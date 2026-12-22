@@ -115,7 +115,10 @@
     secMemory.hidden = which !== "memory";
     document.getElementById("ultraDrawerTitle").textContent =
       which === "look" ? "Look & Screen" : which === "tools" ? "Tools & Play" : "Memory & Profiles";
-    if (which === "look") refreshVisionStatus();
+    if (which === "look") {
+      refreshVisionStatus();
+      refreshGestureUiState();
+    }
     if (which === "tools") {
       loadReminders();
       syncToolsSettings();
@@ -148,6 +151,7 @@
   let screenStream = null;
   let lastVisionContextKey = "";
   let keepPreview = false;
+  let snapshotArmed = false;
 
   const snapshotBtn = el("button", { type: "button", text: "Snapshot", onclick: () => runLook("object") });
   const labelBtn = el("button", { type: "button", text: "Read label", onclick: () => runLook("label") });
@@ -156,6 +160,64 @@
   const shareBtn = el("button", { type: "button", text: "Share screen", onclick: () => startScreenShare() });
   const stopLookBtn = el("button", { type: "button", class: "danger", text: "Stop camera & screen", onclick: () => stopLookAll(true) });
   const askBtn = el("button", { type: "button", text: "Ask", onclick: () => askLook() });
+  const gestureStatus = el("div", {
+    id: "gestureStatus",
+    class: "ultra-state",
+    text: "Gestures: camera off — gestures wait for explicit Camera on.",
+    "aria-live": "polite",
+  });
+  const gestureAttention = el("div", {
+    id: "gestureAttention",
+    class: "hint",
+    text: "Attention: camera off — no tracking",
+  });
+  const armSnapshotBtn = el("button", {
+    type: "button",
+    id: "gestureArmBtn",
+    text: "Arm OK-sign snapshot",
+    "aria-pressed": "false",
+    onclick: () => setSnapshotArmed(!snapshotArmed),
+  });
+  const resumeSpeechBtn = el("button", {
+    type: "button",
+    id: "resumeSpeechBtn",
+    text: "Resume speech",
+    hidden: true,
+    onclick: async () => {
+      let r = false;
+      try {
+        if (K.speech && K.speech.resumeSpeech) r = await K.speech.resumeSpeech();
+      } catch {}
+      if (r === "resumed") {
+        setLookState("Speech resumed.");
+        setStatusSafe("Speech resumed");
+        try { K.face.setEmotion("neutral"); } catch {}
+      } else {
+        setLookState("No paused speech to resume.");
+      }
+      refreshGestureUiState();
+    },
+  });
+  const gesturesToggleBtn = el("button", {
+    type: "button",
+    id: "gesturesToggleBtn",
+    text: "Gestures: on",
+    "aria-pressed": "true",
+    onclick: () => {
+      const next = !(S.cameraGestures !== false);
+      S.cameraGestures = next;
+      try { K.saveSettings && K.saveSettings(S); } catch {}
+      if (K.gestures && K.gestures.setEnabled) K.gestures.setEnabled(next);
+      refreshGestureUiState();
+      setLookState(next ? "Local gestures on — camera must be on." : "Local gestures off — attention and gestures paused.");
+    },
+  });
+  const gestureSection = el("div", { class: "ultra-sub", "aria-label": "Local gestures and attention" }, [
+    el("h4", { text: "Local gestures & attention" }),
+    gestureStatus,
+    gestureAttention,
+    el("div", { class: "ultra-row" }, [armSnapshotBtn, resumeSpeechBtn, gesturesToggleBtn]),
+  ]);
   const keepChk = el("input", { id: "keepPreview", type: "checkbox" });
   keepChk.addEventListener("change", () => {
     keepPreview = keepChk.checked;
@@ -169,14 +231,96 @@
   secLook.appendChild(el("div", { class: "ultra-row" }, [el("label", { class: "ultra-check" }, [keepChk, " Keep camera preview on after snapshot"])]));
   secLook.appendChild(el("div", { class: "ultra-row" }, [lookQuestion, askBtn]));
   secLook.appendChild(lookResult);
+  secLook.appendChild(gestureSection);
   secLook.appendChild(cableCard);
   secLook.appendChild(
     el("p", {
       class: "hint",
-      text: "Snapshots are sent to the local Portable vision worker and not stored. Gestures in live mode: wave to pause/resume sampling; hold your hand close for 1s to look closer. No stranger identification.",
+      text: "Snapshots are sent to the local Portable vision worker and not stored (frame not saved). Opt-in gesture actions: open-palm wave → wave back; thumbs up → celebrate; thumbs down → disappointed; victory → wink; raised finger → pause speech; OK sign → snapshot only when armed above. Hand positions only. No stranger identification. Never turns the camera on by itself.",
     })
   );
   secLook.appendChild(buildLookExtras());
+
+  function updateArmUi() {
+    armSnapshotBtn.textContent = snapshotArmed ? "Disarm OK snapshot" : "Arm OK-sign snapshot";
+    armSnapshotBtn.setAttribute("aria-pressed", snapshotArmed ? "true" : "false");
+    armSnapshotBtn.classList.toggle("danger", snapshotArmed);
+  }
+  function setSnapshotArmed(on) {
+    snapshotArmed = !!on;
+    updateArmUi();
+    if (snapshotArmed) {
+      setLookState("OK-sign snapshot armed — show an OK sign in the camera to send one explicitly requested frame to Portable vision. The frame is not saved.");
+      setStatusSafe("OK-sign snapshot armed");
+    } else {
+      setLookState("OK-sign snapshot disarmed — OK sign will do nothing.");
+      setStatusSafe("OK-sign snapshot disarmed");
+    }
+  }
+  function refreshGestureUiState() {
+    const g = K.gestures;
+    if (gestureStatus) {
+      gestureStatus.textContent =
+        g && g.statusText ? g.statusText() : "Gestures: camera off — gestures wait for explicit Camera on.";
+    }
+    const on = S.cameraGestures !== false;
+    if (gesturesToggleBtn) {
+      gesturesToggleBtn.textContent = "Gestures: " + (on ? "on" : "off");
+      gesturesToggleBtn.setAttribute("aria-pressed", on ? "true" : "false");
+    }
+    if (resumeSpeechBtn) resumeSpeechBtn.hidden = !(K.speech && K.speech.isPaused);
+    if (gestureAttention) {
+      const st = g && g.stats ? g.stats() : null;
+      if (st && st.active) {
+        gestureAttention.textContent = st.handVisible
+          ? "Hand glance: " +
+            (st.hand ? (st.hand.x < -0.2 ? "left" : st.hand.x > 0.2 ? "right" : "center") : "tracking") +
+            " — position only, no identity"
+          : "Attention: watching for a person or hand (position only)";
+      } else {
+        gestureAttention.textContent = "Attention: camera off — no tracking";
+      }
+    }
+  }
+  function handleGestureUi(detail) {
+    const d = detail || {};
+    if (d.action === "pause_speech") {
+      refreshGestureUiState();
+      if (d.gesture && K.speech && K.speech.isPaused) {
+        setLookState("Raised finger — speech paused. Tap Resume speech to continue, or Stop to end it.");
+      }
+    }
+    if (d.action === "snapshot_focus" || d.gesture === "ok") {
+      if (!d.armedForSnapshot || !snapshotArmed) {
+        setLookState("OK sign recognized — snapshot is not armed. Tap Arm OK-sign snapshot first.");
+        lookResult.textContent = "OK sign recognized. No snapshot was taken because gesture snapshots are not armed.";
+        refreshGestureUiState();
+        return;
+      }
+      snapshotArmed = false;
+      updateArmUi();
+      if (!lookQuestion.value.trim()) lookQuestion.value = "Gesture-requested snapshot: what is this?";
+      setLookState("OK sign accepted — taking one explicitly requested snapshot (frame is not saved)…");
+      runLook("object", { holdCamera: true, gestureSnapshot: true });
+    }
+    refreshGestureUiState();
+  }
+  window.addEventListener("kpc-gesture-status", (ev) => {
+    if (gestureStatus && ev && ev.detail && ev.detail.text) gestureStatus.textContent = ev.detail.text;
+    refreshGestureUiState();
+  });
+  window.addEventListener("kpc-gesture-attention", (ev) => {
+    const d = (ev && ev.detail) || {};
+    if (!gestureAttention) return;
+    if (d.handVisible) {
+      const side = d.handX < -0.2 ? "left" : d.handX > 0.2 ? "right" : "center";
+      const next = "Hand glance: " + side + " — position only, no identity";
+      if (gestureAttention.textContent !== next) gestureAttention.textContent = next;
+    } else if (gestureAttention.textContent !== "Attention: watching for a person or hand (position only)") {
+      gestureAttention.textContent = "Attention: watching for a person or hand (position only)";
+    }
+  });
+  window.addEventListener("kpc-gesture", (ev) => handleGestureUi(ev && ev.detail));
 
   function buildLookExtras() {
     const wrap = el("div", { class: "ultra-sub" });
@@ -211,7 +355,16 @@
   async function ensureCamera() {
     if (K.presence.hasLiveVideo && K.presence.hasLiveVideo()) {
       const v = document.getElementById("camera");
-      if (v && v.videoWidth) return true;
+      if (v && v.videoWidth) {
+        // Camera may have been enabled from the chrome Cam button; keep the
+        // Look drawer's preview/state in sync so holdCamera works after a
+        // gesture-triggered snapshot and the session stays on.
+        cameraOn = true;
+        camPreview.srcObject = v.srcObject;
+        camPreview.hidden = false;
+        camPreview.play().catch(() => {});
+        return true;
+      }
     }
     K.setCameraEnabled(true);
     const v = document.getElementById("camera");
@@ -234,6 +387,11 @@
     camPreview.srcObject = null;
     camPreview.hidden = true;
     stopGestureWatcher();
+    if (snapshotArmed) {
+      snapshotArmed = false;
+      updateArmUi();
+    }
+    refreshGestureUiState();
     setLookState(screenStream ? "Screen sharing (camera off)." : "Camera off. Voice and text still work.");
   }
   function stopLookAll(fromUser) {
@@ -482,7 +640,8 @@
     else K.face.setEmotion("happiness");
   }
 
-  async function runLook(mode) {
+  async function runLook(mode, opts) {
+    const holdCamera = !!(opts && opts.holdCamera);
     try {
       cableCard.hidden = true;
       setLookState("Waiting on Portable vision…");
@@ -514,7 +673,8 @@
       renderVisionResult(r);
       speak(r.answer);
       if (screenStream) setLookState("Screen shared — a frame is sent only when you ask.");
-      else if (keepPreview && cameraOn) setLookState("Camera on — local preview. Nothing is sent until you tap Snapshot, Read label, or Ask.");
+      else if ((keepPreview || holdCamera) && cameraOn)
+        setLookState("Camera on — local preview. Nothing is sent until you tap Snapshot, Read label, Ask, or an armed OK sign.");
       else if (!liveMode) stopCamera();
     } catch (e) {
       const detail = e && e.body && e.body.detail;
@@ -609,58 +769,17 @@
     startGestureWatcher();
   }
 
-  // Live gesture watcher (wave = pause/resume; hold hand close = look closer snapshot)
+  // Local gesture recognition is owned by KPC.GestureController (app.js) so
+  // gestures work whenever the camera is explicitly on, not only in live mode.
+  // The old motion/cover heuristic is intentionally retired: no accidental
+  // snapshots from covering the lens, and no duplicate wave handling.
   let gestureTimer = null;
-  let gPrev = null;
-  let gMotionMs = 0;
-  let gCoverMs = 0;
-  let gLastTrigger = 0;
   function stopGestureWatcher() {
     clearInterval(gestureTimer);
     gestureTimer = null;
-    gPrev = null;
-    gMotionMs = 0;
-    gCoverMs = 0;
   }
   function startGestureWatcher() {
     stopGestureWatcher();
-    if (!S.cameraGestures) return;
-    const v = document.getElementById("camera");
-    const c = document.createElement("canvas");
-    c.width = 48; c.height = 36;
-    const ctx = c.getContext("2d", { willReadFrequently: true });
-    gestureTimer = setInterval(() => {
-      if (!liveMode || !v || !v.videoWidth || document.hidden) return;
-      ctx.drawImage(v, 0, 0, c.width, c.height);
-      const data = ctx.getImageData(0, 0, c.width, c.height).data;
-      let motion = 0, bright = 0;
-      for (let i = 0; i < data.length; i += 4) {
-        const lum = data[i] * 0.3 + data[i + 1] * 0.59 + data[i + 2] * 0.11;
-        bright += lum;
-        if (gPrev) motion += Math.abs(lum - gPrev[i]);
-      }
-      bright /= data.length / 4;
-      const prev = gPrev;
-      gPrev = new Float32Array(data.length / 4);
-      for (let i = 0, j = 0; i < data.length; i += 4, j++) {
-        gPrev[j] = data[i] * 0.3 + data[i + 1] * 0.59 + data[i + 2] * 0.11;
-      }
-      const now = Date.now();
-      if (motion / (data.length / 4) > 14) gMotionMs += 250; else gMotionMs = Math.max(0, gMotionMs - 120);
-      if (bright > 150) gCoverMs += 250; else gCoverMs = 0;
-      if (gMotionMs >= 750 && now - gLastTrigger > 2500) {
-        gLastTrigger = now; gMotionMs = 0;
-        livePausedByGesture = !livePausedByGesture;
-        lookState.textContent = livePausedByGesture
-          ? "Wave gesture: live sampling paused. Wave again to resume. Stop still releases the camera."
-          : "Wave gesture: live sampling resumed.";
-      }
-      if (gCoverMs >= 1000 && now - gLastTrigger > 4000 && !livePausedByGesture) {
-        gLastTrigger = now; gCoverMs = 0;
-        lookState.textContent = "Gesture: look closer — taking a snapshot.";
-        runLook("label");
-      }
-    }, 250);
   }
 
   async function startScreenShare() {
@@ -1402,9 +1521,21 @@
 
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
-      // Never capture or transmit in background; release previews.
+      // Never capture or transmit in background; release previews and pause gesture sampling.
+      // Keep the explicit camera preference so returning to the tab resumes; app.js releases
+      // hardware and resumes gesture sampling on visibilitychange.
       if (screenStream) stopScreenShareOnly();
-      if (cameraOn && !liveMode) stopCamera();
+      if (K.gestures && K.gestures.stats && K.gestures.stats().wantActive) K.gestures.pause("tab_hidden");
+      if (snapshotArmed) {
+        snapshotArmed = false;
+        updateArmUi();
+      }
+      if (cameraOn && !liveMode) {
+        camPreview.srcObject = null;
+        camPreview.hidden = true;
+        cameraOn = false;
+      }
+      setLookState("Camera paused while tab is hidden.");
     }
   });
 
@@ -1417,6 +1548,8 @@
     stopHandsFree,
     startGameUi,
     startWaveGame,
+    snapshotArmed: () => snapshotArmed,
+    setSnapshotArmed,
     version: "2.0.0",
   };
 })();

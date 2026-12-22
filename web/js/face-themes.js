@@ -493,10 +493,22 @@
         // LOOI-like turquoise core with a deeper blue rim; follows the Accent color picker.
         const iris = snap.custom.accent || pal.accent || "#6be6dd";
         const irisInner = pal.iris || "#5ec8ff";
+        // Procedural expression channels from KPCExpressions (null / inactive = old look).
+        const ex = snap.expression && snap.expression.active ? snap.expression : null;
+        const exBright = ex ? clamp(ex.brightness != null ? ex.brightness : 1, 0.5, 1.35) : 1;
+        const exEyeOpen = ex ? clamp(ex.eyeOpen != null ? ex.eyeOpen : 1, 0.2, 1.35) : 1;
+        const exShape = ex ? ex.eyeShape || 0 : 0;
+        const exAsym = ex ? ex.asymmetry || 0 : 0;
+        const exTilt = ex ? ex.tilt || 0 : 0;
+        const exSquash = ex ? ex.squash || 0 : 0;
+        const exStretch = ex ? ex.stretch || 0 : 0;
+        const exWink = ex ? ex.wink || 0 : 0;
+        const exWinkSide = ex && ex.winkSide ? ex.winkSide : 1;
+        const exBreath = ex ? ex.breath || 0 : 0;
 
         // Soft ambient halo behind the eyes only.
         const halo = ctx.createRadialGradient(cx, cy, R * 0.1, cx, cy, R * 2.0);
-        halo.addColorStop(0, `rgba(${rgb.r},${rgb.g},${rgb.b},${0.11 + Math.max(0, p.mood) * 0.05})`);
+        halo.addColorStop(0, `rgba(${rgb.r},${rgb.g},${rgb.b},${((0.11 + Math.max(0, p.mood) * 0.05) * clamp(exBright, 0.65, 1.25)).toFixed(3)})`);
         halo.addColorStop(0.55, `rgba(${rgb.r},${rgb.g},${rgb.b},0.025)`);
         halo.addColorStop(1, "rgba(0,0,0,0)");
         ctx.fillStyle = halo;
@@ -510,22 +522,39 @@
         const speaking = snap.state === "speaking";
         const listening = snap.state === "listening";
         const speakLevel = speaking ? clamp(snap.audioLevel || 0, 0, 1) : 0;
-        const blink = sleepy ? 1 : clamp(snap.blink || 0, 0, 1);
-        const open = sleepy ? 0 : clamp(1 - (p.lid || 0) - blink * 0.9, 0, 1);
-        const lookX = clamp(snap.gaze.x || 0, -1, 1);
-        const lookY = clamp(snap.gaze.y || 0, -1, 1);
-        const eyeW = R * 0.39 * (1 + surprise * 0.05 + (listening ? 0.03 : 0));
-        const eyeH = R * 0.48 * (1 + surprise * 0.12 + speakLevel * 0.07);
+        const blink = sleepy ? 1 : clamp(Math.max(snap.blink || 0, ex ? ex.blink || 0 : 0), 0, 1);
+        const open = sleepy ? 0 : clamp((1 - (p.lid || 0) - blink * 0.9) * exEyeOpen, 0, 1.35);
+        const lookX = clamp((snap.gaze.x || 0) + (ex ? (ex.gazeX || 0) * 0.7 : 0), -1.2, 1.2);
+        const lookY = clamp((snap.gaze.y || 0) + (ex ? (ex.gazeY || 0) * 0.55 : 0), -1.2, 1.2);
+        const exprStretchX = exStretch - exSquash * 0.7;
+        const exprStretchY = exSquash - exStretch * 0.7;
+        const eyeW = R * 0.39 * (1 + surprise * 0.05 + (listening ? 0.03 : 0)) * (1 + exShape * 0.1 + exprStretchX * 0.16);
+        const eyeH = R * 0.48 * (1 + surprise * 0.12 + speakLevel * 0.07) * (1 + exShape * 0.08 + exprStretchY * 0.16);
         const sep = R * 0.50;
-        const eyeY = cy - R * 0.02 + (thinking ? -R * 0.05 : 0) + lookY * R * 0.035 - speakLevel * R * 0.03;
+        const eyeY =
+          cy - R * 0.02 + (thinking ? -R * 0.05 : 0) + lookY * R * 0.035 - speakLevel * R * 0.03 +
+          exBreath * R * 0.014;
         const happyArc =
           clamp(((p.mouth || 0) - 0.43) / 0.24, 0, 1) *
           (snap.emotion === "happiness" || snap.emotion === "greeting" || snap.emotion === "excitement" ? 1 : 0);
 
+        ctx.save();
+        if (ex && Math.abs(exTilt) > 0.0005) {
+          const t = clamp(exTilt, -0.4, 0.4);
+          ctx.translate(cx, cy);
+          ctx.rotate(t);
+          ctx.translate(-cx, -cy);
+        }
         for (const side of [-1, 1]) {
-          drawEyesOnlyEye(ctx, cx + side * sep + lookX * R * 0.04, eyeY, eyeW, eyeH, side, snap, p, dpr, {
-            open, happy, sad, sleepy, happyArc, speaking, thinking, listening,
+          const sideAsym = clamp(exAsym * side, -0.65, 0.65);
+          let sideOpen = clamp(open * (1 + sideAsym * 0.42), 0, 1.35);
+          const winkAmount = ex && exWink > 0.01 && side === exWinkSide ? clamp(exWink, 0, 1) : 0;
+          sideOpen = clamp(sideOpen * (1 - winkAmount * 0.94), 0, 1.35);
+          const sideW = eyeW * (1 - Math.max(0, sideAsym) * 0.08);
+          drawEyesOnlyEye(ctx, cx + side * sep + lookX * R * 0.04, eyeY, sideW, eyeH, side, snap, p, dpr, {
+            open: sideOpen, happy, sad, sleepy, happyArc, speaking, thinking, listening,
             gazeX: lookX, gazeY: lookY, accent, iris, irisInner, glow: rgb, speakLevel,
+            brightness: exBright, eyeTilt: side * exAsym * 0.22,
           });
         }
 
@@ -539,7 +568,7 @@
             const side = i % 2 ? 1 : -1;
             const hx = cx + side * (sep + eyeW * 0.78) + Math.sin(snap.time * 1.3 + i) * R * 0.035;
             const hy = eyeY - eyeH * 0.95 - phase * R * 0.55;
-            const alpha = Math.sin(phase * Math.PI) * 0.55 * clamp(p.sparkle || 0, 0, 1);
+            const alpha = Math.sin(phase * Math.PI) * 0.55 * clamp(p.sparkle || 0, 0, 1) * clamp(exBright, 0.6, 1.25);
             drawEyesHeart(ctx, hx, hy, R * 0.085, `rgba(255,122,168,${alpha.toFixed(3)})`);
           }
         }
@@ -551,10 +580,11 @@
             const a = snap.time * 0.7 + i * 1.7;
             const sx = cx + Math.cos(a * 0.9 + i) * R * 1.08;
             const sy = eyeY + Math.sin(a * 1.2 + i * 0.8) * R * 0.62 - eyeH * 0.12;
-            const alpha = (0.2 + 0.32 * Math.abs(Math.sin(snap.time * 1.5 + i))) * clamp(p.sparkle || 0, 0, 1);
+            const alpha = (0.2 + 0.32 * Math.abs(Math.sin(snap.time * 1.5 + i))) * clamp(p.sparkle || 0, 0, 1) * clamp(exBright, 0.6, 1.25);
             drawEyesSparkle(ctx, sx, sy, R * (0.035 + 0.015 * (i % 2)), `rgba(255,255,255,${alpha.toFixed(3)})`, dpr);
           }
         }
+        ctx.restore();
 
         for (const r of frame.ripples) {
           ctx.beginPath();
@@ -569,8 +599,9 @@
 
   function drawEyesOnlyEye(ctx, x, y, ew, eh, side, snap, p, dpr, opt) {
     const { open, happy, sad, sleepy, happyArc, speaking, thinking, listening, gazeX, gazeY, accent, iris, irisInner, glow, speakLevel } = opt;
-    const bloom = 26 * dpr * (snap.custom.glow != null ? snap.custom.glow : 0.7);
+    const bloom = 26 * dpr * (snap.custom.glow != null ? snap.custom.glow : 0.7) * clamp(opt.brightness != null ? opt.brightness : 1, 0.65, 1.25);
     ctx.save();
+    ctx.globalAlpha = clamp(opt.brightness != null ? opt.brightness : 1, 0.45, 1.15);
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
 
@@ -619,7 +650,7 @@
       return;
     }
 
-    const tilt = side * (sad * 0.16 - happy * 0.035);
+    const tilt = side * (sad * 0.16 - happy * 0.035) + (opt.eyeTilt || 0);
     const top = eh * open * (1 + speakLevel * 0.05);
     const bottom = eh * open * (1 - happy * 0.10 * (1 - speakLevel));
     const eyePath = () => {

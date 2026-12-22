@@ -305,6 +305,8 @@
       this._currentItem = null;
       this._samwiseStartedFor = null;
       this._audioUnlocked = false;
+      /** Raised-finger gesture pauses current speech without discarding it. */
+      this._pausedByGesture = false;
     }
 
     setVoice(v) {
@@ -391,6 +393,50 @@
       return this.playing;
     }
 
+    get isPaused() {
+      return !!this._pausedByGesture;
+    }
+
+    /** Pause current speech in place (gesture: raised finger). Keeps queue/position. */
+    async pauseSpeech() {
+      if (!this.playing && !this.queue.length) return false;
+      if (this._pausedByGesture) return "already";
+      this._pausedByGesture = true;
+      try {
+        if (this.audioCtx && this.audioCtx.state === "running" && typeof this.audioCtx.suspend === "function") {
+          await this.audioCtx.suspend();
+        }
+      } catch {}
+      try {
+        if (
+          !this.audioCtx &&
+          global.speechSynthesis &&
+          global.speechSynthesis.speaking &&
+          typeof global.speechSynthesis.pause === "function"
+        ) {
+          global.speechSynthesis.pause();
+        }
+      } catch {}
+      return "paused";
+    }
+
+    /** Resume speech paused by the gesture; continues from the same sample. */
+    async resumeSpeech() {
+      if (!this._pausedByGesture) return false;
+      this._pausedByGesture = false;
+      try {
+        if (this.audioCtx && this.audioCtx.state === "suspended" && typeof this.audioCtx.resume === "function") {
+          await this.audioCtx.resume();
+        }
+      } catch {}
+      try {
+        if (global.speechSynthesis && global.speechSynthesis.paused && typeof global.speechSynthesis.resume === "function") {
+          global.speechSynthesis.resume();
+        }
+      } catch {}
+      return "resumed";
+    }
+
     get echoMuted() {
       return Date.now() < this.echoMuteUntil;
     }
@@ -414,6 +460,12 @@
 
     clear(opts) {
       const currentReq = this._currentItem && this._currentItem.samwiseRequestId;
+      this._pausedByGesture = false;
+      if (this.audioCtx && this.audioCtx.state === "suspended") {
+        try {
+          if (typeof this.audioCtx.resume === "function") this.audioCtx.resume();
+        } catch {}
+      }
       this._gen++;
       this.queue = [];
       this.playing = false;
@@ -479,6 +531,14 @@
     enqueue(text, opts) {
       const parts = splitSentences(text);
       if (!parts.length) return;
+      if (this._pausedByGesture) {
+        this._pausedByGesture = false;
+        try {
+          if (this.audioCtx && this.audioCtx.state === "suspended" && typeof this.audioCtx.resume === "function") {
+            this.audioCtx.resume();
+          }
+        } catch {}
+      }
       const o = opts || {};
       const reply = !!o.reply;
       if (!this.queue.length && !this.playing) this._firstAudibleMarked = false;
@@ -499,6 +559,14 @@
       if (!requestId || !String(text || "").trim()) return false;
       const parts = splitSentences(String(text));
       if (!parts.length) return false;
+      if (this._pausedByGesture) {
+        this._pausedByGesture = false;
+        try {
+          if (this.audioCtx && this.audioCtx.state === "suspended" && typeof this.audioCtx.resume === "function") {
+            this.audioCtx.resume();
+          }
+        } catch {}
+      }
       if (!this.queue.length && !this.playing) this._firstAudibleMarked = false;
       for (const s of parts) {
         this.queue.push({ text: s, reply: false, samwiseRequestId: requestId, noFallback: true });

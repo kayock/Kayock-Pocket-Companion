@@ -15,6 +15,8 @@ global.cancelAnimationFrame = () => {};
 let started = 0;
 let stopped = 0;
 let closed = 0;
+let suspends = 0;
+let resumes = 0;
 let decodeCalls = 0;
 const gains = [];
 const fetchCalls = [];
@@ -51,7 +53,8 @@ class FakeCtx {
   createGain() { const g = new FakeGain(); gains.push(g); return g; }
   createAnalyser() { return new FakeAnalyser(); }
   async decodeAudioData(buf) { decodeCalls++; return { bytes: Array.from(new Uint8Array(buf)) }; }
-  async resume() {}
+  async resume() { this.state = "running"; resumes++; }
+  async suspend() { this.state = "suspended"; suspends++; }
   async close() { closed++; }
 }
 global.AudioContext = FakeCtx;
@@ -184,6 +187,24 @@ function makeQueue() {
   q.setVolume(1.15);
   assert.strictEqual(q._currentGain.gain.value, 1.15);
   await waitUntil(() => !q.isSpeaking && !q._replayActive, "volume replay finished");
+
+  // 5b. Raised-finger pause/resume suspends the audio context in place (queue/position kept).
+  const q2 = makeQueue();
+  q2.beginReply();
+  q2.enqueue("Pause me please.", { reply: true });
+  await waitUntil(() => q2.audioCtx && q2._currentSource && q2.isSpeaking, "active playback for pause");
+  assert.strictEqual(q2.isPaused, false);
+  assert.strictEqual(await q2.pauseSpeech(), "paused");
+  assert.strictEqual(q2.isPaused, true);
+  assert.strictEqual(q2.audioCtx.state, "suspended");
+  assert.ok(suspends >= 1, "audio context suspended");
+  assert.strictEqual(await q2.pauseSpeech(), "already");
+  assert.strictEqual(await q2.resumeSpeech(), "resumed");
+  assert.strictEqual(q2.isPaused, false);
+  assert.strictEqual(q2.audioCtx.state, "running");
+  assert.ok(resumes >= 1, "audio context resumed");
+  q2.clear();
+  assert.strictEqual(q2.isPaused, false);
 
   // 6. Spoken "stop" while TTS plays still triggers one barge-in with default settings.
   let speaking = true;

@@ -37,6 +37,7 @@
     faceAnimIntensity: 1,
     faceIdleFrequency: 1,
     faceScale: 1,
+    expressionPreset: "normal",
     faceByMode: { desktop: "", bedside: "", portable: "", starship: "" },
     intelligenceProfile: "smart",
     personalityProfile: "none",
@@ -164,6 +165,9 @@
   function applyFaceAppearance(mode) {
     const theme = resolveFaceTheme(mode || settings.mode);
     face.setTheme(theme);
+    if (expressions && typeof expressions.setPreset === "function") {
+      expressions.setPreset(settings.expressionPreset || "normal");
+    }
     face.setCustomization({
       accent: settings.faceAccent || "#6be6dd",
       glow: settings.faceGlow ?? 0.7,
@@ -205,6 +209,13 @@
       faceScale: settings.faceScale ?? 1,
     },
   });
+  const expressions = window.KPCExpressions
+    ? new window.KPCExpressions.ExpressionEngine({
+        preset: settings.expressionPreset || "normal",
+        reducedMotion: face.reducedMotion,
+      })
+    : null;
+  if (expressions) face.setExpressionEngine(expressions);
   face.start();
   applyFaceAppearance(settings.mode);
 
@@ -224,6 +235,8 @@
   let uiTimer = null;
   let lastSpontaneous = 0;
   let lastPresenceGreet = 0;
+  let lastActivityAt = Date.now();
+  let gestureController = null;
   let streamAbort = false;
   let chatAbortController = null;
   let micLevel = 0;
@@ -565,13 +578,30 @@
     }
   }, 50);
 
+  // Context: a little quiet-time reaction after a period without interaction.
+  setInterval(() => {
+    if (!expressions || document.hidden) return;
+    if (speech.isSpeaking || speech.isPaused) return;
+    if (face.state !== "idle") return;
+    if (expressions.context === "silence" || expressions.context === "games") return;
+    if (Date.now() - lastActivityAt > 24000) {
+      expressions.setContext("silence", { holdSeconds: 15 });
+    }
+  }, 5000);
+
   const presence = new KPCPresence.PresenceTracker({
     video: els.video,
     onPresence: (present, meta) => {
+      const absent = meta?.absentMs || 0;
+      if (expressions) {
+        expressions.setAttention({ personVisible: !!present });
+        if (present && absent > 2000) {
+          expressions.setContext("returning_to_view", { holdSeconds: 1.9 });
+        }
+      }
       if (!settings.presenceGreetings) return;
       if (present) {
         face.setEmotion("curiosity");
-        const absent = meta?.absentMs || 0;
         if (absent > 45000 && Date.now() - lastPresenceGreet > 90000) {
           lastPresenceGreet = Date.now();
           if (!inQuietHours() && !speech.isSpeaking) {
@@ -585,7 +615,10 @@
       }
     },
     onGaze: (x, y) => {
-      if (settings.gazeTracking) face.setGaze(x, y);
+      if (settings.gazeTracking) {
+        face.setGaze(x, y);
+        if (expressions) expressions.setAttention({ personX: x, personY: y, personVisible: true });
+      }
     },
     onStatus: (t) => setStatus(t),
     onStats: (s) => {
@@ -596,12 +629,98 @@
   presence.gazeTracking = settings.gazeTracking;
   presence.setPowerSave(!!settings.portableCameraPowerSave && settings.mode === "portable");
 
+  function setExpressionContext(name, opts) {
+    if (!expressions) return false;
+    const ok = expressions.setContext(name, opts || {});
+    if (ok) bumpUI();
+    return ok;
+  }
+
+  function handleGesture(g) {
+    if (!g || !g.gesture) return;
+    const action = g.action || (window.KPCGestures && window.KPCGestures.GESTURE_ACTIONS[g.gesture]);
+    const label = (window.KPCGestures && window.KPCGestures.GESTURE_LABELS[g.gesture]) || g.gesture;
+    const armedForSnapshot =
+      !!(window.KPCUltra && typeof window.KPCUltra.snapshotArmed === "function" && window.KPCUltra.snapshotArmed());
+    if (g.gesture === "wave") face.setEmotion("greeting");
+    else if (g.gesture === "thumbs_up") face.setEmotion("happiness");
+    else if (g.gesture === "thumbs_down") face.setEmotion("sadness");
+    else if (g.gesture === "victory") face.setEmotion("happiness");
+    else if (g.gesture === "raised_finger") face.setEmotion("thinking");
+    if (expressions) {
+      if (action === "pause_speech") expressions.trigger("pause_speech");
+      else if (action === "snapshot_focus") expressions.trigger("ok_focus");
+      else if (action) expressions.trigger(action);
+    }
+    let status = `Gesture: ${label}`;
+    if (action === "pause_speech") {
+      if (speech.isPaused) status = "Raised finger — speech is already paused. Use Resume speech in Look.";
+      else if (speech.isSpeaking) {
+        Promise.resolve(speech.pauseSpeech()).catch(() => {});
+        status = "Raised finger — speech paused. Use Resume speech in Look or Stop to end it.";
+      } else status = "Raised finger — shh (no speech playing).";
+    } else if (action === "snapshot_focus") {
+      status = armedForSnapshot
+        ? "OK sign — taking the requested snapshot (frame is not saved)."
+        : "OK sign — snapshot is not armed. Arm OK-sign snapshot in Look first.";
+    } else if (action === "wave_back") status = "Open-palm wave — waving back.";
+    else if (action === "celebrate") status = "Thumbs up — celebrating.";
+    else if (action === "disappointed") status = "Thumbs down — looking disappointed.";
+    else if (action === "wink") status = "Victory sign — winking.";
+    if (g.simulated) status += " (fixture simulation)";
+    setStatus(status);
+    bumpUI();
+    try {
+      window.dispatchEvent(
+        new CustomEvent("kpc-gesture", {
+          detail: { ...g, action, label, armedForSnapshot },
+        })
+      );
+    } catch {}
+  }
+
+  if (window.KPCGestures) {
+    gestureController = new window.KPCGestures.GestureController({
+      video: els.video,
+      enabled: settings.cameraGestures !== false,
+      fpsCap: 8,
+      onGesture: handleGesture,
+      onAttention: (a) => {
+        if (expressions) {
+          if (settings.gazeTracking && a && a.handVisible) {
+            expressions.setAttention({
+              handX: a.handX,
+              handY: a.handY,
+              handVisible: true,
+            });
+          } else {
+            expressions.clearHandAttention();
+          }
+        }
+        try {
+          window.dispatchEvent(
+            new CustomEvent("kpc-gesture-attention", {
+              detail: a || { handVisible: false },
+            })
+          );
+        } catch {}
+      },
+      onStatus: (text) => {
+        try {
+          window.dispatchEvent(new CustomEvent("kpc-gesture-status", { detail: { text } }));
+        } catch {}
+      },
+    });
+  }
+
   function setTranscriptOpen(open) {
     document.body.dataset.transcript = open ? "1" : "0";
     els.transcriptPanel.setAttribute("aria-hidden", open ? "false" : "true");
   }
 
   function bumpUI() {
+    lastActivityAt = Date.now();
+    if (expressions && expressions.context === "silence") expressions.setContext("idle");
     document.body.dataset.ui = "active";
     clearTimeout(uiTimer);
     uiTimer = setTimeout(() => {
@@ -716,6 +835,7 @@
     classic.clearIgnore();
     freeMicForCapture();
     face.setState(classic.continuousListen ? "listening" : "idle");
+    if (expressions) expressions.setContext("interruption", { holdSeconds: 1.3 });
     setStatus("Interrupted");
     bumpUI();
     try {
@@ -932,6 +1052,7 @@
             setStatus(lastErrorStatus);
             face.setEmotion("sadness");
             face.setState("idle");
+            if (expressions) expressions.setContext("confusion", { holdSeconds: 1.8 });
           }
         }
       }
@@ -946,8 +1067,12 @@
       if (lastErrorStatus) {
         llmState = "error";
         setStatus(lastErrorStatus);
+        if (expressions) expressions.setContext("confusion", { holdSeconds: 1.8 });
       } else if (!reply) setStatus("Ready");
-      else if (!pipe.marks.first_audible) setStatus("Speaking…");
+      else {
+        if (expressions) expressions.setContext("success", { holdSeconds: 2.2 });
+        if (!pipe.marks.first_audible) setStatus("Speaking…");
+      }
     } catch (e) {
       if (streamAbort || ac.signal.aborted || (e && e.name === "AbortError")) {
         llmState = "idle";
@@ -957,6 +1082,7 @@
       llmState = "error";
       face.setEmotion("sadness");
       face.setState("idle");
+      if (expressions) expressions.setContext("confusion", { holdSeconds: 1.8 });
       appendTranscript("assistant", "I couldn't reach the companion server.");
       setStatus(String(e.message || e));
     } finally {
@@ -1285,6 +1411,15 @@
       presence.start().then((ok) => {
         const live = !!(presence.hasLiveVideo && presence.hasLiveVideo());
         els.camInd.dataset.on = ok && live ? "1" : "0";
+        if (gestureController) {
+          gestureController.setVideo(els.video);
+          if (ok && live) {
+            gestureController.setEnabled(settings.cameraGestures !== false);
+            gestureController.start();
+          } else {
+            gestureController.stop("camera_missing");
+          }
+        }
         setStatus(
           ok && live
             ? "Camera on (live preview — not recording to disk)"
@@ -1293,6 +1428,8 @@
         updateDiag({ refreshStt: false });
       });
     } else {
+      if (gestureController) gestureController.stop("camera_off");
+      if (expressions) expressions.clearHandAttention();
       presence.stop();
       els.camInd.dataset.on = "0";
       setStatus("Camera off (hardware released — iOS indicator should clear)");
@@ -1643,11 +1780,23 @@
         else classic.setContinuous(true);
       }
       // Only resume camera if user explicitly left it on
-      if (settings.cameraEnabled) presence.resume();
+      if (settings.cameraEnabled) {
+        presence.resume().then((ok) => {
+          if (!ok || !(presence.hasLiveVideo && presence.hasLiveVideo())) return;
+          els.camInd.dataset.on = "1";
+          if (gestureController) {
+            gestureController.setVideo(els.video);
+            gestureController.resume();
+          }
+        }).catch(() => {});
+      }
     } else {
       classic.stopSession();
       localStt.stopSession();
       els.micInd.dataset.on = "0";
+      if (gestureController && gestureController.stats().wantActive) {
+        gestureController.pause("tab_hidden");
+      }
       // Full hardware release (track.stop) — clears iOS camera indicator
       if (presence.enabled || (presence.hasLiveVideo && presence.hasLiveVideo())) {
         presence.pause("tab_hidden");
@@ -1683,6 +1832,9 @@
     settings,
     saveSettings,
     face,
+    expressions,
+    gestures: gestureController,
+    setExpressionContext,
     speech,
     classic,
     wakeGate,
