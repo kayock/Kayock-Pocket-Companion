@@ -6,7 +6,7 @@
 (function (global) {
   "use strict";
 
-  const VERSION = "2.3.0-rc2";
+  const VERSION = "2.3.0-rc3";
 
   // Priority: higher wins if a prop is already playing. Social/celebration
   // cues outrank quiet check-ins. Durations are milliseconds.

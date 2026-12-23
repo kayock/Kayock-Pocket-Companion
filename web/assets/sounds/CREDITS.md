@@ -26,9 +26,10 @@ Each file was trimmed, faded, peak-normalized to about -1.5 dB and encoded as mo
 
 CC0 requires no attribution, but Pocket keeps these credits visible in the repository, release notes and sound library manifest.
 
-## Notes for v2.3.0-rc2
+## Notes for v2.3.0-rc3
 
-No new sound files were added in 2.3.0-rc2. The full-face props (`web/js/face-props.js`)
+No new sound files were added in 2.3.0-rc3. The full-face props (`web/js/face-props.js`),
+the optional Glow Orb face, Quiet Desk/Meeting mode and Mid-World text replies
 reuse the existing project-original Life Modes and robot palette sounds listed
 below (mode_eat_crunch, mode_sip, mode_cheers_clink, mode_sleepy_yawn,
 mode_focus_pulse, mode_appreciate_hum, mode_excited_pop, etc.). All associated

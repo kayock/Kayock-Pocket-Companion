@@ -13,7 +13,7 @@
 (function (global) {
   "use strict";
 
-  const VERSION = "2.3.0-rc2";
+  const VERSION = "2.3.0-rc3";
   const STORAGE_PREFS = "kpc.lifeModes.prefs";
   const STORAGE_STATE_PREFIX = "kpc.lifeModes.state";
   const MODE_ORDER = [
@@ -405,10 +405,28 @@
           return false;
         }
       },
+      isQuietMode() {
+        const kk = K();
+        if (kk && kk.quiet && typeof kk.quiet.getState === "function") return !!kk.quiet.getState().active;
+        return false;
+      },
+      isCallActive() {
+        const kk = K();
+        if (kk && kk.quiet && typeof kk.quiet.getState === "function") return !!kk.quiet.getState().inCall;
+        return false;
+      },
+      quietState() {
+        const kk = K();
+        if (kk && kk.quiet && typeof kk.quiet.getState === "function") return kk.quiet.getState();
+        return { active: false, inCall: false, meeting: false, manualCall: false, callHint: false };
+      },
       sound(eventOrId, opts) {
         const kk = K();
         if (!kk || !kk.sound) return Promise.resolve({ ok: false, played: false, reason: "unavailable" });
         const o = Object.assign({}, opts || {});
+        if (kk.quiet && typeof kk.quiet.shouldSuppressSound === "function" && kk.quiet.shouldSuppressSound() && !o.force) {
+          return Promise.resolve({ ok: false, played: false, reason: "quiet_mode" });
+        }
         if (kk.soundLibrary && kk.soundLibrary.SOUND_BY_ID && kk.soundLibrary.SOUND_BY_ID[eventOrId]) {
           return kk.sound.play(eventOrId, o);
         }
@@ -419,8 +437,8 @@
         const kk = K();
         if (!kk || !kk.speech || !text) return false;
         try {
-          kk.speech.enqueue(String(text), opts || {});
-          return true;
+          const res = kk.speech.enqueue(String(text), opts || {});
+          return res !== false;
         } catch {
           return false;
         }
@@ -536,7 +554,7 @@
     reg.audioCtxs.length = 0;
     ctx.stopSpeech();
     ctx.stopSounds();
-    // v2.3.0-rc2: never let a prop from the previous mode bleed into the next
+    // v2.3.0-rc3: never let a prop from the previous mode bleed into the next
     // screen after a switch/exit, and clear the mode toast.
     try {
       const kk = K();

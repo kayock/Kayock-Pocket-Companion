@@ -36,7 +36,7 @@ CSS = (ROOT / "web" / "css" / "app.css").read_text(encoding="utf-8")
 def test_version_200():
     from server import __version__
 
-    assert __version__ == "2.3.0-rc2"
+    assert __version__ == "2.3.0-rc3"
 
 
 def test_live_ptt_and_voice_preserved():
@@ -101,8 +101,8 @@ def test_memory_tools_ui_contract():
 
 
 def test_text_first_tablet_and_assets():
-    assert "ultra.js?v=2.3.0-rc2" in INDEX
-    assert 'CACHE = "kpc-shell-v2.3.0-rc2"' in SW
+    assert "ultra.js?v=2.3.0-rc3" in INDEX
+    assert 'CACHE = "kpc-shell-v2.3.0-rc3"' in SW
     assert "@media (max-width: 900px)" in CSS
     assert "font-size: 16px" in CSS
 

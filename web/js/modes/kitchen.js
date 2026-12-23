@@ -342,15 +342,94 @@
     renderDetail();
   }
 
+  function openEditRecipe(recipe) {
+    if (!el.detailBody || !recipe) return;
+    const r = recipe;
+    el.detailBody.textContent = "";
+    const titleIn = h("input", { type: "text", value: r.title || "", "aria-label": "Recipe title" });
+    const descIn = h("textarea", { rows: "3", "aria-label": "Recipe description, temperatures and timings", text: r.description || "" });
+    const servIn = h("input", { type: "number", min: "1", max: "48", value: String(r.servings || 2), "aria-label": "Servings" });
+    const prepIn = h("input", { type: "number", min: "0", max: "600", value: String(r.prep_min || 0), "aria-label": "Prep minutes" });
+    const cookIn = h("input", { type: "number", min: "0", max: "600", value: String(r.cook_min || 0), "aria-label": "Cook minutes" });
+    const tagsIn = h("input", { type: "text", value: (r.tags || []).join(", "), "aria-label": "Tags" });
+    const attrIn = h("input", { type: "text", value: r.attribution || "", "aria-label": "Attribution" });
+    const ingIn = h("textarea", { rows: String(Math.min(12, Math.max(4, (r.ingredients || []).length + 1))), "aria-label": "Ingredients, one per line", text: (r.ingredients || []).map((i) => i.raw || i.item || "").join("\n") });
+    const stepIn = h("textarea", { rows: String(Math.min(14, Math.max(4, (r.steps || []).length + 1))), "aria-label": "Steps, one per line", text: (r.steps || []).join("\n") });
+    const status = h("p", { class: "lm-muted", "aria-live": "polite" });
+    el.detailBody.appendChild(
+      h("section", { class: "kitchen-card kitchen-edit" }, [
+        h("div", { class: "kitchen-detail-top" }, [
+          h("button", { type: "button", text: "← Cancel edit", onclick: () => renderDetail() }),
+          h("h3", { text: "Edit recipe" }),
+        ]),
+        h("div", { class: "lm-col kitchen-scan-form" }, [
+          h("label", { text: "Title" }), titleIn,
+          h("label", { text: "Description, temperatures and timings" }), descIn,
+          h("div", { class: "lm-row" }, [
+            h("label", { text: "Servings" }), servIn,
+            h("label", { text: "Prep min" }), prepIn,
+            h("label", { text: "Cook min" }), cookIn,
+          ]),
+          h("label", { text: "Tags (comma separated)" }), tagsIn,
+          h("label", { text: "Attribution / source" }), attrIn,
+          h("label", { text: "Ingredients (one per line)" }), ingIn,
+          h("label", { text: "Steps (one per line)" }), stepIn,
+          h("div", { class: "lm-row" }, [
+            h("button", { type: "button", class: "primary", text: "Save changes", onclick: async () => {
+              const title = titleIn.value.trim();
+              const ingredients = ingIn.value.split(/\r?\n+/).map((x) => x.trim()).filter(Boolean);
+              const steps = stepIn.value.split(/\r?\n+/).map((x) => x.trim()).filter(Boolean);
+              if (!title) { status.textContent = "Enter a title before saving."; return; }
+              if (!ingredients.length) { status.textContent = "Add at least one ingredient."; return; }
+              if (!steps.length) { status.textContent = "Add at least one step."; return; }
+              status.textContent = "Saving…";
+              try {
+                const res = await ctx.lifeApi("/api/life/recipes/" + encodeURIComponent(r.id), {
+                  method: "PATCH",
+                  body: {
+                    profile_id: ctx.profileId(),
+                    title,
+                    description: descIn.value.trim(),
+                    servings: Math.max(1, Math.min(48, Number(servIn.value) || 2)),
+                    prep_min: Math.max(0, Number(prepIn.value) || 0),
+                    cook_min: Math.max(0, Number(cookIn.value) || 0),
+                    tags: tagsIn.value.split(",").map((t) => t.trim().toLowerCase()).filter(Boolean).slice(0, 12),
+                    attribution: attrIn.value.trim() || "User-provided recipe",
+                    ingredients,
+                    steps,
+                  },
+                });
+                await loadRecipes();
+                currentRecipe = (res && res.recipe) || recipes.find((x) => x.id === r.id) || r;
+                servings = Number(currentRecipe.servings || 2);
+                renderDetail();
+                renderLibrary();
+                ctx.toast("Recipe updated");
+              } catch (e) {
+                let msg = e && e.message ? e.message : String(e);
+                try { const parsed = JSON.parse(msg); if (parsed && parsed.detail) msg = parsed.detail; } catch {}
+                status.textContent = "Could not save: " + String(msg).slice(0, 200);
+              }
+            } }),
+            h("button", { type: "button", text: "Cancel", onclick: () => renderDetail() }),
+          ]),
+          status,
+        ]),
+      ])
+    );
+  }
+
   function renderDetail() {
     if (!el.detailBody || !currentRecipe) return;
     const r = currentRecipe;
     const steps = r.steps || [];
     const scale = servings / Math.max(1, Number(r.servings || 2));
     el.detailBody.textContent = "";
+    const editable = !(r.source === "original" || String(r.id || "").startsWith("fallback-"));
     el.detailBody.appendChild(
       h("div", { class: "kitchen-detail-top" }, [
         h("button", { type: "button", text: "← Back to recipes", onclick: closeRecipe }),
+        editable ? h("button", { type: "button", class: "kitchen-edit-recipe", text: "✎ Edit recipe", onclick: () => openEditRecipe(r) }) : null,
         h("span", { class: "lm-pill", text: offline ? "Offline copy" : (r.source === "import" ? "Imported recipe" : r.source === "original" ? "Original example" : "My recipe") }),
       ])
     );
@@ -1033,7 +1112,221 @@
       el.importStatus = importStatus;
       el.importHelp = importHelp;
 
-      wrap.append(librarySection, detailSection, timersSection, shoppingSection, importSection);
+      // ---------- recipe-card scan (photo or PDF, private owned cards) ----------
+      let scanCameraOn = false;
+      let scanBusy = false;
+      let scanDraftData = null;
+      const scanAttr = h("input", { type: "text", placeholder: "Source / attribution note (for example: Grandma's card, or a store meal-kit card I own)", "aria-label": "Scanned recipe attribution" });
+      const scanFile = h("input", { type: "file", accept: "image/*,application/pdf,.pdf", "aria-label": "Choose a recipe card photo or PDF" });
+      const scanCamBtn = h("button", { type: "button", "aria-pressed": "false", text: "Use camera for card scan: OFF" });
+      const scanCaptureBtn = h("button", { type: "button", class: "primary", text: "Capture card photo", disabled: true });
+      const scanStatus = h("p", { class: "lm-muted kitchen-scan-status", "aria-live": "polite", text: "Choose a photo/PDF or use the camera. Only text is extracted into an editable draft." });
+      const scanDraftBox = h("div", { class: "kitchen-scan-draft", hidden: true });
+      const scanSection = h("section", { class: "lm-card kitchen-scan", id: "kitchenScan", "aria-label": "Scan a recipe card" }, [
+        h("h3", { text: "Scan a recipe card (photo or PDF)" }),
+        h("p", { class: "lm-muted", text: "Use your own card, a family recipe, or a card you own. Images go only to the LAN Portable vision/OCR worker. PDFs are read locally by text extraction. Nothing is stored until you review and save." }),
+        h("div", { class: "lm-col kitchen-scan-inputs" }, [
+          scanAttr,
+          h("div", { class: "lm-row" }, [scanFile, h("button", { type: "button", class: "primary", text: "Scan photo or PDF", onclick: () => runScanFile() })]),
+          h("div", { class: "lm-row" }, [scanCamBtn, scanCaptureBtn]),
+        ]),
+        scanStatus,
+        scanDraftBox,
+        h("p", { class: "lm-muted", text: "Uncertain readings are flagged for correction before saving. Pocket does not bundle or copy proprietary recipe cards or photos." }),
+      ]);
+      el.scanAttr = scanAttr;
+      el.scanFile = scanFile;
+      el.scanCamBtn = scanCamBtn;
+      el.scanCaptureBtn = scanCaptureBtn;
+      el.scanStatus = scanStatus;
+      el.scanDraftBox = scanDraftBox;
+
+      function scanLines(text) {
+        return String(text || "").split(/\r?\n+/).map((x) => x.trim()).filter(Boolean);
+      }
+      function scanErrorText(e) {
+        let msg = e && e.message ? e.message : String(e);
+        try {
+          const parsed = JSON.parse(msg);
+          if (parsed && parsed.detail) msg = typeof parsed.detail === "string" ? parsed.detail : JSON.stringify(parsed.detail);
+        } catch {}
+        return msg;
+      }
+      function scanCameraUi() {
+        scanCamBtn.setAttribute("aria-pressed", scanCameraOn ? "true" : "false");
+        scanCamBtn.textContent = scanCameraOn ? "Use camera for card scan: ON" : "Use camera for card scan: OFF";
+        scanCamBtn.classList.toggle("primary", scanCameraOn);
+        scanCaptureBtn.disabled = !scanCameraOn || scanBusy;
+      }
+      function stopScanCamera() {
+        scanCameraOn = false;
+        try { ctx.setCamera(false); } catch {}
+        scanCameraUi();
+      }
+      function captureScanFrame() {
+        const video = ctx.getVideo();
+        if (!video || !video.videoWidth) return Promise.resolve(null);
+        const canvas = document.createElement("canvas");
+        const maxW = 1600;
+        const scale = Math.min(1, maxW / Math.max(video.videoWidth, video.videoHeight));
+        canvas.width = Math.max(1, Math.round(video.videoWidth * scale));
+        canvas.height = Math.max(1, Math.round(video.videoHeight * scale));
+        const c2d = canvas.getContext("2d");
+        c2d.drawImage(video, 0, 0, canvas.width, canvas.height);
+        return new Promise((resolve) => {
+          try { canvas.toBlob((b) => resolve(b), "image/jpeg", 0.9); } catch { resolve(null); }
+        });
+      }
+      async function uploadScan(blob, filename) {
+        const fd = new FormData();
+        fd.append("file", blob, filename);
+        fd.append("profile_id", ctx.profileId());
+        fd.append("attribution", (el.scanAttr.value || "").trim());
+        scanStatus.textContent = filename.toLowerCase().endsWith(".pdf") || (blob.type || "").includes("pdf")
+          ? "Reading PDF text locally…"
+          : "Sending one frame to the LAN vision/OCR worker…";
+        try {
+          const res = await ctx.api("/api/life/recipes/scan", { method: "POST", body: fd });
+          scanDraftData = res;
+          renderScanDraft(res);
+          const worker = res.worker && (res.worker.model || res.worker.worker) ? " · worker: " + [res.worker.model, res.worker.worker].filter(Boolean).join(" @ ") : "";
+          scanStatus.textContent = "Draft ready — review every field, fix flagged items, then save." + worker + " · No frame or file was retained.";
+        } catch (e) {
+          scanStatus.textContent = "Scan failed: " + scanErrorText(e).slice(0, 240);
+          ctx.toast("Recipe scan failed — see the message under Scan a recipe card");
+        }
+      }
+      async function runScanFile() {
+        if (scanBusy) return;
+        const file = el.scanFile.files && el.scanFile.files[0];
+        if (!file) {
+          scanStatus.textContent = "Choose a JPEG/PNG/WebP photo or a text PDF first.";
+          return;
+        }
+        if (file.size > 8 * 1024 * 1024) {
+          scanStatus.textContent = "That file is larger than 8 MB. Use a smaller photo or PDF.";
+          return;
+        }
+        scanBusy = true;
+        scanCaptureBtn.disabled = true;
+        await uploadScan(file, file.name || "recipe-card");
+        scanBusy = false;
+        scanCameraUi();
+      }
+      async function captureAndScan() {
+        if (scanBusy) return;
+        scanBusy = true;
+        scanCameraUi();
+        try {
+          const blob = await captureScanFrame();
+          if (!blob) throw new Error("No camera frame yet. Wait a moment after turning the camera on.");
+          stopScanCamera();
+          await uploadScan(blob, "recipe-card.jpg");
+        } catch (e) {
+          scanStatus.textContent = "Scan failed: " + scanErrorText(e).slice(0, 240);
+        } finally {
+          scanBusy = false;
+          scanCameraUi();
+        }
+      }
+      function renderScanDraft(res) {
+        const box = el.scanDraftBox;
+        box.textContent = "";
+        box.hidden = false;
+        const d = (res && res.draft) || {};
+        const uncertain = (res && res.uncertain) || [];
+        const titleIn = h("input", { type: "text", value: d.title || "", "aria-label": "Scanned recipe title", class: "kitchen-scan-title" });
+        const descIn = h("textarea", { rows: "3", "aria-label": "Scanned recipe description, temperatures and timings", text: d.description || "" });
+        const servIn = h("input", { type: "number", min: "1", max: "48", value: String(d.servings || 2), "aria-label": "Scanned servings" });
+        const prepIn = h("input", { type: "number", min: "0", max: "600", value: String(d.prep_min || 0), "aria-label": "Scanned prep minutes" });
+        const cookIn = h("input", { type: "number", min: "0", max: "600", value: String(d.cook_min || 0), "aria-label": "Scanned cook minutes" });
+        const tagsIn = h("input", { type: "text", value: (d.tags || []).join(", "), "aria-label": "Scanned recipe tags" });
+        const attrIn = h("input", { type: "text", value: d.attribution || "", "aria-label": "Scanned recipe attribution" });
+        const ingIn = h("textarea", { rows: String(Math.min(12, Math.max(4, (d.ingredients || []).length + 1))), "aria-label": "Scanned ingredients, one per line", text: (d.ingredients || []).map((i) => i.raw || i.item || "").join("\n") });
+        const stepIn = h("textarea", { rows: String(Math.min(14, Math.max(4, (d.steps || []).length + 1))), "aria-label": "Scanned preparation steps, one per line", text: (d.steps || []).join("\n") });
+        const status = h("p", { class: "lm-muted", "aria-live": "polite" });
+        if (uncertain.length) {
+          const warn = h("div", { class: "kitchen-scan-uncertain", role: "alert" }, [
+            h("strong", { text: "Check these flagged readings:" }),
+            h("ul", { class: "lm-list" }, uncertain.map((u) => h("li", { text: u }))),
+          ]);
+          box.appendChild(warn);
+        }
+        if ((d.temperatures || []).length || (d.timings || []).length) {
+          box.appendChild(h("p", { class: "lm-muted", text: "Extracted temperatures: " + ((d.temperatures || []).join(", ") || "none") + " · Timings: " + ((d.timings || []).map((t) => t.text).join("; ") || "none") + ". These are kept in the description and can be edited there." }));
+        }
+        box.appendChild(h("div", { class: "lm-col kitchen-scan-form" }, [
+          h("label", { text: "Title" }), titleIn,
+          h("label", { text: "Description, temperatures and timings" }), descIn,
+          h("div", { class: "lm-row" }, [
+            h("label", { text: "Servings" }), servIn,
+            h("label", { text: "Prep min" }), prepIn,
+            h("label", { text: "Cook min" }), cookIn,
+          ]),
+          h("label", { text: "Tags (comma separated)" }), tagsIn,
+          h("label", { text: "Attribution / source" }), attrIn,
+          h("label", { text: "Ingredients (one per line — fix flagged items)" }), ingIn,
+          h("label", { text: "Steps (one per line — fix flagged items)" }), stepIn,
+          h("div", { class: "lm-row" }, [
+            h("button", { type: "button", class: "primary kitchen-scan-save", text: "Save to cookbook", onclick: async () => {
+              const title = titleIn.value.trim();
+              const ingredients = scanLines(ingIn.value);
+              const steps = scanLines(stepIn.value);
+              if (!title) { status.textContent = "Enter a recipe title before saving."; return; }
+              if (!ingredients.length) { status.textContent = "Add at least one ingredient before saving."; return; }
+              if (!steps.length) { status.textContent = "Add at least one preparation step before saving."; return; }
+              const recipe = {
+                title,
+                description: descIn.value.trim(),
+                servings: Math.max(1, Math.min(48, Number(servIn.value) || 2)),
+                prep_min: Math.max(0, Number(prepIn.value) || 0),
+                cook_min: Math.max(0, Number(cookIn.value) || 0),
+                tags: tagsIn.value.split(",").map((t) => t.trim().toLowerCase()).filter(Boolean).slice(0, 12),
+                attribution: attrIn.value.trim() || "User-provided scanned recipe card",
+                ingredients,
+                steps,
+                image: { kind: "plate", label: "📷", tone: "blue" },
+              };
+              status.textContent = "Saving…";
+              try {
+                const saved = await ctx.lifeApi("/api/life/recipes", { method: "POST", body: { profile_id: ctx.profileId(), recipe } });
+                await loadRecipes();
+                renderLibrary();
+                box.hidden = true;
+                box.textContent = "";
+                scanDraftData = null;
+                scanStatus.textContent = (saved && saved.duplicate ? "Already in your cookbook: " : "Saved to your cookbook: ") + title;
+                ctx.toast("Scanned recipe saved");
+                if (saved && saved.recipe && saved.recipe.id) openRecipe(saved.recipe.id);
+              } catch (e) {
+                status.textContent = "Could not save: " + scanErrorText(e).slice(0, 200);
+              }
+            } }),
+            h("button", { type: "button", text: "Discard draft", onclick: () => {
+              box.hidden = true;
+              box.textContent = "";
+              scanDraftData = null;
+              scanStatus.textContent = "Draft discarded. Nothing was saved.";
+            } }),
+          ]),
+          status,
+        ]));
+      }
+      scanCamBtn.addEventListener("click", () => {
+        scanCameraOn = !scanCameraOn;
+        if (scanCameraOn) {
+          ctx.setCamera(true);
+          scanStatus.textContent = "Camera on — hold the recipe card steady in good light, then tap Capture card photo.";
+        } else {
+          ctx.setCamera(false);
+          scanStatus.textContent = "Camera off — hardware released. No frame was saved.";
+        }
+        scanCameraUi();
+      });
+      scanCaptureBtn.addEventListener("click", captureAndScan);
+      scanCameraUi();
+
+      wrap.append(librarySection, detailSection, timersSection, shoppingSection, scanSection, importSection);
       ctx.root.appendChild(wrap);
 
       async function runPantrySearch() {

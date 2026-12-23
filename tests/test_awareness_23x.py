@@ -1,4 +1,4 @@
-"""Pocket Companion 2.3.0-rc2 — Smart Awareness backend tests (synthetic)."""
+"""Pocket Companion 2.3.0-rc3 — Smart Awareness backend tests (synthetic)."""
 
 from __future__ import annotations
 
@@ -229,7 +229,7 @@ def test_router_rooms_and_meta(isolated_db):
     app.include_router(aw.create_router(lambda: None, lambda: None))
     client = TestClient(app)
     meta = client.get("/api/awareness/status").json()
-    assert meta["ok"] and meta["engine_version"] == "2.3.0-rc2"
+    assert meta["ok"] and meta["engine_version"] == "2.3.0-rc3"
     assert meta["room_matching"]["min_confirmed_examples"] == 2
     assert meta["privacy"]["stores_images"] is False
     assert meta["privacy"]["station_inference"] is False

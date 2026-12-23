@@ -109,3 +109,12 @@ Full details: `docs/LICENSES_2.3.md`.
   analysis uses only the operator's existing LAN vision worker.
 - **Research references** in `docs/BEHAVIOR_RESEARCH_2.3.md` are cited for
   design rationale only; no copyrighted text, figures or code were copied.
+
+## 2.3.0-rc3 research reference (not bundled)
+
+VoiceStudio (`https://github.com/debpalash/VoiceStudio`) was reviewed for
+`docs/VOICE_BENCHMARK_2.3.md` only. Its app is AGPL-3.0, the vendored
+`omnivoice/` package is Apache-2.0, and default `k2-fsa/OmniVoice` weights are
+CC-BY-NC with separate tokenizer terms. Pocket does not bundle, link to,
+download or call VoiceStudio, its engines, weights or generated audio. No
+third-party assets were added in RC3; existing notices above remain in force.

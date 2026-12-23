@@ -1,7 +1,7 @@
-# Licenses, Credits and Attribution — Pocket Companion 2.3.0-rc1
+# Licenses, Credits and Attribution — Pocket Companion 2.3.0-rc3
 
-This document covers assets and data added or reviewed for the Life Modes
-Edition. Everything existing from earlier releases keeps its original license
+This document covers assets and data added or reviewed through 2.3.0-rc1 to
+2.3.0-rc3. Everything existing from earlier releases keeps its original license
 and credits (see `docs/THIRD_PARTY_NOTICES.md`, `docs/SOUND_LIBRARY.md` and
 `web/assets/sounds/CREDITS.md`).
 
@@ -97,6 +97,33 @@ identification or plate-solving claim.
   no third-party data and no stored images/footage.
 - **Research references** in `docs/BEHAVIOR_RESEARCH_2.3.md` are cited for
   design rationale only; no article text, figures or code were copied.
+
+## 2.3.0-rc3 original code, artwork and research notes
+
+- **Echo Show/Silk UI, Quiet Desk/Meeting mode, recipe scanning and Mid-World
+  helpers** (`web/js/silk.js`, `web/js/quiet-mode.js`, `web/css/silk.css`,
+  changes in `web/js/modes/desk.js`, `dining.js`, `kitchen.js`, `app.js`,
+  `server/life_modes.py`, `server/tools.py`): original project code under the
+  repository MIT license. No third-party card images, photos, trademarks or
+  recipe text are bundled.
+- **Glow Orb face** (`web/js/face-themes.js` orb theme): original procedural
+  canvas drawing written for this project (MIT); no external images, fonts or
+  sprites. It reuses the existing project-original Life Modes/robot sound
+  palette.
+- **No new audio files** were added in RC3; existing CC0 sounds and Freesound
+  credits are unchanged.
+- **VoiceStudio research** (`docs/VOICE_BENCHMARK_2.3.md`) is a licensing and
+  compatibility review only. VoiceStudio is not bundled, linked, downloaded or
+  called by Pocket. Sources reviewed: `https://github.com/debpalash/VoiceStudio`
+  (app AGPL-3.0; bundled `omnivoice/` Python package Apache-2.0; default
+  `k2-fsa/OmniVoice` model weights CC-BY-NC with separate audio-tokenizer
+  terms; see `LICENSE-NOTICE.md`, `docs/engines/omnivoice.md`,
+  `docs/licensing/model-inventory.md`) and `https://voicestudio.sh/license`.
+  No VoiceStudio code, models, weights or generated audio are included.
+- **Mid-World personalities:** original optional text/style helpers in
+  `server/personality.py`. They are inspired by Stephen King's Mid-World
+  characters but contain no copied book text; they stay opt-in and preserve
+  the existing greeting/giggle/robot sound behavior.
 
 ## Existing third-party assets preserved
 

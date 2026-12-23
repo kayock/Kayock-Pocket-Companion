@@ -1,0 +1,332 @@
+/* Pocket Companion 2.3.0-rc3 — Echo Show / Silk, small landscape, auto-hide and Quiet Desk UI. */
+
+/* Larger, easier touch targets and text on Silk and small landscape screens. */
+html[data-silk="1"] body,
+html[data-small-landscape="1"] body {
+  font-size: 17px;
+}
+html[data-silk="1"] button,
+html[data-silk="1"] select,
+html[data-silk="1"] input,
+html[data-small-landscape="1"] button,
+html[data-small-landscape="1"] select,
+html[data-small-landscape="1"] input {
+  min-height: 46px;
+  font-size: 1.02rem;
+  padding: 10px 14px;
+}
+html[data-silk="1"] #controls button,
+html[data-small-landscape="1"] #controls button {
+  min-width: 48px;
+  min-height: 48px;
+  padding: 8px 12px;
+  font-size: 0.98rem;
+  line-height: 1.15;
+}
+html[data-silk="1"] #controls,
+html[data-small-landscape="1"] #controls {
+  gap: 7px;
+  padding: 9px;
+  grid-template-columns: auto minmax(140px, 1fr) auto auto auto auto auto auto auto;
+}
+html[data-silk="1"] #textInput,
+html[data-small-landscape="1"] #textInput {
+  font-size: 1.05rem;
+  min-height: 48px;
+}
+html[data-silk="1"] .brand,
+html[data-small-landscape="1"] .brand {
+  font-size: 1.05rem;
+}
+html[data-silk="1"] .ind,
+html[data-small-landscape="1"] .ind {
+  min-width: 30px;
+  min-height: 30px;
+}
+html[data-silk="1"] #clock,
+html[data-small-landscape="1"] #clock {
+  font-size: 1.05rem;
+}
+html[data-silk="1"] .subtitle,
+html[data-small-landscape="1"] .subtitle {
+  font-size: clamp(1.05rem, 2.2vw, 1.45rem);
+  line-height: 1.4;
+  padding: 10px 16px;
+  max-width: min(92vw, 980px);
+}
+html[data-silk="1"] .edge-btn,
+html[data-small-landscape="1"] .edge-btn {
+  min-height: 48px;
+  min-width: 48px;
+  font-size: 0.95rem;
+}
+html[data-silk="1"] .model-indicator,
+html[data-small-landscape="1"] .model-indicator {
+  font-size: 0.92rem;
+}
+html[data-silk="1"] .life-mode-panel,
+html[data-small-landscape="1"] .life-mode-panel {
+  border-radius: 18px;
+}
+html[data-silk="1"] .kitchen-step-text,
+html[data-small-landscape="1"] .kitchen-step-text {
+  font-size: clamp(1.3rem, 2.6vw, 1.9rem);
+  line-height: 1.4;
+}
+html[data-silk="1"] .lm-panel-title,
+html[data-small-landscape="1"] .lm-panel-title {
+  font-size: clamp(1.15rem, 2vw, 1.5rem);
+}
+html[data-silk="1"] .lm-panel button,
+html[data-small-landscape="1"] .lm-panel button {
+  min-height: 46px;
+  font-size: 1rem;
+}
+html[data-silk="1"] .lm-muted,
+html[data-small-landscape="1"] .lm-muted {
+  font-size: 0.95rem;
+  line-height: 1.4;
+}
+html[data-small-landscape="1"] .life-mode-panel {
+  top: calc(6px + env(safe-area-inset-top));
+  bottom: calc(6px + env(safe-area-inset-bottom));
+}
+html[data-small-landscape="1"] .model-indicator {
+  top: 6px;
+}
+
+/* Smooth chrome fade for auto-hide. */
+#topbar,
+#controls,
+#status,
+.edge-btn,
+#modelIndicator,
+#setupBanner,
+.transcript-panel,
+.life-mode-panel,
+.lm-corner-btn,
+.lm-return-chip,
+.lm-fab {
+  transition: opacity 0.35s ease, transform 0.35s ease;
+}
+body.controls-hidden .chrome,
+body.controls-hidden #modelIndicator,
+body.controls-hidden .edge-btn,
+body.controls-hidden .transcript-panel,
+body.controls-hidden .life-mode-panel,
+body.controls-hidden .lm-corner-btn,
+body.controls-hidden .lm-return-chip,
+body.controls-hidden .lm-fab,
+body.controls-hidden #samwiseTalkReview {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+body.controls-hidden .chrome {
+  transform: translateY(6px);
+}
+body.controls-hidden #face {
+  /* Full-screen animated face; no extra chrome covers it. */
+  filter: saturate(1.05);
+}
+body.controls-hidden .subtitle {
+  bottom: calc(104px + env(safe-area-inset-bottom));
+  opacity: 0.92;
+}
+
+/* Always-available compact dock while controls are hidden. */
+#autoHideDock {
+  position: fixed;
+  z-index: 9500;
+  left: calc(10px + env(safe-area-inset-left));
+  right: calc(10px + env(safe-area-inset-right));
+  bottom: calc(10px + env(safe-area-inset-bottom));
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border-radius: 16px;
+  background: rgba(7, 11, 20, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+  color: var(--text, #f3f7ff);
+  font-size: 0.98rem;
+  line-height: 1.3;
+}
+#autoHideDock[hidden] {
+  display: none !important;
+}
+#autoHideDock .ah-main {
+  flex: 1 1 220px;
+  min-width: 180px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+#autoHideDock #ahMode {
+  font-weight: 700;
+  color: var(--accent, #6be6dd);
+  font-size: 0.9rem;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+#autoHideDock #ahStep {
+  font-size: clamp(1rem, 2vw, 1.25rem);
+  font-weight: 600;
+}
+#autoHideDock #ahTimer {
+  font-variant-numeric: tabular-nums;
+  color: #ffd47d;
+  font-weight: 700;
+}
+#autoHideDock .ah-indicators {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+#autoHideDock .ah-ind {
+  display: inline-flex;
+  align-items: center;
+  min-height: 34px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  font-size: 0.86rem;
+  color: var(--muted, #9fb0cc);
+}
+#autoHideDock .ah-ind[data-on="1"] {
+  color: #07111f;
+  background: var(--accent-2, #7cf0c3);
+  border-color: transparent;
+  font-weight: 700;
+}
+#autoHideDock button {
+  min-height: 44px;
+  padding: 8px 14px;
+  border-radius: 12px;
+  font-size: 0.95rem;
+}
+#autoHideDock .ah-stop {
+  border-color: rgba(255, 122, 154, 0.5);
+  color: #ffd7e0;
+  background: rgba(255, 122, 154, 0.16);
+}
+#autoHideDock #ahTapHint {
+  flex: 1 1 100%;
+  font-size: 0.82rem;
+  color: var(--muted, #9fb0cc);
+  text-align: center;
+  order: 9;
+}
+html[data-silk="1"] #autoHideDock button,
+html[data-small-landscape="1"] #autoHideDock button {
+  min-height: 48px;
+  font-size: 1rem;
+}
+
+/* Quiet Desk / Meeting mode */
+#quietBtn.active {
+  border-color: var(--accent-2, #7cf0c3);
+  color: #07111f;
+  background: var(--accent-2, #7cf0c3);
+  font-weight: 700;
+}
+.desk-quiet-card {
+  border-color: rgba(124, 240, 195, 0.28);
+}
+.desk-quiet-actions {
+  flex-wrap: wrap;
+}
+.desk-quiet-actions button.primary,
+.desk-quiet-actions button[aria-pressed="true"] {
+  border-color: var(--accent-2, #7cf0c3);
+  background: rgba(124, 240, 195, 0.18);
+}
+#quietStatus {
+  font-weight: 600;
+  color: var(--text, #f3f7ff);
+}
+body.quiet-mode .desk-quiet-card {
+  background: linear-gradient(160deg, rgba(124, 240, 195, 0.08), rgba(11, 17, 30, 0.96));
+}
+body.meeting-mode #micInd[data-on="1"] {
+  opacity: 0.75;
+}
+
+/* Recipe-card scan and edit forms */
+.kitchen-scan {
+  border-color: rgba(107, 230, 221, 0.3);
+}
+.kitchen-scan-inputs,
+.kitchen-scan-form,
+.kitchen-edit .kitchen-scan-form {
+  gap: 8px;
+}
+.kitchen-scan input[type="file"] {
+  max-width: 100%;
+  min-height: 44px;
+}
+.kitchen-scan-form label {
+  font-weight: 600;
+  margin-top: 6px;
+  font-size: 0.95rem;
+}
+.kitchen-scan textarea,
+.kitchen-edit textarea {
+  width: 100%;
+  min-height: 96px;
+  resize: vertical;
+  font: inherit;
+  line-height: 1.45;
+  padding: 10px 12px;
+  border-radius: 12px;
+  color: var(--text, #f3f7ff);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+.kitchen-scan-uncertain {
+  border: 1px solid rgba(255, 196, 102, 0.5);
+  background: rgba(255, 196, 102, 0.12);
+  border-radius: 12px;
+  padding: 10px 12px;
+  margin: 8px 0;
+}
+.kitchen-scan-uncertain ul {
+  margin: 6px 0 0 18px;
+}
+.kitchen-scan-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  margin-top: 8px;
+}
+.kitchen-scan-foot input[type="text"] {
+  flex: 1 1 240px;
+}
+.kitchen-scan-foot select {
+  max-width: 180px;
+}
+html[data-silk="1"] .kitchen-scan textarea,
+html[data-small-landscape="1"] .kitchen-scan textarea,
+html[data-silk="1"] .kitchen-edit textarea,
+html[data-small-landscape="1"] .kitchen-edit textarea {
+  font-size: 1.05rem;
+  min-height: 120px;
+}
+
+/* Graceful fallbacks for older engines that lack CSS gap in flex layout. */
+@supports not (gap: 1px) {
+  #autoHideDock > * {
+    margin-right: 8px;
+    margin-bottom: 6px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #topbar,
+  #controls,
+  .edge-btn,
+  .life-mode-panel {
+    transition: none !important;
+  }
+}

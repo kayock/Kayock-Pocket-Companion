@@ -342,6 +342,48 @@
     return null;
   }
 
+  // Natural coupling with Smart Awareness: when awareness triggers a dining
+  // prop (already rendered once), Dining updates its own meal state without
+  // triggering a duplicate prop. Cooldowns/overrides stay owned by awareness.
+  function onAwarenessAction(ev) {
+    if (!mounted || !ctx) return;
+    const d = ev && ev.detail ? ev.detail : {};
+    const decision = d.decision || {};
+    if (d.triggered === false) return;
+    const scene = String(decision.scene || "").toLowerCase();
+    const action = String(decision.action || "").toLowerCase();
+    const line = typeof decision.speech === "string" ? decision.speech : "";
+    let changed = false;
+    let msg = "";
+    if (scene === "food" || action === "burger") {
+      if (state.bites < MAX_BITES) {
+        state.bites += 1;
+        changed = true;
+        msg = line || reactionLine(BITE_LINES);
+        replayAnim(el.plate, "bite-anim");
+        if (el.crumbs) replayAnim(el.crumbs, "crumbs-anim");
+      }
+    } else if (scene === "drink" || action === "sip") {
+      if (state.sips < MAX_SIPS) {
+        state.sips += 1;
+        changed = true;
+        msg = line || reactionLine(SIP_LINES);
+        replayAnim(el.glass, "sip-anim");
+      }
+    } else if (scene === "toast" || action === "cheers" || scene === "celebration" || action === "celebrate") {
+      state.cheers += 1;
+      changed = true;
+      msg = line || (scene === "celebration" ? "Celebration! 🎉" : "Cheers! Clink!");
+      replayAnim(el.toastAnim, "clink-anim");
+    }
+    if (changed) {
+      save();
+      renderMeal();
+      if (msg) el.mealLine.textContent = msg;
+      ctx.status("Awareness " + (scene || action) + " → Dining " + (scene === "drink" || action === "sip" ? "sip" : scene === "food" || action === "burger" ? "bite" : "cheers"));
+    }
+  }
+
   const mode = {
     id: "dining",
     name: "Dining",
@@ -435,6 +477,8 @@
       renderMeal();
       renderCameraUi();
       cameraStatusTimer = ctx.setInterval(pollCamera, 700);
+      global.addEventListener("kpc-awareness-action", onAwarenessAction);
+      ctx.onCleanup(() => { try { global.removeEventListener("kpc-awareness-action", onAwarenessAction); } catch {} });
       ctx.stateReady().then(() => {
         if (!mounted) return;
         const remote = ctx.getState("dining", null);
@@ -448,6 +492,7 @@
     },
     async deactivate() {
       mounted = false;
+      try { global.removeEventListener("kpc-awareness-action", onAwarenessAction); } catch {}
       if (cameraOn || (ctx && ctx.cameraInUse && ctx.cameraInUse())) {
         try { ctx.setCamera(false); } catch {}
       }

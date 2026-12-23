@@ -6,7 +6,7 @@
     <title>Kayock Pocket Companion — Local-first animated AI companion</title>
     <meta
       name="description"
-      content="Kayock Pocket Companion Ultra v2.3.0-rc2 — local-first animated AI companion for iPhone, Android, desktop and Cardputer. Bring your own local or LAN model, optional voice and vision, memory, Life tools, arcade and co-op."
+      content="Kayock Pocket Companion Ultra v2.3.0-rc3 — local-first animated AI companion for iPhone, Android, desktop and Cardputer. Bring your own local or LAN model, optional voice and vision, memory, Life tools, arcade and co-op."
     />
     <link rel="icon" href="icon-192.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -343,7 +343,7 @@
           <img src="icon-192.png" alt="Kayock Pocket Companion icon" />
           <div>
             KAYOCK
-            <small>Pocket Companion · v2.3.0-rc2 Ultra</small>
+            <small>Pocket Companion · v2.3.0-rc3 Ultra</small>
           </div>
         </div>
         <nav class="topnav" aria-label="Product">
@@ -369,8 +369,8 @@
           <div class="cta">
             <a class="btn primary" id="launchBtn" href="../">Launch Companion</a>
             <a class="btn" href="https://github.com/kayock/Kayock-Pocket-Companion">GitHub</a>
-            <a class="btn" href="https://github.com/kayock/Kayock-Pocket-Companion/releases/tag/v2.3.0-rc2"
-              >Download v2.3.0-rc2</a
+            <a class="btn" href="https://github.com/kayock/Kayock-Pocket-Companion/releases/tag/v2.3.0-rc3"
+              >Download v2.3.0-rc3</a
             >
             <a class="btn" id="sdkBtn" href="/">Voice SDK dashboard</a>
           </div>
@@ -415,7 +415,7 @@
 
       <section id="screens">
         <h2>In the wild</h2>
-        <p class="lead">Screens from the face-first interface carried into v2.3.0-rc2 Ultra.</p>
+        <p class="lead">Screens from the face-first interface carried into v2.3.0-rc3 Ultra.</p>
         <div class="shots">
           <figure>
             <img src="companion-face-demo.png" alt="Companion face close-up" />
@@ -429,7 +429,7 @@
       </section>
 
       <section id="features">
-        <h2>What ships in v2.3.0-rc2 Ultra</h2>
+        <h2>What ships in v2.3.0-rc3 Ultra</h2>
         <p class="lead">
           Built on the verified 2.2.3 line with the Life Modes Edition and a portable Easy Install setup. Choose Single computer or Distributed LAN in Setup; no cloud account is required, and text-only offline tools work without a model.
         </p>
@@ -476,16 +476,18 @@
 
 
       <section id="ultra">
-        <h2>New in 2.3.0-rc2 — Life Modes Edition</h2>
+        <h2>New in 2.3.0-rc3 — Echo Show, Kitchen Scan, Quiet Desk &amp; Living Companion</h2>
         <div class="grid3">
-          <article class="tile"><h3>Unified mode engine</h3><p>Touch, keyboard and voice launcher on the main face; Pocket shrinks to an animated corner companion when a mode needs the screen and returns to full face instantly. Preferences and mode state save per device/profile and clean up timers, audio and camera on exit.</p></article>
-          <article class="tile"><h3>Twelve complete modes</h3><p>Bedtime, Desk, Thinking, Kitchen, Dining, Party, Movie Night, Study Buddy, Stargazer, Adventure, Pet Companion and Date Night — each with its own layout, expressions, sounds, speech and saved session.</p></article>
-          <article class="tile"><h3>Kitchen and Stargazer</h3><p>Original CC0 example recipes, hands-free next/back/repeat, named timers, servings, pantry search, substitutions, shopping lists, and JSON/JSON-LD/URL import with attribution. Offline red-lit sky map with a CC0 star catalog, labeled predictions and honest uncertainty.</p></article>
-          <article class="tile"><h3>Expressive additions</h3><p>Ten new original CC0 synthesized mode sounds (19 total), eight new activity reactions, cooldowns and speech-overlap protection; signature giggle and robot palette preserved.</p></article>
-          <article class="tile"><h3>Preserved architecture</h3><p>Station hosts UI/coordination only; inference stays on LAN workers with actual model/host shown and no Station fallback. Existing faces, voices, games, memories, Bridge and offline/text use remain intact.</p></article>
-          <article class="tile"><h3>Release candidate</h3><p>Candidate runs on preview <code>:7476</code>; production <code>:7475</code> stays on verified v2.2.3 until hands-on testing. See release notes, licenses, physical checklist and rollback docs.</p></article>
+          <article class="tile"><h3>Echo Show &amp; Silk</h3><p>Small-landscape touch layout with larger text/targets, configurable auto-hide controls that fade to a full-screen face and restore on tap, compact dock with active recipe step, named timers, camera/mic indicators and Stop. Audio unlock, permissions, sleep/wake, reconnects and older-browser guards handled.</p></article>
+          <article class="tile"><h3>Recipe-card scanning</h3><p>Photo or PDF of a privately owned card becomes an editable draft with ingredients, steps, servings, temperatures/timings and uncertain-reading flags. Save to the searchable cookbook, edit saved recipes, keep favorites/shopping lists/attribution. No proprietary cards bundled.</p></article>
+          <article class="tile"><h3>Quiet Desk &amp; Meeting</h3><p>Quiet suppresses unsolicited speech and loud sounds and lowers reply volume; Meeting, manual call or the optional local loudness hint turns all speech off while reminders, lab status and suggestions stay visual. Previous preferences restore on leaving Desk.</p></article>
+          <article class="tile"><h3>Living companion</h3><p>Dining eats, sips and cheers with awareness evidence without duplicate props; optional original Glow Orb face responds to real listening/thinking/speaking; optional Mid-World Bill and Andy profiles with fictional horoscopes. Signature greeting, real giggle and robot palette preserved.</p></article>
+          <article class="tile"><h3>Internet &amp; weather fixed</h3><p>Descriptive User-Agent with project URL fixes Wikipedia 403; source links and useful 403/429 errors; Fahrenheit/US default with mph wind and Pueblo, Colorado configured on Station/preview; UI internet indicator synced with server settings. Outbound lookup only, not LAN exposure.</p></article>
+          <article class="tile"><h3>Release candidate</h3><p>Verified on preview <code>:7476</code> (Python 268, Node suites, browser 17+14+29 groups, real LAN Bryce Q4 chat, Portable voice/vision, live weather/lookup). Physical Echo Show checklist and promotion to production v2.3.0 wait for Eric's approval; production <code>:7475</code> stays on v2.2.3.</p></article>
         </div>
-        <h2>New in 2.3.0-rc2 — Reliable HTTPS and Service-Worker Migration</h2>
+        <h2>Earlier — Life Modes (2.3.0-rc1 / rc2)</h2>
+        <div class="card"><p>Twelve Life Modes with a unified touch/keyboard/voice launcher, animated corner companion, saved per-device preferences, Kitchen recipes/import/timers/shopping, Stargazer sky map, original CC0 sounds, RC2 Smart Awareness with opt-in HUD/Stop, room learning from numeric signatures and 16 original full-face props. Bedtime/Date Night environments, Bryce Q4 default and LAN-only inference preserved.</p></div>
+        <h2>Earlier — Reliable HTTPS and Service-Worker Migration (2.2.3)</h2>
         <div class="card"><p>The service worker no longer hides TLS or proxy failures behind a stale cached shell while the browser is online, and the main page shows a clear startup message instead of staying on "Starting…". Firefox LAN CA trust is documented and tested; existing old-worker sessions recover without clearing their cache once the CA is trusted.</p></div>
         <h2>New in 2.2.2 — Expressive Robot Palette Default</h2>
         <div class="card"><p>The expressive robot sound palette is now the default in Pocket Ultra. All nine approved CC0 sounds play naturally by emotion, context and facial expression, while the real human giggle stays after the signature greeting. User overrides are saved, the Settings audition gallery stays, and speech-overlap protection and cooldowns remain active.</p></div>
@@ -546,7 +548,7 @@
             <p>
               <strong style="color: var(--ok)">Verified:</strong> iPhone Kayock Local STT (PCM/WAV),
               Windows Local STT over HTTPS, Classic recognition, Onyx TTS, camera opt-in/release,
-              Life Modes preview on <code>:7476</code> (12 modes, desktop 1280×900 and 375×667 synthetic Chromium, offline, persistence, media cleanup), HTTP+HTTPS health 2.3.0-rc2, SW <code>kpc-shell-v2.3.0-rc2</code>.
+              RC3 preview on <code>:7476</code> (Echo Show/Silk small landscape, auto-hide, recipe scan/edit, Quiet Desk, orb, older-browser guard, 12 modes on desktop/phone/tablet; desktop 1280×900 and 375×667 synthetic Chromium), Python 268 passed, browser 17+14+29 groups passed, real LAN Bryce Q4 chat/Portable voice/vision, live Pueblo weather and Saturn lookup, HTTP+HTTPS health 2.3.0-rc3, SW <code>kpc-shell-v2.3.0-rc3</code>.
             </p>
             <p style="margin-top: 0.75rem">
               <strong style="color: var(--warm)">Additional testing:</strong> long-session continuous
@@ -609,11 +611,12 @@
         <h2>Documentation &amp; links</h2>
         <div class="links">
           <a class="btn" href="../docs/GETTING_STARTED_2.2.md">Getting Started 2.2</a>
-          <a class="btn" href="../docs/RELEASE_NOTES_2.3.0-rc2.md">Release notes 2.3.0-rc2</a>
+          <a class="btn" href="../docs/RELEASE_NOTES_2.3.0-rc3.md">Release notes 2.3.0-rc3</a>
           <a class="btn" href="../docs/LIFE_MODES_2.3.md">Life Modes guide</a>
+          <a class="btn" href="../docs/VOICE_BENCHMARK_2.3.md">Voice benchmark</a>
           <a class="btn" href="../docs/LICENSES_2.3.md">Licenses &amp; credits</a>
-          <a class="btn" href="../docs/PHYSICAL_TEST_CHECKLIST_2.3.0-rc2.md">Physical checklist</a>
-          <a class="btn" href="../docs/ROLLBACK_2.3.0-rc2.md">Rollback</a>
+          <a class="btn" href="../docs/PHYSICAL_TEST_CHECKLIST_2.3.0-rc3.md">Physical checklist</a>
+          <a class="btn" href="../docs/ROLLBACK_2.3.0-rc3.md">Rollback</a>
           <a class="btn" href="../docs/INSTALL.md">Installation guide</a>
           <a class="btn" href="../docs/IPHONE.md">iPhone HTTPS guide</a>
           <a class="btn" href="../docs/ARCHITECTURE.md">Architecture</a>
@@ -634,7 +637,7 @@
       </section>
 
       <footer>
-        Kayock Pocket Companion Ultra v2.3.0-rc2 · MIT License · Kayock / FOXAI · Automated and preview verification complete; see physical checklist for device checks · Face demo is client-side only
+        Kayock Pocket Companion Ultra v2.3.0-rc3 · MIT License · Kayock / FOXAI · Automated and preview verification complete; see physical checklist for device checks · Face demo is client-side only
       </footer>
     </div>
 

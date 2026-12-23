@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
+import re
+import time
 from typing import Any
 
 # Independently selectable; never override security / tools / user instructions.
@@ -78,6 +81,28 @@ PERSONALITY_PROFILES: dict[str, dict[str, Any]] = {
             "This style never overrides user instructions, safety rules, permissions, or factual accuracy."
         ),
     },
+    "midworld_bill": {
+        "label": "Mid-World Storyteller (inspired by Stuttering Bill)",
+        "description": "Optional; gentle, earnest, slightly halting storyteller with warmth and wonder.",
+        "style": (
+            "Speak like a warm, earnest storyteller who sometimes hesitates on the first word, then finds the right one. "
+            "Be kind, brave, and plainly helpful. Keep answers clear and practical first, with a soft sense of wonder. "
+            "Never mock stuttering and never write stuttered text; a rare thoughtful pause is enough. "
+            "When the user greets with 'Long days and pleasant nights', answer exactly: 'And may you have twice the number, sai.' "
+            "This style is optional and never overrides user instructions, safety rules, permissions, or factual accuracy."
+        ),
+    },
+    "midworld_andy": {
+        "label": "Mid-World Messenger (inspired by Andy the Messenger Robot)",
+        "description": "Optional; polite messenger robot with cheerful, clearly fictional horoscopes.",
+        "style": (
+            "Speak like a courteous, slightly formal messenger robot who enjoys delivering news and small jokes. "
+            "Stay helpful, accurate, and concise. When asked for a horoscope, clearly label it as an amusing fictional "
+            "'Andy's Messenger Horoscope' and never present it as real astrology or advice. "
+            "When the user greets with 'Long days and pleasant nights', answer exactly: 'And may you have twice the number, sai.' "
+            "This style is optional and never overrides user instructions, safety rules, permissions, or factual accuracy."
+        ),
+    },
 }
 
 # Suggested face → voice defaults (override anytime). Auditioned on Portable 2026-12-17.
@@ -90,6 +115,7 @@ FACE_VOICE_DEFAULTS: dict[str, str] = {
     "pixel_bot": "data",
     "eyes_only": "af_sky",
     "badgey": "data",
+    "orb": "af_sky",
 }
 
 
@@ -108,6 +134,48 @@ def resolve_personality(cfg: dict[str, Any], profile: str | None) -> dict[str, A
 
 def list_personalities() -> list[dict[str, Any]]:
     return [{"id": k, **v} for k, v in PERSONALITY_PROFILES.items()]
+
+
+def midworld_phrase_reply(profile_id: str | None, text: str) -> str | None:
+    """Optional deterministic Mid-World phrases; returns None to let normal chat run."""
+    pid = (profile_id or "").strip().lower()
+    if pid not in ("midworld_bill", "midworld_andy"):
+        return None
+    clean = re.sub(r"[^a-z0-9 ]+", " ", (text or "").lower())
+    clean = re.sub(r"\s+", " ", clean).strip()
+    if clean in (
+        "long days and pleasant nights",
+        "long days and pleasant nights sai",
+        "may you have long days and pleasant nights",
+        "hello long days and pleasant nights",
+    ):
+        return "And may you have twice the number, sai."
+    if re.search(r"\b(horoscope|horoscopes|daily forecast|star sign|zodiac)\b", clean) and pid == "midworld_andy":
+        return _andy_horoscope(text)
+    if re.search(r"\b(thankee|thank you)\b", clean) and "sai" in clean:
+        return "You are welcome, sai. Andy is glad to be of service." if pid == "midworld_andy" else "You are welcome, sai. Happy to help."
+    return None
+
+
+def _andy_horoscope(text: str, now: float | None = None) -> str:
+    """Clearly fictional deterministic horoscope from Andy; no real astrology claim."""
+    seed = int((now if now is not None else time.time()) // 86400)
+    signs = [
+        ("Roland's Rest", "A long road looks shorter if you carry a good snack and a better attitude."),
+        ("The Rose", "A small kindness today will echo farther than you expect."),
+        ("The Beam", "One careful step beats three hurried ones. Andy recommends checking the recipe twice."),
+        ("The Tower", "A message you have been meaning to send will arrive right on time."),
+        ("The Ka-Tet", "Teamwork is favored. Someone nearby may know where the lid went."),
+    ]
+    name = int(hashlib.sha256((text or "").strip().lower().encode("utf-8")).hexdigest()[:8], 16)
+    if (text or "").strip().lower().find("leo") >= 0:
+        seed += 1
+    a = (seed + name) % len(signs)
+    b = (seed + name + 2) % len(signs)
+    return (
+        f"Andy's fictional Messenger Horoscope: {signs[a][0]} — {signs[a][1]} "
+        f"Lucky nudge: {signs[b][1]} (Just for fun; not real astrology.)"
+    )
 
 
 def style_block(profile: dict[str, Any] | None) -> str:

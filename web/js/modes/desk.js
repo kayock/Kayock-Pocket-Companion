@@ -5,6 +5,7 @@
 (function () {
   "use strict";
   if (typeof window === "undefined" || !window.KPCModes) return;
+  const global = window;
 
   let runtime = null;
 
@@ -54,6 +55,9 @@
         clock12: ctx.getState("clock12", false),
         showSeconds: ctx.getState("showSeconds", true),
         quiet: ctx.getState("quiet", false),
+        meeting: false,
+        manualCall: false,
+        quietOwned: false,
         completing: false,
         reminderShown: new Set(),
       };
@@ -98,10 +102,131 @@
       });
       btnQuiet.addEventListener("click", () => {
         rt.quiet = !rt.quiet;
+        if (!rt.quiet) { rt.meeting = false; rt.manualCall = false; }
         ctx.setState("quiet", rt.quiet);
+        applyQuiet();
         renderClock();
-        ctx.toast(rt.quiet ? "Quiet companion on — no automatic speech or chimes" : "Quiet companion off");
+        updateQuietCard();
+        ctx.toast(rt.quiet ? "Quiet mode on — unsolicited speech and loud sounds are suppressed" : "Normal audio restored");
       });
+
+      // ---- Quiet Desk / Meeting mode ----
+      const quietStatus = el("p", { id: "quietStatus", class: "lm-muted", "aria-live": "polite", text: "Normal audio" });
+      const qNormal = el("button", { type: "button", class: "desk-quiet-normal", text: "Normal audio", onclick: () => setQuietDesk(false) });
+      const qQuiet = el("button", { type: "button", class: "desk-quiet-on", text: "Quiet on", onclick: () => setQuietDesk(true, { meeting: false, manualCall: false }) });
+      const qMeet = el("button", { type: "button", "aria-pressed": "false", text: "Meeting mode: OFF", onclick: () => setQuietDesk(true, { meeting: !rt.meeting, manualCall: false }) });
+      const qCall = el("button", { type: "button", "aria-pressed": "false", text: "In a call: OFF", onclick: () => setQuietDesk(true, { meeting: rt.meeting, manualCall: !rt.manualCall }) });
+      const k0 = global.KPC || {};
+      const volRange = el("input", { type: "range", min: "0.25", max: "1.3", step: "0.05", value: String(k0.settings && k0.settings.voiceVolume != null ? k0.settings.voiceVolume : 1), "aria-label": "Quiet mode volume", id: "deskQuietVolume" });
+      const volVal = el("span", { class: "lm-muted", text: Math.round((Number(volRange.value) || 1) * 100) + "%" });
+      const hintBox = el("input", { type: "checkbox", id: "deskCallHintToggle", "aria-label": "Local call hint from microphone level only" });
+      const hintNote = el("p", { class: "lm-muted", text: "Optional call hint checks microphone loudness over time only. No call content, words, or recordings are captured or sent." });
+      const hintStatus = el("span", { class: "lm-muted", "aria-live": "polite", text: "Call hint off" });
+      const suggestList = el("ul", { class: "lm-list desk-suggestions", "aria-live": "polite" });
+      const quietCard = el("section", { class: "lm-card desk-card desk-wide desk-quiet-card", "aria-label": "Quiet Desk and Meeting mode" }, [
+        el("h3", { text: "Quiet Desk & Meeting mode" }),
+        quietStatus,
+        el("div", { class: "lm-row desk-quiet-actions" }, [qNormal, qQuiet, qMeet, qCall]),
+        el("div", { class: "lm-row" }, [el("label", { for: "deskQuietVolume", text: "Volume" }), volRange, volVal]),
+        el("div", { class: "lm-row" }, [el("label", {}, [hintBox, " Local call hint (mic level only)"]), hintStatus]),
+        hintNote,
+        el("h3", { text: "Useful suggestions" }),
+        suggestList,
+      ]);
+      page.appendChild(quietCard);
+
+      function currentQuiet() {
+        const k = global.KPC || {};
+        if (k.getQuietState) {
+          try { return k.getQuietState(); } catch {}
+        }
+        return { active: !!rt.quiet, meeting: !!rt.meeting, manualCall: !!rt.manualCall, callHint: false, inCall: !!(rt.meeting || rt.manualCall), hintEnabled: false, hintRunning: false };
+      }
+      function setQuietDesk(on, o) {
+        o = o || {};
+        const was = currentQuiet().active;
+        rt.quiet = !!on;
+        if (o.meeting !== undefined) rt.meeting = !!o.meeting;
+        if (o.manualCall !== undefined) rt.manualCall = !!o.manualCall;
+        if (on && !was) rt.quietOwned = true;
+        if (!on) { rt.meeting = false; rt.manualCall = false; }
+        ctx.setState("quiet", rt.quiet);
+        applyQuiet();
+        renderClock();
+        updateQuietCard();
+        const qs = currentQuiet();
+        ctx.toast(!qs.active ? "Normal audio restored" : qs.inCall ? "Call active — spoken replies are off; status stays visual" : "Quiet mode on");
+      }
+      function applyQuiet() {
+        const k = global.KPC || {};
+        if (!rt.quiet) {
+          try { if (k.setQuietMode && currentQuiet().active) k.setQuietMode(false); } catch {}
+          rt.quietOwned = false;
+          return;
+        }
+        try {
+          if (k.setQuietMode) k.setQuietMode(true, { meeting: !!rt.meeting, manualCall: !!rt.manualCall });
+          rt.quietOwned = true;
+        } catch {}
+      }
+      function updateQuietCard() {
+        const qs = currentQuiet();
+        const k = global.KPC || {};
+        qQuiet.setAttribute("aria-pressed", qs.active ? "true" : "false");
+        qQuiet.classList.toggle("primary", !!qs.active && !qs.inCall);
+        qMeet.setAttribute("aria-pressed", qs.meeting ? "true" : "false");
+        qMeet.classList.toggle("primary", !!qs.meeting);
+        qMeet.textContent = "Meeting mode: " + (qs.meeting ? "ON" : "OFF");
+        qCall.setAttribute("aria-pressed", qs.manualCall ? "true" : "false");
+        qCall.classList.toggle("primary", !!qs.manualCall);
+        qCall.textContent = "In a call: " + (qs.manualCall ? "ON" : "OFF");
+        quietStatus.textContent = !qs.active
+          ? "Normal audio — chimes and spoken replies are on."
+          : qs.inCall
+            ? "Call active (meeting, manual call, or call hint) — spoken replies and sounds are off; reminders, lab status and suggestions stay visual."
+            : "Quiet on — unsolicited speech and loud sounds are suppressed. Replies use lower volume.";
+        if (k.settings && k.settings.voiceVolume != null) {
+          const v = Number(k.settings.voiceVolume);
+          if (isFinite(v)) { volRange.value = String(Math.max(0.25, Math.min(1.3, v))); volVal.textContent = Math.round(v * 100) + "%"; }
+        }
+        hintBox.checked = !!(qs.hintEnabled || qs.hintRunning);
+        hintStatus.textContent = qs.hintRunning ? (qs.callHint ? "Call hint: possible call (level only)" : "Call hint on (level only)") : qs.hintEnabled ? "Call hint starting…" : "Call hint off";
+        // Visual suggestions (no speech).
+        const tips = [];
+        if (qs.active && qs.inCall) tips.push("Call active: spoken replies and sounds are off. Watch reminders and lab status here.");
+        else if (qs.active) tips.push("Quiet is on. Replies still appear in chat and subtitles with lower volume.");
+        else tips.push("Quiet mode is ready for calls or focused work. Normal audio is restored when you leave Desk mode.");
+        tips.push(rt.focus.running ? "Focus timer is running. A visual toast will show when it finishes." : "Start a focus session to protect a block of work.");
+        tips.push("Reminders, lab readiness and system status stay visible here even when audio is quiet.");
+        suggestList.textContent = "";
+        for (const t of tips) suggestList.appendChild(el("li", { class: "lm-list-item lm-muted", text: t }));
+      }
+      qNormal.addEventListener("click", () => setQuietDesk(false));
+      qQuiet.addEventListener("click", () => setQuietDesk(true, { meeting: false, manualCall: false }));
+      volRange.addEventListener("input", () => {
+        const v = Number(volRange.value);
+        volVal.textContent = Math.round(v * 100) + "%";
+        const k = global.KPC || {};
+        try { if (k.setQuietVolume) k.setQuietVolume(v); } catch {}
+      });
+      hintBox.addEventListener("change", async () => {
+        const k = global.KPC || {};
+        try { if (k.setCallHintEnabled) await k.setCallHintEnabled(hintBox.checked); } catch {}
+        updateQuietCard();
+      });
+      const onCallHintStatus = (ev) => {
+        const d = ev && ev.detail ? ev.detail : {};
+        if (!d.ok && d.reason) ctx.toast(d.reason);
+        updateQuietCard();
+      };
+      global.addEventListener("kpc-call-hint-status", onCallHintStatus);
+      ctx.onCleanup(() => { try { global.removeEventListener("kpc-call-hint-status", onCallHintStatus); } catch {} });
+      // Synchronize initial state with the global quiet controller.
+      const initQs = currentQuiet();
+      rt.quiet = !!initQs.active;
+      rt.meeting = !!initQs.meeting;
+      rt.manualCall = !!initQs.manualCall;
+      rt.quietOwned = false;
 
       const grid = el("div", { class: "lm-grid desk-grid" });
       page.appendChild(grid);
@@ -199,6 +324,8 @@
       rt.startFocus = startFocus;
       rt.pauseFocus = pauseFocus;
       rt.toggleQuiet = () => btnQuiet.click();
+      rt.applyQuiet = applyQuiet;
+      rt.updateQuietCard = updateQuietCard;
       rt.clockTimer = ctx.setInterval(() => {
         renderClock();
         if (rt.focus.running && focusRemaining() <= 0) finishFocus();
@@ -417,11 +544,22 @@
       rt.loadStatus = loadStatus;
       renderClock();
       renderFocus();
+      updateQuietCard();
       // Resume persisted focus timer: finish immediately if it elapsed while away.
       if (rt.focus.running && rt.focus.endAt) {
         if (focusRemaining() <= 0) finishFocus();
       }
       ctx.onCleanup(() => { runtime = null; });
+      // Leaving Desk mode restores preferences that Desk changed.
+      const releaseDeskQuiet = () => {
+        const k = global.KPC || {};
+        try {
+          if (rt.quietOwned && k.getQuietState && k.getQuietState().active && k.setQuietMode) k.setQuietMode(false);
+          if (k.getQuietState && k.getQuietState().hintEnabled && k.setCallHintEnabled) k.setCallHintEnabled(false);
+        } catch {}
+        rt.quietOwned = false;
+      };
+      ctx.onCleanup(releaseDeskQuiet);
       await Promise.allSettled([loadBriefing(), loadReminders(), loadLab(), loadStatus()]);
       pollDue();
     },
@@ -459,6 +597,22 @@
       if (/^(quiet|quiet mode)( on| off)?$/.test(clean)) {
         if (runtime.toggleQuiet) runtime.toggleQuiet();
         return "Quiet companion toggled";
+      }
+      if (/^(meeting mode|meeting)( on| off)?$/.test(clean)) {
+        runtime.meeting = !runtime.meeting;
+        runtime.quiet = true;
+        runtime.applyQuiet && runtime.applyQuiet();
+        runtime.renderClock && runtime.renderClock();
+        runtime.updateQuietCard && runtime.updateQuietCard();
+        return runtime.meeting ? "Meeting mode on" : "Meeting mode off";
+      }
+      if (/^(in a call|call mode)( on| off)?$/.test(clean)) {
+        runtime.manualCall = !runtime.manualCall;
+        runtime.quiet = true;
+        runtime.applyQuiet && runtime.applyQuiet();
+        runtime.renderClock && runtime.renderClock();
+        runtime.updateQuietCard && runtime.updateQuietCard();
+        return runtime.manualCall ? "Call mode on" : "Call mode off";
       }
       return null;
     },

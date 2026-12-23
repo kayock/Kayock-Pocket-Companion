@@ -208,6 +208,8 @@ DEFAULTS: dict[str, Any] = {
         # Offline mode is intentional and is not a failure.
         "internet_enabled": False,
         "weather_location": "",
+        # "imperial" (Fahrenheit, mph, inch) is the default for U.S. profiles.
+        "weather_units": "imperial",
     },
     "companion": {
         "name": "Pocket",
@@ -540,6 +542,7 @@ def public_config(cfg: dict[str, Any]) -> dict[str, Any]:
         "tools": {
             "internet_enabled": bool((cfg.get("tools") or {}).get("internet_enabled")),
             "weather_location": (cfg.get("tools") or {}).get("weather_location") or "",
+            "weather_units": "metric" if str((cfg.get("tools") or {}).get("weather_units") or "").lower() == "metric" else "imperial",
         },
         "auth": {
             "admin_required": bool(auth.get("admin_token")),

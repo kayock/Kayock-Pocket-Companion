@@ -1831,6 +1831,21 @@ async def chat(
             extra=cmd.get("extra") or {},
         )
 
+    # --- optional Mid-World style deterministic phrases (no model needed) ---
+    mw_profile = persona.resolve_personality(c, body.personality)
+    if mw_profile and mw_profile.get("id") in ("midworld_bill", "midworld_andy"):
+        mw_reply = persona.midworld_phrase_reply(mw_profile.get("id"), text)
+        if mw_reply:
+            _record_turns(conv_id, text, mw_reply, device_id, profile_id, "personality")
+            return _static_chat_response(
+                mw_reply,
+                source="personality",
+                conv_id=conv_id,
+                stream=body.stream,
+                source_label="Mid-World companion",
+                extra={"personality": mw_profile.get("id")},
+            )
+
     # --- local mini-game triggers ---
     gk = tools_mod.game_prompt_kind(text)
     if gk:
@@ -2579,6 +2594,105 @@ async def cable_note_delete(note_id: str, _: None = Depends(require_chat_auth)) 
 # ---------- vision / camera / screen ----------
 
 
+@app.post("/api/life/recipes/scan")
+async def life_recipe_scan(
+    file: UploadFile = File(...),
+    profile_id: str = Form(default="default"),
+    attribution: str = Form(default=""),
+    _: None = Depends(require_chat_auth),
+) -> dict[str, Any]:
+    """Scan a privately owned recipe card (photo or PDF) into an editable draft.
+
+    Images use the existing LAN Portable vision/OCR worker only (vis.analyze);
+    PDFs use local text extraction. No frame/file is stored and Station never
+    loads an inference model. Uncertain readings are returned for correction.
+    """
+    c = cfg()
+    vcfg = c.get("vision") or {}
+    max_bytes = int(vcfg.get("max_image_bytes") or 8 * 1024 * 1024)
+    raw = await file.read(max_bytes + 1)
+    if not raw:
+        raise HTTPException(400, {"error": "empty_file", "detail": "Choose a recipe card photo or PDF."})
+    if len(raw) > max_bytes:
+        raise HTTPException(413, {"error": "file_too_large", "detail": f"file exceeds {max_bytes} bytes", "max_image_bytes": max_bytes})
+    fname = (file.filename or "recipe-card").strip()
+    ctype = (file.content_type or "").lower()
+    is_pdf = raw[:5] == b"%PDF-" or ctype == "application/pdf" or fname.lower().endswith(".pdf")
+    is_image = raw[:3] == b"\xff\xd8\xff" or raw[:8] == b"\x89PNG\r\n\x1a\n" or raw[:4] == b"RIFF" or ctype.startswith("image/")
+    source_kind = "pdf" if is_pdf else "image"
+    worker: dict[str, Any] | None = None
+    extracted_text = ""
+    if is_pdf:
+        try:
+            extracted_text = life_modes_mod.extract_pdf_text(raw)
+        except ValueError as e:
+            raise HTTPException(400, {"error": "bad_pdf", "detail": str(e)}) from e
+        if len(extracted_text.strip()) < 20:
+            raise HTTPException(
+                422,
+                {"error": "pdf_no_text", "detail": "This PDF has no selectable text (it may be a photo scan). Upload a photo or image of the card instead.", "frame_retained": False, "station_inference": False},
+            )
+    elif is_image:
+        if not (raw[:3] == b"\xff\xd8\xff" or raw[:8] == b"\x89PNG\r\n\x1a\n" or raw[:4] == b"RIFF"):
+            raise HTTPException(415, {"error": "unsupported_image", "detail": "Use a JPEG, PNG or WebP photo of the card."})
+        try:
+            res = await vis.analyze(
+                c,
+                raw,
+                question=life_modes_mod.RECIPE_CARD_PROMPT,
+                mode="label",
+                context="Privately owned recipe card. Transcribe visible text only; flag unclear readings.",
+                ocr=True,
+            )
+        except vis.VisionBusy as e:
+            raise HTTPException(429, {"error": "vision_busy", "detail": str(e), "station_inference": False, "frame_retained": False}) from e
+        except vis.VisionUnavailable as e:
+            raise HTTPException(503, {"error": "vision_unavailable", "detail": str(e), "station_inference": False, "frame_retained": False}) from e
+        worker = {
+            "source": res.get("source"),
+            "model": res.get("model") or res.get("vision_model") or "",
+            "worker": res.get("worker") or res.get("host") or "portable",
+            "ocr": bool(res.get("ocr_text")),
+            "total_ms": res.get("total_ms"),
+        }
+        ocr_text = str(res.get("ocr_text") or "").strip()
+        answer_text = str(res.get("answer") or res.get("text") or "").strip()
+        # Prefer OCR for verbatim card text; fall back to the vision answer.
+        extracted_text = ocr_text if len(ocr_text) >= max(20, int(len(answer_text) * 0.6)) else answer_text
+        if len(extracted_text.strip()) < 8:
+            raise HTTPException(
+                422,
+                {"error": "recipe_unreadable", "detail": "No readable recipe text was found. Move closer, steady the camera in good light, and try again.", "frame_retained": False, "station_inference": False},
+            )
+        if res.get("blurry"):
+            extracted_text = extracted_text
+    else:
+        raise HTTPException(415, {"error": "unsupported_file", "detail": "Use a JPEG/PNG/WebP photo or a text PDF of your recipe card."})
+    try:
+        parsed = life_modes_mod.parse_recipe_card_text(
+            extracted_text,
+            attribution=(attribution or "").strip() or "User-provided scanned recipe card",
+        )
+    except ValueError as e:
+        raise HTTPException(422, {"error": "recipe_parse_failed", "detail": str(e), "frame_retained": False, "station_inference": False, "text_excerpt": extracted_text[:600]}) from e
+    uncertain = list(parsed.get("uncertain") or [])
+    if worker and worker.get("ocr") is False and not uncertain:
+        uncertain.append("OCR text was unavailable; review every field against the card.")
+    return {
+        "ok": True,
+        "draft": parsed["draft"],
+        "uncertain": uncertain,
+        "source_kind": source_kind,
+        "text_excerpt": extracted_text[:1500],
+        "worker": worker,
+        "lan_only": True,
+        "station_inference": False,
+        "frame_retained": False,
+        "saved": False,
+        "profile_id": profile_id,
+    }
+
+
 @app.post("/api/awareness/scene")
 async def awareness_scene(
     file: UploadFile = File(...),
@@ -2988,6 +3102,7 @@ async def tools_config() -> dict[str, Any]:
     return {
         "internet_enabled": bool(t.get("internet_enabled")),
         "weather_location": t.get("weather_location") or "",
+        "weather_units": tools_mod.weather_units(cfg()),
         "internet_opt_in": True,
         "core_works_offline": True,
     }

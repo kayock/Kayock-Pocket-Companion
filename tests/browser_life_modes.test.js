@@ -1,4 +1,4 @@
-/* Pocket Companion 2.3.0-rc2 — Life Modes browser integration test.
+/* Pocket Companion 2.3.0-rc3 — Life Modes browser integration test.
  *
  * Synthetic browser test (Chromium via Playwright, fake media devices).
  * Run against the preview deployment:
@@ -266,7 +266,7 @@ async function assertChipClickable(page) {
     const faceW = await mp.evaluate(() => Math.round(document.getElementById("face").getBoundingClientRect().width));
     const stage = await mp.evaluate(() => document.body.dataset.lifeModeStage);
     if (["dining", "party", "pet"].includes(id)) {
-      // v2.3.0-rc2: immersive social modes keep the main face large above a bottom dock.
+      // v2.3.0-rc3: immersive social modes keep the main face large above a bottom dock.
       assert.strictEqual(stage, "immersive", `${id}: expected immersive stage`);
       assert.ok(faceW >= 180, `${id}: immersive face should stay large on mobile, got ${faceW}px`);
       assert.strictEqual(await mp.evaluate(() => document.getElementById("lifeCompanionBtn").hidden), true, `${id}: corner face button should be hidden`);

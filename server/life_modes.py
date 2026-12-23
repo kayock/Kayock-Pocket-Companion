@@ -676,6 +676,277 @@ class _JsonLdCollector(HTMLParser):
             self._buf.append(data)
 
 
+RECIPE_CARD_PROMPT = (
+    "Read this privately owned recipe card. Transcribe the visible recipe accurately: "
+    "title, servings/yield, prep and cook times, oven/stove temperatures, ingredient "
+    "lines with quantities, and numbered preparation steps. Return plain text only, "
+    "keeping lines separate. If a word or number is unclear, write [unclear] beside it. "
+    "Do not invent ingredients, quantities, temperatures or times that are not visible. "
+    "Do not identify people."
+)
+
+
+def extract_pdf_text(data: bytes) -> str:
+    """Best-effort text extraction from a user-supplied PDF without new dependencies.
+
+    Supports uncompressed and FlateDecode text streams with Tj/TJ operators.
+    Image-only PDFs return empty text and are reported honestly (scan as photo).
+    """
+    import zlib
+
+    if not data or not data.lstrip().startswith(b"%PDF"):
+        raise ValueError("Not a PDF file")
+    chunks: list[str] = []
+    for m in re.finditer(rb"stream\r?\n(.*?)\r?\n?endstream", data, flags=re.S):
+        raw = m.group(1)
+        body = raw
+        try:
+            body = zlib.decompress(raw)
+        except Exception:
+            try:
+                body = zlib.decompress(raw.strip(b"\r\n"))
+            except Exception:
+                body = raw
+        if not body or (b"Tj" not in body and b"TJ" not in body and b"'" not in body):
+            continue
+        try:
+            text = body.decode("latin-1", errors="ignore")
+        except Exception:
+            continue
+        # Extract literal strings and hex strings followed by text operators.
+        for sm in re.finditer(r"\((?:\\.|[^\\)])*\)|<[0-9A-Fa-f\s]+>|T\*|Td|TD|Tm|TJ|Tj|'|\"", text):
+            tok = sm.group(0)
+            if tok in ("TJ", "Tj", "'", '"'):
+                # Some PDFs put each line in its own Tj without T*/Td. Keep a
+                # soft boundary so words from adjacent show operators do not
+                # run together into one unparseable line.
+                if chunks and not chunks[-1].endswith(("\n", " ")):
+                    chunks.append(" ")
+                continue
+            if tok in ("T*", "Td", "TD", "Tm"):
+                if not chunks or not chunks[-1].endswith("\n"):
+                    chunks.append("\n")
+                continue
+            if tok.startswith("("):
+                s = tok[1:-1]
+                s = re.sub(r"\\([nrtbf()\\])", lambda mm: {"n": "\n", "r": "\r", "t": "\t", "b": "\b", "f": "\f", "(": "(", ")": ")", "\\": "\\"}.get(mm.group(1), mm.group(1)), s)
+                s = re.sub(r"\\([0-7]{1,3})", lambda mm: chr(int(mm.group(1), 8)), s)
+                chunks.append(s)
+            elif tok.startswith("<"):
+                hexs = re.sub(r"[^0-9A-Fa-f]", "", tok[1:-1])
+                if len(hexs) >= 4 and len(hexs) % 4 == 0:
+                    try:
+                        chunks.append(bytes.fromhex(hexs).decode("utf-16-be", errors="ignore"))
+                    except Exception:
+                        pass
+                elif hexs:
+                    try:
+                        chunks.append(bytes.fromhex(hexs).decode("latin-1", errors="ignore"))
+                    except Exception:
+                        pass
+    text_out = "".join(chunks)
+    text_out = re.sub(r"[ \t]+", " ", text_out)
+    text_out = re.sub(r"\n\s*\n+", "\n", text_out).strip()
+    return text_out[:120000]
+
+
+def parse_recipe_card_text(text: str, *, attribution: str = "User-provided recipe card") -> dict[str, Any]:
+    """Parse OCR/PDF text from a privately owned recipe card into an editable draft.
+
+    Returns a draft with title, ingredients, steps, servings, temperatures,
+    timings and an explicit list of uncertain readings the user can correct
+    before saving. Never invents missing measurements; ambiguous items are flagged.
+    """
+    raw = (text or "").replace("\r\n", "\n").replace("\r", "\n")
+    raw = re.sub(r"[ \t]+", " ", raw)
+    lines = [re.sub(r"^[\s•·*>\-–—]+\s*", "", ln).strip() for ln in raw.split("\n")]
+    lines = [ln for ln in lines if ln]
+    uncertain: list[str] = []
+    if not lines:
+        raise ValueError("No readable text found on the recipe card")
+
+    heading_map = {
+        "ingredients": r"^(?:ingredients|what you need|you will need|shopping list)\b[:\s]*$",
+        "steps": r"^(?:instructions?|steps?|directions?|method|preparation|how to make(?: it)?|cooking instructions?)\b[:\s]*$",
+        "notes": r"^(?:notes?|tips?|chef'?s? notes?|serve with)\b[:\s]*$",
+    }
+
+    def _heading(ln: str) -> str | None:
+        low = re.sub(r"[:\.]+$", "", ln.strip().lower())
+        for key, pat in heading_map.items():
+            if re.match(pat, low):
+                return key
+        return None
+
+    title = ""
+    heading_positions: dict[str, int] = {}
+    for i, ln in enumerate(lines):
+        h = _heading(ln)
+        if h and h not in heading_positions:
+            heading_positions[h] = i
+    # First short non-heading line before ingredients/steps is the title.
+    first_section = min(heading_positions.values()) if heading_positions else len(lines)
+    for i in range(first_section):
+        ln = lines[i]
+        if _heading(ln):
+            continue
+        if re.match(r"^(hello\s*fresh|hellofresh|recipe card|recipe)\b", ln.lower()) and len(ln) < 32:
+            continue
+        if 3 <= len(ln) <= 90 and len(ln.split()) <= 14:
+            title = ln.strip(" -–—|•")
+            break
+    if not title:
+        title = "Scanned recipe card"
+        uncertain.append("Title was not clear — enter the recipe title.")
+
+    full_low = " ".join(lines).lower()
+    if re.search(r"\[unclear\]|\bunclear\b|\billegible\b|\bnot legible\b|\bblurry\b", full_low):
+        uncertain.append("The card has unclear or blurry text — compare flagged lines with the card.")
+
+    def _section_lines(key: str) -> list[str]:
+        if key not in heading_positions:
+            return []
+        start = heading_positions[key] + 1
+        ends = [p for p in heading_positions.values() if p > heading_positions[key]]
+        end = min(ends) if ends else len(lines)
+        return lines[start:end]
+
+    ing_lines = _section_lines("ingredients")
+    step_lines = _section_lines("steps")
+    if not ing_lines:
+        # Heuristic: quantity-led lines before the first step heading or numbered step.
+        step_start = heading_positions.get("steps", len(lines))
+        for ln in lines[:step_start]:
+            if _heading(ln) or ln.lower() == title.lower():
+                continue
+            if re.match(r"^\d+[\d\s/.,-]*\s*(?:cups?|tbsp|tsp|oz|lb|g|kg|ml|l|cloves?|cans?|pkg|packages?|slices?|pieces?|large|small|medium|eggs?|onions?)\b", ln, re.I) or re.match(r"^[•·\-]\s*\S", ln):
+                ing_lines.append(ln)
+        if not ing_lines:
+            uncertain.append("Ingredients heading was not found — check the ingredients list.")
+    if not step_lines:
+        # Heuristic: numbered lines or sentence lines after ingredients.
+        for ln in lines:
+            if re.match(r"^\d+[\).:]\s+\S", ln):
+                step_lines.append(re.sub(r"^\d+[\).:]\s+", "", ln))
+        if not step_lines:
+            uncertain.append("Steps heading was not found — add the preparation steps.")
+
+    def _clean_step(ln: str) -> str:
+        return re.sub(r"^\d+[\).:]\s*", "", ln).strip(" •-–—")
+
+    ingredients: list[dict[str, Any]] = []
+    for ln in ing_lines[:80]:
+        ln = ln.strip(" •-–—")
+        if not ln:
+            continue
+        if "[unclear]" in ln.lower():
+            uncertain.append(f"Check ingredient: {ln}")
+            ln = re.sub(r"\s*\[unclear\]\s*", " ", ln, flags=re.I).strip()
+        parsed = parse_ingredient(ln)
+        if not parsed.get("qty") and not re.search(r"\b(to taste|pinch|dash|handful|optional)\b", ln, re.I):
+            parsed["uncertain"] = True
+            uncertain.append(f"No clear quantity for: {parsed.get('item') or ln}")
+        ingredients.append(parsed)
+    steps = [_clean_step(ln) for ln in step_lines if _clean_step(ln)]
+    for si, st in enumerate(steps):
+        if "[unclear]" in st.lower():
+            st = re.sub(r"\s*\[unclear\]\s*", " ", st, flags=re.I).strip()
+            steps[si] = st
+            uncertain.append(f"Check step {si + 1}: {st}")
+    steps = steps[:60]
+    if not ingredients:
+        uncertain.append("No ingredients were read — type or correct them before saving.")
+    if not steps:
+        uncertain.append("No steps were read — type or correct them before saving.")
+
+    settings: dict[str, Any] = {"servings": None, "prep_min": None, "cook_min": None}
+    m = re.search(r"\b(?:serves?|servings?|yield)\s*[:\-]?\s*(\d{1,2})\b", full_low)
+    if m:
+        settings["servings"] = max(1, min(24, int(m.group(1))))
+    else:
+        settings["servings"] = 2
+        uncertain.append("Servings were not found — confirm the number of servings.")
+
+    def _minutes_from(fragment: str) -> int | None:
+        hm = re.search(r"(\d+)\s*(?:hours?|hrs?)\b", fragment)
+        mm = re.search(r"(\d+)\s*(?:minutes?|mins?)\b", fragment)
+        total = 0
+        if hm:
+            total += int(hm.group(1)) * 60
+        if mm:
+            total += int(mm.group(1))
+        return total or None
+
+    prep = re.search(r"\bprep(?:aration)?(?:\s+time)?\s*[:\-]?\s*([^.\n;]{1,40})", full_low)
+    if prep and _minutes_from(prep.group(1)):
+        settings["prep_min"] = _minutes_from(prep.group(1))
+    cook = re.search(r"\b(?:cook(?:ing)?|bake|baking|roast|total)(?:\s+time)?\s*[:\-]?\s*([^.\n;]{1,40})", full_low)
+    if cook and _minutes_from(cook.group(1)):
+        settings["cook_min"] = _minutes_from(cook.group(1))
+
+    temperatures: list[str] = []
+    for tm in re.finditer(r"(?<!\d)(\d{2,3})\s*°\s*([FCfc])?\b|\b(\d{2,3})\s*degrees?\s*(fahrenheit|celsius|[FC])?\b|(?<!\d)(\d{2,3})\s+([FC])\b", raw, re.I):
+        num = tm.group(1) or tm.group(3) or tm.group(5)
+        unit = (tm.group(2) or tm.group(4) or tm.group(6) or "").upper()[:1]
+        if not num:
+            continue
+        n = int(num)
+        if n < 90 or n > 900:
+            continue
+        if not unit:
+            unit = "F"  # U.S. recipe cards default to Fahrenheit; still flagged.
+            uncertain.append(f"Oven temperature {n} has no unit — confirm °F or °C.")
+        label = f"{n}°{unit}"
+        if label not in temperatures:
+            temperatures.append(label)
+
+    timings: list[dict[str, Any]] = []
+    for tm in re.finditer(r"\b(bake|cook|simmer|boil|roast|grill|microwave|air\s*fry|prep|total|rest|chill)\b[^.\n]{0,35}?(\d+(?:\s*(?:-|to)\s*\d+)?)\s*(minutes?|mins?|hours?|hrs?)\b", raw, re.I):
+        nums = [int(x) for x in re.findall(r"\d+", tm.group(2))]
+        unit = tm.group(3).lower()
+        mins = (max(nums) if nums else 0) * (60 if unit.startswith("h") else 1)
+        if mins > 0:
+            timings.append({"label": tm.group(1).strip().title(), "minutes": mins, "text": tm.group(0).strip()})
+            if tm.group(1).lower() in ("bake", "roast", "cook", "simmer", "boil") and not settings["cook_min"]:
+                settings["cook_min"] = mins
+    # De-duplicate timings by label+minimum
+    seen_t: set[tuple[str, int]] = set()
+    uniq_t: list[dict[str, Any]] = []
+    for t in timings:
+        key = (t["label"], t["minutes"])
+        if key not in seen_t:
+            seen_t.add(key)
+            uniq_t.append(t)
+    timings = uniq_t[:12]
+    if "\bmin\b|\bminute" in full_low and not settings["cook_min"] and not settings["prep_min"]:
+        uncertain.append("No clear prep or cook time was found — confirm the timings.")
+
+    tags = ["scanned"]
+    if temperatures:
+        tags.append(re.sub(r"[^a-z0-9]+", "", temperatures[0].lower()))
+
+    desc_bits = ["Scanned from a privately owned recipe card."]
+    if temperatures:
+        desc_bits.append("Temperatures: " + ", ".join(temperatures) + ".")
+    if timings:
+        desc_bits.append("Timings: " + "; ".join(t["text"] for t in timings) + ".")
+    draft = {
+        "title": title[:160],
+        "description": " ".join(desc_bits)[:1200],
+        "servings": settings["servings"],
+        "prep_min": int(settings["prep_min"] or 0),
+        "cook_min": int(settings["cook_min"] or 0),
+        "tags": tags[:12],
+        "ingredients": ingredients,
+        "steps": steps,
+        "temperatures": temperatures,
+        "timings": timings,
+        "attribution": (attribution or "User-provided scanned recipe card")[:300],
+        "source": "import",
+    }
+    return {"draft": draft, "uncertain": list(dict.fromkeys(uncertain))[:24]}
+
+
 def parse_recipe_payload(text: str, *, content_type: str = "", source_url: str = "", attribution: str = "") -> dict[str, Any]:
     """Parse a Pocket recipe card or an HTML page with schema.org Recipe JSON-LD."""
     if not text or not text.strip():
@@ -1198,6 +1469,57 @@ def update_recipe(recipe_id: str, profile_id: str, patch: dict[str, Any]) -> dic
                     raise ValueError("servings must be a number")
             if "tags" in patch and isinstance(patch["tags"], list):
                 fields["tags_json"] = json.dumps([str(t).strip().lower()[:32] for t in patch["tags"] if str(t).strip()][:12])
+            if "attribution" in patch:
+                fields["attribution"] = _clean_text(patch["attribution"], 300) or "User-provided recipe"
+            if "source_url" in patch:
+                fields["source_url"] = _clean_text(patch["source_url"], 500)
+            if "prep_min" in patch:
+                try:
+                    fields["prep_min"] = max(0, min(600, int(patch["prep_min"] or 0)))
+                except (TypeError, ValueError):
+                    raise ValueError("prep_min must be a number")
+            if "cook_min" in patch:
+                try:
+                    fields["cook_min"] = max(0, min(600, int(patch["cook_min"] or 0)))
+                except (TypeError, ValueError):
+                    raise ValueError("cook_min must be a number")
+            if "ingredients" in patch:
+                ing_src = patch["ingredients"]
+                if isinstance(ing_src, str):
+                    ing_src = [x.strip() for x in ing_src.splitlines() if x.strip()]
+                if not isinstance(ing_src, list) or not ing_src:
+                    raise ValueError("Recipe needs at least one ingredient")
+                clean_ings: list[dict[str, Any]] = []
+                for entry in ing_src[:80]:
+                    if isinstance(entry, dict):
+                        raw_text = _clean_text(entry.get("raw") or entry.get("text") or entry.get("name") or "", 200)
+                        if raw_text:
+                            parsed = parse_ingredient(raw_text)
+                            if entry.get("item"):
+                                parsed["item"] = _clean_text(entry.get("item"), 140)
+                            if isinstance(entry.get("qty"), (int, float)):
+                                parsed["qty"] = round(float(entry.get("qty")), 4)
+                            if entry.get("unit"):
+                                parsed["unit"] = _clean_text(entry.get("unit"), 30)
+                            if entry.get("note"):
+                                parsed["note"] = _clean_text(entry.get("note"), 160)
+                            clean_ings.append(parsed)
+                    elif str(entry).strip():
+                        clean_ings.append(parse_ingredient(_clean_text(entry, 200)))
+                if not clean_ings:
+                    raise ValueError("Recipe needs at least one ingredient")
+                fields["ingredients_json"] = json.dumps(clean_ings)
+            if "steps" in patch:
+                st_src = patch["steps"]
+                if isinstance(st_src, str):
+                    st_src = [x.strip() for x in st_src.splitlines() if x.strip()]
+                if not isinstance(st_src, list) or not st_src:
+                    raise ValueError("Recipe needs at least one step")
+                clean_steps = [_clean_text(re.sub(r"^\d+[\).:]\s*", "", str(x)), 600) for x in st_src[:60]]
+                clean_steps = [x for x in clean_steps if x]
+                if not clean_steps:
+                    raise ValueError("Recipe needs at least one step")
+                fields["steps_json"] = json.dumps(clean_steps)
             if fields:
                 sets = ", ".join(f"{k}=?" for k in fields)
                 conn.execute(
@@ -1396,7 +1718,13 @@ class RecipePatchIn(BaseModel):
     title: str | None = None
     description: str | None = None
     servings: int | None = None
+    prep_min: int | None = None
+    cook_min: int | None = None
     tags: list[str] | None = None
+    ingredients: list[Any] | str | None = None
+    steps: list[Any] | str | None = None
+    attribution: str | None = None
+    source_url: str | None = None
     favorite: bool | None = None
 
 
@@ -1426,7 +1754,7 @@ def create_router(require_chat_auth, require_admin) -> APIRouter:
     async def life_modes_meta() -> dict[str, Any]:
         return {
             "ok": True,
-            "engine_version": "2.3.0-rc2",
+            "engine_version": "2.3.0-rc3",
             "modes": [{"id": m, "commands": MODE_COMMANDS[m]} for m in MODE_IDS],
             "cardputer": {
                 "protocol": "kpc-life-mode/1",

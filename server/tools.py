@@ -147,6 +147,22 @@ def internet_allowed(cfg: dict[str, Any], allow_flag: bool | None) -> bool:
     return bool(allow_flag)
 
 
+# Descriptive project identity for public lookup APIs (Wikipedia requires a
+# descriptive User-Agent with a project URL; generic library strings can get HTTP 403).
+PROJECT_URL = "https://github.com/kayock/Kayock-Pocket-Companion"
+LOOKUP_USER_AGENT = (
+    f"KayockPocketCompanion/2.3.0 (+{PROJECT_URL}; local LAN companion) "
+    "httpx"
+)
+
+
+def weather_units(cfg: dict[str, Any]) -> str:
+    """Return 'imperial' (U.S. default for Eric's profile) or 'metric'."""
+    tcfg = (cfg.get("tools") or {}) if isinstance(cfg, dict) else {}
+    raw = str(tcfg.get("weather_units") or "imperial").strip().lower()
+    return "metric" if raw in ("metric", "celsius", "si") else "imperial"
+
+
 async def weather(location: str, cfg: dict[str, Any], allow_internet: bool | None = None) -> dict[str, Any]:
     loc = (location or "").strip()
     if not loc:
@@ -158,8 +174,11 @@ async def weather(location: str, cfg: dict[str, Any], allow_internet: bool | Non
             "internet": "disabled",
             "error": "Internet lookup is off. Enable internet lookup in the Tools panel to get live weather.",
         }
+    units_mode = weather_units(cfg)
+    imperial = units_mode == "imperial"
+    headers = {"User-Agent": LOOKUP_USER_AGENT, "Accept": "application/json"}
     try:
-        async with httpx.AsyncClient(timeout=12.0) as client:
+        async with httpx.AsyncClient(timeout=12.0, headers=headers) as client:
             g = await client.get(
                 "https://geocoding-api.open-meteo.com/v1/search",
                 params={"name": loc, "count": 1, "language": "en", "format": "json"},
@@ -167,21 +186,21 @@ async def weather(location: str, cfg: dict[str, Any], allow_internet: bool | Non
             g.raise_for_status()
             results = (g.json() or {}).get("results") or []
             if not results:
-                return {"ok": False, "source": "web", "error": f"I could not find a place called {loc}."}
+                return {"ok": False, "source": "web", "error": f"I could not find a place called {loc}.", "sources": [{"title": "Open-Meteo geocoding", "url": "https://geocoding-api.open-meteo.com/"}]}
             place = results[0]
             lat, lon = place["latitude"], place["longitude"]
             name = ", ".join(x for x in [place.get("name"), place.get("admin1"), place.get("country")] if x)
-            f = await client.get(
-                "https://api.open-meteo.com/v1/forecast",
-                params={
-                    "latitude": lat,
-                    "longitude": lon,
-                    "current": "temperature_2m,apparent_temperature,weather_code,wind_speed_10m,relative_humidity_2m",
-                    "daily": "temperature_2m_max,temperature_2m_min,precipitation_probability_max",
-                    "timezone": "auto",
-                    "forecast_days": 1,
-                },
-            )
+            fparams: dict[str, Any] = {
+                "latitude": lat,
+                "longitude": lon,
+                "current": "temperature_2m,apparent_temperature,weather_code,wind_speed_10m,relative_humidity_2m",
+                "daily": "temperature_2m_max,temperature_2m_min,precipitation_probability_max",
+                "timezone": "auto",
+                "forecast_days": 1,
+            }
+            if imperial:
+                fparams.update({"temperature_unit": "fahrenheit", "wind_speed_unit": "mph", "precipitation_unit": "inch"})
+            f = await client.get("https://api.open-meteo.com/v1/forecast", params=fparams)
             f.raise_for_status()
             data = f.json()
             cur = data.get("current") or {}
@@ -191,18 +210,22 @@ async def weather(location: str, cfg: dict[str, Any], allow_internet: bool | Non
             hi = (daily.get("temperature_2m_max") or [None])[0]
             lo = (daily.get("temperature_2m_min") or [None])[0]
             rain = (daily.get("precipitation_probability_max") or [None])[0]
-            units = ((data.get("current_units") or {}).get("temperature_2m") or "°C")
+            temp_units = ((data.get("current_units") or {}).get("temperature_2m") or ("°F" if imperial else "°C"))
+            wind_units = "mph" if imperial else "km/h"
             summary = (
-                f"Weather in {name}: {cond}, {cur.get('temperature_2m')}{units} "
-                f"(feels like {cur.get('apparent_temperature')}{units}), wind "
-                f"{cur.get('wind_speed_10m')} km/h, humidity {cur.get('relative_humidity_2m')}%. "
-                f"Today {lo}–{hi}{units}, chance of rain {rain}%."
+                f"Weather in {name}: {cond}, {cur.get('temperature_2m')}{temp_units} "
+                f"(feels like {cur.get('apparent_temperature')}{temp_units}), wind "
+                f"{cur.get('wind_speed_10m')} {wind_units}, humidity {cur.get('relative_humidity_2m')}%. "
+                f"Today {lo}–{hi}{temp_units}, chance of rain {rain}%."
             )
             return {
                 "ok": True,
                 "source": "web",
                 "answer": summary,
                 "place": name,
+                "units": units_mode,
+                "temperature_unit": temp_units,
+                "wind_unit": wind_units,
                 "sources": [
                     {"title": "Open-Meteo forecast", "url": f"https://open-meteo.com/en/docs?latitude={lat}&longitude={lon}"},
                     {"title": "Open-Meteo geocoding", "url": "https://geocoding-api.open-meteo.com/"},
@@ -213,7 +236,8 @@ async def weather(location: str, cfg: dict[str, Any], allow_internet: bool | Non
         return {
             "ok": False,
             "source": "web",
-            "error": f"Internet lookup failed (still local for chat): {type(e).__name__}: {e}",
+            "error": f"Weather lookup failed: {type(e).__name__}: {e}",
+            "sources": [{"title": "Open-Meteo", "url": "https://open-meteo.com/"}],
         }
 
 
@@ -240,8 +264,17 @@ async def lookup(query: str, cfg: dict[str, Any], allow_internet: bool | None = 
             "internet": "disabled",
             "error": "Internet lookup is off. Enable internet lookup in the Tools panel to search the web.",
         }
+    sources: list[dict[str, str]] = [{"title": "Wikipedia", "url": "https://en.wikipedia.org/"}]
     try:
-        async with httpx.AsyncClient(timeout=12.0, headers={"User-Agent": "KayockPocketCompanion/2.0 (local LAN)"}) as client:
+        async with httpx.AsyncClient(
+            timeout=12.0,
+            headers={
+                "User-Agent": LOOKUP_USER_AGENT,
+                "Accept": "application/json",
+                "Accept-Language": "en-US,en;q=0.9",
+            },
+            follow_redirects=True,
+        ) as client:
             s = await client.get(
                 "https://en.wikipedia.org/w/api.php",
                 params={
@@ -250,6 +283,7 @@ async def lookup(query: str, cfg: dict[str, Any], allow_internet: bool | None = 
                     "srsearch": q,
                     "format": "json",
                     "srlimit": 3,
+                    "utf8": 1,
                 },
             )
             s.raise_for_status()
@@ -277,12 +311,26 @@ async def lookup(query: str, cfg: dict[str, Any], allow_internet: bool | None = 
                 pass
             answer = " ".join(snippets)[:900]
             return {"ok": True, "source": "web", "answer": answer, "sources": sources, "retrieved_at": time.time()}
+    except httpx.HTTPStatusError as e:
+        code = getattr(getattr(e, "response", None), "status_code", "")
+        hint = ""
+        if code == 403:
+            hint = " Wikipedia refused the request (HTTP 403). Check outbound access and the app User-Agent."
+        elif code == 429:
+            hint = " Wikipedia rate-limited this request (HTTP 429). Try again shortly."
+        return {
+            "ok": False,
+            "source": "web",
+            "error": f"Web lookup failed (HTTP {code or 'error'}).{hint}",
+            "sources": sources,
+            "http_status": code or None,
+        }
     except Exception as e:
         return {
             "ok": False,
             "source": "web",
             "error": f"Internet lookup failed: {type(e).__name__}: {e}",
-            "sources": [],
+            "sources": sources,
         }
 
 

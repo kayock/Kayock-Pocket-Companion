@@ -727,7 +727,7 @@ def create_router(require_chat_auth, require_admin) -> APIRouter:
     async def awareness_meta() -> dict[str, Any]:
         return {
             "ok": True,
-            "engine_version": "2.3.0-rc2",
+            "engine_version": "2.3.0-rc3",
             "scenes": list(AWARENESS_SCENES),
             "room_matching": {
                 "min_confirmed_examples": ROOM_MIN_SAMPLES,

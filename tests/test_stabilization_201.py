@@ -475,7 +475,7 @@ def test_deploy_rollback_manifest_failure_and_interrupted_rehearsal(tmp_path):
     env1 = dict(env, KPC_ROOT=str(root), KPC_BACKUP_DIR=str(backup))
     r = subprocess.run(["bash", str(ROOT / "scripts" / "deploy_looi_ultra.sh"), str(ROOT)], env=env1, capture_output=True, text=True)
     assert r.returncode == 0, r.stderr + r.stdout
-    assert 'deployed version: 2.3.0-rc2' in r.stdout
+    assert 'deployed version: 2.3.0-rc3' in r.stdout
     manifest = (backup / "manifest.files").read_text().splitlines()
     assert any(x.endswith("  run_tls.py") for x in manifest)
     assert (root / "run_tls.py").exists()

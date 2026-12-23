@@ -162,8 +162,9 @@ vm.runInThisContext(fs.readFileSync(path.join(__dirname, "..", "web", "js", "fac
 vm.runInThisContext(fs.readFileSync(path.join(__dirname, "..", "web", "js", "face-themes.js"), "utf8"));
 const themes = global.KayockFaceSDK.listThemes().map((t) => t.id);
 assert.ok(themes.includes("badgey"), "badgey theme registered");
-assert.strictEqual(themes.length, 8, "eight faces retained");
-for (const id of ["classic", "little_robot", "lens_core", "federation", "holographic", "pixel_bot", "eyes_only", "badgey"]) {
+assert.ok(themes.includes("orb"), "glow orb theme registered");
+assert.strictEqual(themes.length, 9, "eight faces plus optional Glow Orb retained");
+for (const id of ["classic", "little_robot", "lens_core", "federation", "holographic", "pixel_bot", "eyes_only", "badgey", "orb"]) {
   assert.ok(themes.includes(id), "theme present: " + id);
 }
 const badge = new global.CompanionFace(canvas, { theme: "badgey", fixedSize: { w: 180, h: 180 }, quality: "high" });
@@ -215,7 +216,7 @@ const K = global.KPC = global.KPC || {};
 K.settings = { deviceId: "test", profileId: "default" };
 vm.runInThisContext(fs.readFileSync(path.join(__dirname, "..", "web", "js", "life-tools.js"), "utf8"));
 const LT = global.KPCLifeTools;
-assert.ok(LT && LT.version === "2.3.0-rc2");
+assert.ok(LT && LT.version === "2.3.0-rc3");
 assert.strictEqual(LT.safeCalculate("2 + 3 * 4"), 14);
 assert.strictEqual(LT.safeCalculate("(10 - 4) / 3"), 2);
 assert.throws(() => LT.safeCalculate("window.alert(1)"));

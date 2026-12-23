@@ -402,6 +402,15 @@
       return this.speed;
     }
 
+    /** Quiet / Meeting mode: suppress automatic speech unless explicitly forced. */
+    setSpeechSuppressed(on) {
+      this._speechSuppressed = !!on;
+      if (on) {
+        try { this.clear(); } catch {}
+      }
+      return this._speechSuppressed;
+    }
+
     setVolume(vol) {
       const n = Number(vol);
       this.volume = Number.isFinite(n) ? Math.round(Math.min(1.3, Math.max(0.25, n)) * 100) / 100 : 1;
@@ -614,6 +623,12 @@
     }
 
     enqueue(text, opts) {
+      const o = opts || {};
+      if (this._speechSuppressed && !o.force) {
+        try { this.onTiming("tts_suppressed", { text: String(text || "").slice(0, 80), reason: "quiet_or_call" }); } catch {}
+        if (typeof o.onDone === "function") { try { o.onDone(); } catch {} }
+        return false;
+      }
       const parts = splitSentences(text);
       if (!parts.length) return;
       if (this._pausedByGesture) {
@@ -624,7 +639,6 @@
           }
         } catch {}
       }
-      const o = opts || {};
       const reply = !!o.reply;
       if (!this.queue.length && !this.playing) this._firstAudibleMarked = false;
       for (const s of parts) {

@@ -1,34 +1,43 @@
 # Kayock Pocket Companion
 
-**v2.3.0-rc2 Smart Awareness & Living Companion Edition (release candidate)** — local-first animated AI companion for iPhone, Android, tablets, Cardputer ADV, and desktop browsers.
+**v2.3.0-rc3 Echo Show, Kitchen Scan, Quiet Desk & Living Companion Edition (release candidate)** — local-first animated AI companion for iPhone, Android, tablets, Cardputer ADV, and desktop browsers.
 
-See [docs/RELEASE_NOTES_2.3.0-rc2.md](docs/RELEASE_NOTES_2.3.0-rc2.md), [docs/AWARENESS_2.3.md](docs/AWARENESS_2.3.md) and [docs/LIFE_MODES_2.3.md](docs/LIFE_MODES_2.3.md). Built from published `v2.3.0-rc1` whose 12 Life Modes Eric tested physically. Production `:7475` remains on verified v2.2.3 until hands-on testing signs off this candidate; the candidate runs on preview `:7476`.
+See [docs/RELEASE_NOTES_2.3.0-rc3.md](docs/RELEASE_NOTES_2.3.0-rc3.md), [docs/LIFE_MODES_2.3.md](docs/LIFE_MODES_2.3.md), [docs/AWARENESS_2.3.md](docs/AWARENESS_2.3.md) and [docs/VOICE_BENCHMARK_2.3.md](docs/VOICE_BENCHMARK_2.3.md). Built from published `v2.3.0-rc2` (`ddd8631`). Production `:7475` remains on verified v2.2.3 until Eric completes the short hands-on acceptance pass; the candidate runs on preview `:7476`.
 
 Inspired by LOOI, EMO, and Stack-chan — **no robotic hardware required**. Mount a phone on a magnetic charging stand and it becomes the companion.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-6be6dd.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-2.3.0--rc2-85a7ff.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-2.3.0--rc3-85a7ff.svg)](CHANGELOG.md)
 
-**Product homepage:** [GitHub Pages](https://kayock.github.io/Kayock-Pocket-Companion/) · **Releases:** [v2.3.0-rc2](https://github.com/kayock/Kayock-Pocket-Companion/releases/tag/v2.3.0-rc2) · **Getting Started:** [docs/GETTING_STARTED_2.2.md](docs/GETTING_STARTED_2.2.md)
+**Product homepage:** [GitHub Pages](https://kayock.github.io/Kayock-Pocket-Companion/) · **Releases:** [v2.3.0-rc3](https://github.com/kayock/Kayock-Pocket-Companion/releases/tag/v2.3.0-rc3) · **Getting Started:** [docs/GETTING_STARTED_2.2.md](docs/GETTING_STARTED_2.2.md)
 
-> **Release scope:** v2.3.0-rc2 adds integrated full-face props for social modes (16 original vector animations on the main face), an opt-in Smart Awareness engine with visible HUD and instant Stop, LAN-vision-only deep scene reading, and room learning from confirmed numeric examples without storing frames. Bedtime/Date Night environments, other content panels, 12 Life Modes, Bryce Q4 default, voices, games, Bridge, memory, reminders, PWA and installer are preserved. Automated Python/Node/browser suites passed on synthetic tests and screenshots were inspected at desktop/phone/tablet; physical device/camera/worker checks remain open; see [docs/PHYSICAL_TEST_CHECKLIST_2.3.0-rc2.md](docs/PHYSICAL_TEST_CHECKLIST_2.3.0-rc2.md). Production `:7475` was not modified.
+> **Release scope:** v2.3.0-rc3 adds Echo Show/Silk small-landscape support with configurable auto-hide controls, recipe-card scanning (photo/PDF to editable draft and searchable cookbook), Quiet Desk/Meeting mode, Dining awareness coupling, an original glowing orb face, optional Mid-World personalities, and fixed outbound Wikipedia lookup/weather with imperial defaults. RC2 Smart Awareness, room learning, all 16 props and 12 Life Modes are preserved. Automated Python 268 / Node / browser suites passed on synthetic tests and real LAN chat, voice, vision, weather and lookup checks passed on preview `:7476`; physical device checks remain open; see [docs/PHYSICAL_TEST_CHECKLIST_2.3.0-rc3.md](docs/PHYSICAL_TEST_CHECKLIST_2.3.0-rc3.md). Production `:7475` was not modified.
 
-## Download v2.3.0-rc2
+## Download v2.3.0-rc3
 
-- Source archive: [Kayock-Pocket-Companion-v2.3.0-rc2.tar.gz](https://github.com/kayock/Kayock-Pocket-Companion/releases/download/v2.3.0-rc2/Kayock-Pocket-Companion-v2.3.0-rc2.tar.gz)
-- Checksums: [`releases/Kayock-Pocket-Companion-v2.3.0-rc2.sha256`](releases/Kayock-Pocket-Companion-v2.3.0-rc2.sha256)
-- Release notes: [docs/RELEASE_NOTES_2.3.0-rc2.md](docs/RELEASE_NOTES_2.3.0-rc2.md) · Awareness behavior/triggers: [docs/AWARENESS_2.3.md](docs/AWARENESS_2.3.md) · Research: [docs/BEHAVIOR_RESEARCH_2.3.md](docs/BEHAVIOR_RESEARCH_2.3.md) · Roadmap: [docs/ROADMAP_2.3_RC2.md](docs/ROADMAP_2.3_RC2.md) · Licenses: [docs/LICENSES_2.3.md](docs/LICENSES_2.3.md) · Rollback: [docs/ROLLBACK_2.3.0-rc2.md](docs/ROLLBACK_2.3.0-rc2.md) · Physical checklist: [docs/PHYSICAL_TEST_CHECKLIST_2.3.0-rc2.md](docs/PHYSICAL_TEST_CHECKLIST_2.3.0-rc2.md)
+- Source archive: [Kayock-Pocket-Companion-v2.3.0-rc3.tar.gz](https://github.com/kayock/Kayock-Pocket-Companion/releases/download/v2.3.0-rc3/Kayock-Pocket-Companion-v2.3.0-rc3.tar.gz)
+- Checksums: [`releases/Kayock-Pocket-Companion-v2.3.0-rc3.sha256`](releases/Kayock-Pocket-Companion-v2.3.0-rc3.sha256) · [`releases/SHA256SUMS-2.3.0-rc3.txt`](releases/SHA256SUMS-2.3.0-rc3.txt)
+- Release notes: [docs/RELEASE_NOTES_2.3.0-rc3.md](docs/RELEASE_NOTES_2.3.0-rc3.md) · Voice benchmark: [docs/VOICE_BENCHMARK_2.3.md](docs/VOICE_BENCHMARK_2.3.md) · Awareness behavior/triggers: [docs/AWARENESS_2.3.md](docs/AWARENESS_2.3.md) · Life Modes: [docs/LIFE_MODES_2.3.md](docs/LIFE_MODES_2.3.md) · Licenses: [docs/LICENSES_2.3.md](docs/LICENSES_2.3.md) · Rollback: [docs/ROLLBACK_2.3.0-rc3.md](docs/ROLLBACK_2.3.0-rc3.md) · Short checklist: [docs/PHYSICAL_TEST_CHECKLIST_2.3.0-rc3.md](docs/PHYSICAL_TEST_CHECKLIST_2.3.0-rc3.md)
 - Android APK and Cardputer firmware are unchanged from [v2.2.0](https://github.com/kayock/Kayock-Pocket-Companion/releases/tag/v2.2.0). Cardputer Life Modes protocol is documentation only ([docs/CARDPUTER_LIFE_MODES.md](docs/CARDPUTER_LIFE_MODES.md)); no hardware is flashed or required.
 
 Quick start on Linux:
 
 ```bash
-git clone --branch v2.3.0-rc2 --depth 1 https://github.com/kayock/Kayock-Pocket-Companion.git
+git clone --branch v2.3.0-rc3 --depth 1 https://github.com/kayock/Kayock-Pocket-Companion.git
 cd Kayock-Pocket-Companion
 ./deploy/install.sh
 ```
 
 Then open `https://<your-server-ip>:7475/setup`, scan for your Ollama or llama.cpp server, choose a model, test and save. Text-only, offline, phone/tablet, local voice/vision and troubleshooting steps are in [Getting Started 2.2](docs/GETTING_STARTED_2.2.md).
+
+## New in 2.3.0-rc3 — Echo Show, Kitchen Scan, Quiet Desk & Living Companion
+
+- **Echo Show / Silk:** small-landscape and touch optimizations, larger type/touch targets/face proportions, configurable auto-hide controls (3–60 s) that fade to a full-screen face and restore on tap, compact dock with active recipe step/timer/camera/mic/Stop, audio unlock, permission/reconnect/wake handling and older-browser capability guards. Desktop/iPhone/Android behavior preserved.
+- **Kitchen recipe-card scanning:** camera/photo or PDF scan through the LAN Portable vision/OCR pipeline into an editable draft with uncertain-reading flags, temperatures/timings, servings and attribution; full saved-recipe edits; searchable cookbook; favorites, shopping list and imports preserved; no proprietary cards/photos bundled.
+- **Quiet Desk / Meeting Mode:** Quiet suppresses unsolicited speech/sounds and lowers reply volume; Meeting/manual call/optional local loudness hint suppresses all speech while keeping reminders, lab status and suggestions visual; volume slider; previous preferences restored on leaving Desk.
+- **Living companion:** Dining reacts naturally to awareness food/drink/toast events without duplicate props; optional original `orb` face animated by listening/thinking/speaking/sleep states; optional Mid-World Bill/Andy profiles with exact greeting reply and fictional horoscopes; signature greeting, real giggle and robot palette preserved.
+- **Internet/weather:** descriptive User-Agent with project URL fixes Wikipedia 403; 403/429 hints and sources; imperial/US default with mph wind; Pueblo, Colorado on Station/preview; UI internet indicator synced with `/api/tools/config`; outbound lookup only, not LAN exposure.
+- **Verification/docs:** Python 268 passed; all Node suites passed; browser RC3 17 groups, Life Modes 14 groups, Awareness 29 groups passed; real LAN Bryce Q4 chat, Portable voice WAV, Portable Qwen3-VL-8B/Tesseract vision, Pueblo weather and Saturn lookup verified on preview; screenshots in `docs/screenshots/v2.3.0-rc3/`; VoiceStudio research in `docs/VOICE_BENCHMARK_2.3.md` (not integrated: AGPL-3.0 app, CC-BY-NC default weights).
 
 ## New in 2.3.0-rc2 — Smart Awareness & Living Companion Edition
 
@@ -56,7 +65,7 @@ Pocket no longer assumes the Kayock lab. A fresh install gets a generic config, 
 - **Optional voice/vision:** text-only chat works without TTS, STT, vision or internet. Every capability is labeled **ready**, **not configured**, **unavailable**, or **intentionally disabled**. Offline internet mode is intentional. Includes optional local TTS `/speak` adapter and HTTP vision worker wrapper.
 - **Portable installer:** `deploy/install.sh` (Linux), `deploy/install_windows.ps1`, tested Docker/Compose files, `scripts/diagnose.py`, verified certificate setup, env overrides.
 - **Clients:** Android 2.2.0 APK built, signed and emulator-tested: first-run Settings prompt, clearer TLS/timeout/connection errors, generic placeholder URL, no TLS bypass.
-- **Existing lab installs preserved:** [config.lab.example.yaml](config.lab.example.yaml) keeps Station remote-LAN-only policy, configured default model and lab endpoints. Production runs verified 2.2.3; preview `:7476` also serves 2.2.3.
+- **Existing lab installs preserved:** [config.lab.example.yaml](config.lab.example.yaml) keeps Station remote-LAN-only policy, configured default model and lab endpoints. Production runs verified 2.2.3; preview `:7476` serves this 2.3.0-rc3 candidate.
 
 Start here: [Getting Started 2.2](docs/GETTING_STARTED_2.2.md) · [Setup reference](docs/SETUP_2.2.md) · [Compatibility matrix](docs/COMPATIBILITY_MATRIX_2.2.md) · [Troubleshooting 2.2](docs/TROUBLESHOOTING_2.2.md) · [Prompt for Tim's AI](docs/TIM_PROMPT_2.2.md) · [Verification 2.2](docs/VERIFICATION_2.2.md) · [Release notes 2.2.0](docs/RELEASE_NOTES_2.2.0.md) · [Rollback 2.2](docs/ROLLBACK_2.2.md).
 

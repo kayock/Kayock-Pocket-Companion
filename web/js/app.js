@@ -1,5 +1,5 @@
 /**
- * Kayock Pocket Companion v2.3.0-rc2 — Portable Setup Edition
+ * Kayock Pocket Companion v2.3.0-rc3 — Portable Setup Edition
  * Preserves the v1.4.1 PCM/WAV PTT path, voices, faces and active-model warmup.
  */
 (function () {
@@ -62,6 +62,7 @@
       holographic: "fenrir",
       pixel_bot: "data",
       eyes_only: "af_sky",
+      orb: "af_sky",
     },
     voiceByMode: { desktop: "", bedside: "", portable: "", starship: "" },
     adminToken: "",
@@ -72,13 +73,18 @@
     quietHoursStart: 22,
     quietHoursEnd: 7,
     presenceGreetings: true,
-    // v2.3.0-rc2 Smart Awareness (opt-in; default off)
+    // v2.3.0-rc3 Smart Awareness (opt-in; default off)
     awarenessEnabled: false,
     awarenessDeep: true,
     awarenessSpeech: false,
     // LOOI Ultra
     profileId: "default",
     internetLookup: false,
+    autoHideControls: "auto",
+    autoHideSeconds: 9,
+    quietMode: false,
+    meetingMode: false,
+    callHint: false,
     cameraGestures: true,
     faceRecognition: false,
   };
@@ -256,7 +262,7 @@
     emotionEngine.start(face, expressions);
   }
 
-  // v2.3.0-rc2: original face props drawn on the main face canvas.
+  // v2.3.0-rc3: original face props drawn on the main face canvas.
   let propDirector = null;
   let awarenessRuntime = null;
   function triggerFaceProp(id, opts) {
@@ -311,7 +317,7 @@
   let lastSelfTest = null;
   let lastSttHealth = null;
   let lastSttProbe = null;
-  const BUILD = { version: "2.3.0-rc2", sw_expected: "kpc-shell-v2.3.0-rc2" };
+  const BUILD = { version: "2.3.0-rc3", sw_expected: "kpc-shell-v2.3.0-rc3" };
   // Portable setup status: show a welcoming guide when no model is connected yet.
   async function loadSetupBanner() {
     const banner = document.getElementById("setupBanner");
@@ -506,15 +512,23 @@
   }
 
   let soundLibrary = null;
+  let quiet = null;
+  let silk = null;
   let pendingPostSpeechSound = null;
   function playSoundEvent(event, extra) {
     if (!soundLibrary) return Promise.resolve({ ok: false, played: false, reason: "unavailable" });
     const o = Object.assign({ voice: effectiveVoice() }, extra || {});
+    if (quiet && quiet.shouldSuppressSound() && !o.force) {
+      return Promise.resolve({ ok: false, played: false, reason: "quiet_mode" });
+    }
     return soundLibrary.playForEvent(event, o);
   }
   function playSoundForEmotion(emotion, extra) {
     if (!soundLibrary) return Promise.resolve({ ok: false, played: false, reason: "unavailable" });
     const o = Object.assign({ voice: effectiveVoice() }, extra || {});
+    if (quiet && quiet.shouldSuppressSound() && !o.force) {
+      return Promise.resolve({ ok: false, played: false, reason: "quiet_mode" });
+    }
     return soundLibrary.playForEmotion(emotion, o);
   }
   function schedulePostSpeechSound(event, extra) {
@@ -857,7 +871,7 @@
         face.setEmotion("curiosity");
         if (absent > 45000 && Date.now() - lastPresenceGreet > 90000) {
           lastPresenceGreet = Date.now();
-          if (!inQuietHours() && !speech.isSpeaking) {
+          if (!inQuietHours() && !speech.isSpeaking && !(quiet && quiet.shouldSuppressSpeech(true))) {
             const line = greetLine();
             appendTranscript("assistant", line);
             speech.enqueue(line);
@@ -1250,7 +1264,7 @@
           name: settings.deviceLabel || navigator.platform || "browser",
           platform: navigator.platform || "browser",
           capabilities: ["voice", "text", "camera", "screen", "gestures"],
-          meta: { mode: settings.mode, ua: navigator.userAgent.slice(0, 120), v: "2.3.0-rc2" },
+          meta: { mode: settings.mode, ua: navigator.userAgent.slice(0, 120), v: "2.3.0-rc3" },
         }),
       });
     } catch (e) {
@@ -1881,12 +1895,48 @@
     });
   }
 
-  function syncNet() {
+  let toolsConfig = { internet_enabled: false, weather_location: "", weather_units: "imperial" };
+  function updateNetIndicator() {
     online = navigator.onLine;
-    els.netInd.dataset.on = online ? "1" : "0";
+    const serverOn = !!toolsConfig.internet_enabled;
+    const deviceOn = !!settings.internetLookup;
+    const effective = !!(online && serverOn);
+    els.netInd.dataset.on = effective ? "1" : "0";
+    els.netInd.dataset.serverInternet = serverOn ? "1" : "0";
+    els.netInd.dataset.deviceInternet = deviceOn ? "1" : "0";
+    els.netInd.dataset.browserOnline = online ? "1" : "0";
+    els.netInd.title =
+      `Internet lookup: ${effective ? "on" : "off"} — server ${serverOn ? "enabled" : "disabled"}, ` +
+      `device ${deviceOn ? "on" : "off"}, browser ${online ? "online" : "offline"}` +
+      (toolsConfig.weather_location ? ` · Weather: ${toolsConfig.weather_location} (${toolsConfig.weather_units || "imperial"})` : "");
+  }
+  async function refreshToolsConfig() {
+    try {
+      const res = await fetch("/api/tools/config", { headers: headers() });
+      if (!res.ok) return toolsConfig;
+      const d = await res.json();
+      toolsConfig = {
+        internet_enabled: !!d.internet_enabled,
+        weather_location: d.weather_location || "",
+        weather_units: d.weather_units || "imperial",
+      };
+      // Keep device preference synchronized with the real server setting.
+      const want = !!toolsConfig.internet_enabled;
+      if (!!settings.internetLookup !== want) {
+        settings.internetLookup = want;
+        saveSettings(settings);
+      }
+    } catch {}
+    updateNetIndicator();
+    return toolsConfig;
+  }
+  async function syncNet() {
+    online = navigator.onLine;
+    updateNetIndicator();
     if (online) {
       registerDevice();
       setStatus("Reconnected");
+      refreshToolsConfig();
     } else setStatus("Offline");
   }
   window.addEventListener("online", syncNet);
@@ -2031,7 +2081,7 @@
       await refreshSttHealth();
     }
     const lines = [
-      `Version: 2.3.0-rc2`,
+      `Version: 2.3.0-rc3`,
       `SW expected: ${BUILD.sw_expected}`,
       `SW controlled: ${JSON.stringify(KPCVoice.swInterceptionStatus())}`,
       `Last Local STT corr_id: ${(lastSttProbe && lastSttProbe.corr_id) || localStt.lastCorrId || "—"}`,
@@ -2156,6 +2206,7 @@
     if (globalThis.KPC_ULTRA_CHECKINS) return;
     if (!settings.spontaneousEnabled || !online) return;
     if (inQuietHours()) return;
+    if (quiet && quiet.shouldSuppressSpeech(true)) return;
     if (speech.isSpeaking) return;
     if (document.hidden) return;
     const mins = Math.max(2, settings.spontaneousMinutes || 8);
@@ -2307,14 +2358,16 @@
   document.body.dataset.subs = settings.showSubtitles ? "1" : "0";
   setTranscriptOpen(!!settings.showTranscriptDefault);
 
-      if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("/sw.js?v=2.3.0-rc2").then((reg) => {
+  // Capability guard: older browsers may expose the property without a usable
+  // serviceWorker/caches implementation.
+  if (navigator.serviceWorker && typeof navigator.serviceWorker.register === "function") {
+    navigator.serviceWorker.register("/sw.js?v=2.3.0-rc3").then((reg) => {
       reg.update();
     }).catch(() => {});
-    if (!sessionStorage.getItem("kpc.sw.cleared.118")) {
+    if (window.caches && typeof caches.keys === "function" && !sessionStorage.getItem("kpc.sw.cleared.118")) {
       caches.keys().then((keys) =>
         Promise.all(keys.filter((k) => k.startsWith("kpc-shell")).map((k) => caches.delete(k)))
-      );
+      ).catch(() => {});
       sessionStorage.setItem("kpc.sw.cleared.118", "1");
     }
   }
@@ -2331,6 +2384,7 @@
 
   applyMode(settings.mode);
   syncNet();
+  refreshToolsConfig();
   updateBattery();
   requestWakeLock();
   registerDevice();
@@ -2450,7 +2504,7 @@
     cancelSamwiseTalk,
     sendMessage,
     runVoiceControl,
-    version: "2.3.0-rc2",
+    version: "2.3.0-rc3",
     pipe,
     doPrewarm,
     runMicSelfTest,
@@ -2527,7 +2581,55 @@
     },
   };
 
-  // v2.3.0-rc2: opt-in Smart Awareness runtime (idle until the user enables it).
+  // v2.3.0-rc3: Quiet Desk / Meeting mode + Echo Show / Silk auto-hide controls.
+  if (window.KPCQuiet) {
+    try {
+      quiet = window.KPCQuiet.create({ getKPC: () => window.KPC });
+      window.KPC.quiet = quiet;
+      window.KPC.getQuietState = () => quiet.getState();
+      window.KPC.setQuietMode = (on, o) => quiet.setQuiet(on, o);
+      window.KPC.setMeetingMode = (on) => quiet.setMeeting(on);
+      window.KPC.setManualCall = (on) => quiet.setManualCall(on);
+      window.KPC.setQuietVolume = (v) => quiet.setVolume(v);
+      window.KPC.setCallHintEnabled = (on) => quiet.setCallHintEnabled(on);
+      const qb = document.getElementById("quietBtn");
+      if (qb) {
+        qb.addEventListener("click", () => {
+          quiet.setQuiet(!quiet.getState().active);
+          bumpUI();
+        });
+      }
+      quiet.onChange((st) => {
+        const status = document.getElementById("quietStatus");
+        if (status) {
+          status.textContent = !st.active ? "Normal audio" : st.inCall ? "Quiet · call active (visual only)" : "Quiet on — no unsolicited speech";
+        }
+      });
+    } catch (e) {
+      console.warn("Quiet mode failed to start", e);
+    }
+  }
+  if (window.KPCSilk) {
+    try {
+      silk = window.KPCSilk.create({ window, onHide: () => {}, onShow: () => { try { if (typeof updateNetIndicator === "function") updateNetIndicator(); } catch {} } });
+      window.KPC.silk = silk;
+      silk.start();
+      window.addEventListener("kpc-silk-wake", () => {
+        // Sleep/wake and reconnect: refresh status, network, and camera only if allowed.
+        try { refreshModelStatus(); } catch {}
+        try { refreshToolsConfig(); } catch {}
+        try { if (settings.cameraEnabled && typeof restoreCameraAfterMic === "function") restoreCameraAfterMic(); } catch {}
+      });
+      window.addEventListener("kpc-reconnect", () => {
+        try { refreshToolsConfig(); } catch {}
+        try { refreshModelStatus(); } catch {}
+      });
+    } catch (e) {
+      console.warn("Silk support failed to start", e);
+    }
+  }
+
+  // v2.3.0-rc3: opt-in Smart Awareness runtime (idle until the user enables it).
   if (window.KPCAwareness) {
     try {
       awarenessRuntime = window.KPCAwareness.create({ getKPC: () => window.KPC });

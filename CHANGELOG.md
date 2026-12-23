@@ -2,6 +2,26 @@
 
 All notable changes to Kayock Pocket Companion are documented here.
 
+## [2.3.0-rc3] — 2026-12-23 — Echo Show, Kitchen Scan, Quiet Desk & Living Companion (release candidate)
+
+### Added
+- **Echo Show / Silk support:** `web/js/silk.js` + `web/css/silk.css` add Silk/Amazon and small-landscape touch detection, larger type/touch targets/face proportions, configurable auto-hide (`autoHideControls` `auto|on|off`, `autoHideSeconds` 3–60 s default 9), full-screen face with tap-to-restore, compact dock keeping recipe step, named timers, camera/mic indicators and Stop reachable, audio unlock, wake/reconnect handling and capability guards for older browsers.
+- **Recipe-card scanning:** `POST /api/life/recipes/scan` accepts photos and PDFs of privately owned cards; `RECIPE_CARD_PROMPT`, dependency-free `extract_pdf_text`, `parse_recipe_card_text` with temperature/timing extraction and uncertain-reading flags; image-only PDFs return 422. Kitchen UI adds scan capture, editable draft, save to cookbook and full saved-recipe Edit via extended `PATCH /api/life/recipes/{id}`. No HelloFresh proprietary cards/photos bundled.
+- **Quiet Desk / Meeting Mode:** `web/js/quiet-mode.js` (`KPCQuiet`) snapshots/restores voice volume, sound settings, spontaneous/awareness speech and quiet-hours prefs; Quiet suppresses unsolicited speech/sounds and lowers reply volume; Meeting/manual call/optional local RMS call hint suppresses all speech and strips volume; Desk Quiet card with Normal/Quiet/Meeting/In a call, volume slider, hint toggle and visual suggestions; gating through `voice.js`, `mode-engine.js`, `awareness.js` and `app.js`; main-screen Quiet toggle.
+- **Living companion:** Dining reacts to `kpc-awareness-action` food/drink/toast events using existing prop counters without duplicate props; optional original `orb` face (9th theme) animated by listening/thinking/speaking/sleep/idle and audio level with `af_sky` default; optional Mid-World Bill/Andy profiles with deterministic exact greeting reply (“And may you have twice the number, sai.”) and fictional horoscopes; signature greeting/giggle/robot palette preserved.
+- **Internet/weather:** descriptive User-Agent with project URL in `server/tools.py` fixes Wikipedia HTTP 403; 403/429 hints with source links; weather defaults to imperial/US with mph wind via `tools.weather_units` and `/api/tools/config`; app refreshes server config and syncs internet indicator; outbound lookup only, not public LAN exposure.
+- **Tests/docs:** `tests/test_rc3_features.py` (15 tests), `tests/js_rc3_features.test.js` (94 checks), `tests/browser_echo_quiet_scan_23x.test.js` (17 groups incl. older/limited browser), `docs/VOICE_BENCHMARK_2.3.md`, `docs/RELEASE_NOTES_2.3.0-rc3.md`, `docs/PHYSICAL_TEST_CHECKLIST_2.3.0-rc3.md`, `docs/ROLLBACK_2.3.0-rc3.md`, updated licenses/notices/credits/README/product page and screenshots in `docs/screenshots/v2.3.0-rc3/`.
+
+### Changed
+- `web/index.html`, `web/settings.html`, `web/js/app.js`, `web/sw.js` (shell `kpc-shell-v2.3.0-rc3`), `server/config.py`, `server/life_modes.py`, `server/main.py`, `server/personality.py`, `server/tools.py`; version bumped to `2.3.0-rc3` across active web/server/tests/scripts and `/api/health`.
+- Fixed older-browser startup when `navigator.serviceWorker` exists without a usable `register`/`caches` implementation.
+- Fixed duplicate click handlers on Desk Meeting/In a call buttons and kept Dining awareness reaction line visible after render.
+
+### Verification (synthetic + real LAN)
+- Python full suite `268 passed`; all Node suites passed (`js_rc3_features` 94 checks, `js_awareness_23x` 133 checks, `js_life_modes_23x`, etc.); browser `browser_echo_quiet_scan_23x` 17 groups, `browser_life_modes` 14 groups, `browser_awareness_faceprops_23x` 29 groups passed on preview `:7476`.
+- Real LAN checks: Bryce Q4 chat HTTP 200 (`"OK"`, `als-bryce-q4km`, Portable, 6.56 s); Portable voice WAV HTTP 200 98,348 bytes/24 kHz mono in 1.00 s; Portable Qwen3-VL-8B + Tesseract OCR vision HTTP 200 with blurry/uncertain flags (18.86 s); live Pueblo weather 18.3°F overcast 5.2 mph; live Saturn lookup success.
+- Physical Echo Show/device acceptance remains open; production `:7475` untouched on v2.2.3; no reboot or Cardputer flash.
+
 ## [2.3.0-rc2] — 2026-12-23 — Smart Awareness & Living Companion Edition (release candidate)
 
 ### Added

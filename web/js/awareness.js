@@ -10,7 +10,7 @@
 (function (global) {
   "use strict";
 
-  const VERSION = "2.3.0-rc2";
+  const VERSION = "2.3.0-rc3";
   const STORAGE_PANEL_HINT = "kpc.awareness.hint";
 
   function ensureCore() {
@@ -536,13 +536,19 @@
         (k.localStt && (k.localStt.running || k.localStt.recording))
       );
       const speaking = !!(speech.isSpeaking || speech.echoMuted || kState === "speaking" || kState === "listening" || listeningActive);
-      const quiet = inQuietHours(now, s.quietHoursStart != null ? s.quietHoursStart : 22, s.quietHoursEnd != null ? s.quietHoursEnd : 7);
+      const quietHours = inQuietHours(now, s.quietHoursStart != null ? s.quietHoursStart : 22, s.quietHoursEnd != null ? s.quietHoursEnd : 7);
+      const qState = k.getQuietState ? k.getQuietState() : null;
+      const quietMode = !!(qState && qState.active);
+      const inCall = !!(qState && qState.inCall);
+      const quiet = !!quietHours || quietMode || inCall;
       const hour = new Date(now).getHours();
       const propActive = typeof k.facePropActive === "function" ? k.facePropActive() : null;
       return {
         awarenessEnabled: !!s.awarenessEnabled,
         cameraOn: cameraUsable(),
         quietHours: quiet,
+        quietMode,
+        inCall,
         focusMode: !!s.focusMode || activeMode === "desk" || activeMode === "study" || activeMode === "thinking",
         sleep: s.mode === "bedside" || kState === "sleep",
         speaking,

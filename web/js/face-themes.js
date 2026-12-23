@@ -1143,4 +1143,210 @@
       },
     }
   );
+
+  // ----- Glow Orb (v2.3.0-rc3 original optional orb face) -----
+  // Animated from real face states: listening, thinking, speaking, sleep, idle.
+  registerTheme(
+    "orb",
+    {
+      name: "Glow Orb",
+      blurb: "Original glowing energy orb — pulses with real listening, thinking and speaking states.",
+      cardputer: false,
+    },
+    {
+      draw(frame, snap) {
+        const { ctx, w, h, dpr } = frame;
+        const p = snap.params || {};
+        const { cx, cy } = center(frame, snap);
+        const baseR = Math.min(w, h) * 0.25 * (snap.custom.faceScale || 1);
+        const t = snap.time || 0;
+        const state = snap.state || "idle";
+        const level = clamp(snap.audioLevel || 0, 0, 1);
+        const accent = snap.palette.accent || "#6be6dd";
+        const iris = snap.palette.iris || "#5ec8ff";
+        const emo = snap.emotion || "neutral";
+        const reduced = !!snap.reducedMotion;
+        bg(frame, snap, "#040912", "#0d1b2e");
+
+        // State-driven pulse and motion (directly from real face state).
+        let pulse = 1 + Math.sin(t * (reduced ? 0.7 : 1.6)) * 0.025;
+        let tilt = 0;
+        let ringSpeed = 0.35;
+        let hue = accent;
+        if (state === "listening") {
+          pulse = 1.05 + Math.sin(t * (reduced ? 1.2 : 4.2)) * 0.045 + level * 0.12;
+          ringSpeed = 1.6;
+          hue = "#7cf0c3";
+        } else if (state === "thinking") {
+          pulse = 1 + Math.sin(t * 2.2) * 0.03;
+          ringSpeed = 2.4;
+          hue = "#ffcc66";
+        } else if (state === "speaking") {
+          pulse = 1.06 + level * 0.2 + Math.sin(t * 9) * 0.02 * (0.3 + level);
+          ringSpeed = 1.9;
+          hue = "#ffb36b";
+        } else if (state === "sleep") {
+          pulse = 0.94 + Math.sin(t * 0.5) * 0.012;
+          ringSpeed = 0.15;
+          hue = "#6f8cff";
+        } else if (state === "greeting" || state === "wake" || state === "listening") {
+          pulse = 1.05;
+        }
+        if (emo === "sadness" || emo === "boredom") hue = "#7d8fb8";
+        if (emo === "excitement" || emo === "happiness") pulse += 0.025;
+        const R = baseR * pulse;
+
+        // Outer soft aura.
+        const aura = ctx.createRadialGradient(cx, cy, R * 0.2, cx, cy, R * 2.05);
+        aura.addColorStop(0, hue + "55");
+        aura.addColorStop(0.55, iris + "22");
+        aura.addColorStop(1, "rgba(0,0,0,0)");
+        ctx.fillStyle = aura;
+        ctx.beginPath();
+        ctx.arc(cx, cy, R * 2.05, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Rotating orbit rings (thinking spins faster; listening breathes).
+        ctx.save();
+        ctx.translate(cx, cy);
+        for (let i = 0; i < 3; i++) {
+          const rr = R * (1.28 + i * 0.2);
+          ctx.save();
+          ctx.rotate(t * ringSpeed * (i % 2 ? -1 : 1) * (0.5 + i * 0.2) + i * 1.3);
+          ctx.beginPath();
+          const span = state === "thinking" ? Math.PI * 1.35 : state === "listening" ? Math.PI * 1.1 : Math.PI * 0.75;
+          ctx.ellipse(0, 0, rr, rr * (0.74 + 0.05 * i), 0, 0, span);
+          ctx.strokeStyle = i === 0 ? hue : iris;
+          ctx.globalAlpha = state === "sleep" ? 0.25 : 0.45 - i * 0.08;
+          ctx.lineWidth = Math.max(1.4 * dpr, R * 0.025);
+          ctx.lineCap = "round";
+          ctx.stroke();
+          ctx.restore();
+        }
+        ctx.restore();
+
+        // Core sphere with layered glow.
+        const core = ctx.createRadialGradient(cx - R * 0.28, cy - R * 0.3, R * 0.08, cx, cy, R);
+        core.addColorStop(0, "#ffffff");
+        core.addColorStop(0.18, hue);
+        core.addColorStop(0.55, iris);
+        core.addColorStop(0.86, "#0f2a45");
+        core.addColorStop(1, "#06111f");
+        ctx.beginPath();
+        ctx.arc(cx, cy, R, 0, Math.PI * 2);
+        ctx.fillStyle = core;
+        ctx.fill();
+        ctx.strokeStyle = hue;
+        ctx.globalAlpha = 0.7;
+        ctx.lineWidth = Math.max(1.5 * dpr, R * 0.022);
+        ctx.stroke();
+        ctx.globalAlpha = 1;
+
+        // State symbol inside the orb: clear, readable, original.
+        if (state === "listening") {
+          // Expanding sound-wave rings.
+          for (let i = 0; i < 3; i++) {
+            const rr = R * (0.28 + ((t * 0.45 + i * 0.33) % 1) * 0.62);
+            ctx.beginPath();
+            ctx.arc(cx, cy, rr, 0, Math.PI * 2);
+            ctx.strokeStyle = "#061522";
+            ctx.globalAlpha = 0.55 * (1 - (rr / R - 0.28) / 0.7);
+            ctx.lineWidth = Math.max(1.6 * dpr, R * 0.035);
+            ctx.stroke();
+          }
+          ctx.globalAlpha = 1;
+          // center listening dot
+          ctx.beginPath();
+          ctx.arc(cx, cy, R * 0.16, 0, Math.PI * 2);
+          ctx.fillStyle = "#061522";
+          ctx.fill();
+        } else if (state === "thinking") {
+          // Three orbiting thought dots.
+          for (let i = 0; i < 3; i++) {
+            const a = t * (reduced ? 1.2 : 3.2) + (i * Math.PI * 2) / 3;
+            const dx = Math.cos(a) * R * 0.42;
+            const dy = Math.sin(a) * R * 0.42;
+            ctx.beginPath();
+            ctx.arc(cx + dx, cy + dy, R * (0.11 + i * 0.025), 0, Math.PI * 2);
+            ctx.fillStyle = "#1a1206";
+            ctx.globalAlpha = 0.7;
+            ctx.fill();
+          }
+          ctx.globalAlpha = 1;
+        } else if (state === "speaking") {
+          // Audio-reactive bars driven by real speech audio level.
+          const bars = 5;
+          const bw = R * 0.12;
+          const gap = R * 0.07;
+          const total = bars * bw + (bars - 1) * gap;
+          for (let i = 0; i < bars; i++) {
+            const phase = Math.sin(t * 11 + i * 1.7);
+            const amp = 0.16 + level * 0.62 + Math.abs(phase) * 0.16 * (0.25 + level);
+            const bh = Math.min(R * 1.05, R * amp);
+            ctx.fillStyle = "#1a0d04";
+            ctx.globalAlpha = 0.78;
+            const x = cx - total / 2 + i * (bw + gap);
+            ctx.beginPath();
+            const rad = bw / 2;
+            const y = cy - bh / 2;
+            ctx.moveTo(x + rad, y);
+            ctx.arcTo(x + bw, y, x + bw, y + bh, rad);
+            ctx.arcTo(x + bw, y + bh, x, y + bh, rad);
+            ctx.arcTo(x, y + bh, x, y, rad);
+            ctx.arcTo(x, y, x + bw, y, rad);
+            ctx.closePath();
+            ctx.fill();
+          }
+          ctx.globalAlpha = 1;
+        } else if (state === "sleep") {
+          ctx.fillStyle = "rgba(7,14,28,0.7)";
+          ctx.beginPath();
+          ctx.ellipse(cx, cy, R * 0.46, R * 0.11, 0, 0, Math.PI * 2);
+          ctx.fill();
+          if (!reduced) {
+            for (let i = 0; i < 3; i++) {
+              const zt = (t * 0.32 + i * 0.33) % 1;
+              ctx.globalAlpha = 0.5 * (1 - zt);
+              ctx.font = `700 ${Math.round(R * (0.2 + zt * 0.16))}px "Avenir Next","Segoe UI",sans-serif`;
+              ctx.fillStyle = "#b9c8ff";
+              ctx.textAlign = "center";
+              ctx.fillText("z", cx + R * (0.3 + zt * 0.45) + i * 2, cy - R * 0.25 - zt * R * 0.9);
+            }
+            ctx.globalAlpha = 1;
+          }
+        } else {
+          // Idle / greeting / wake / other: calm inner core with tiny sparkle.
+          const inner = ctx.createRadialGradient(cx - R * 0.12, cy - R * 0.14, R * 0.02, cx, cy, R * 0.46);
+          inner.addColorStop(0, "rgba(255,255,255,0.85)");
+          inner.addColorStop(1, "rgba(255,255,255,0)");
+          ctx.fillStyle = inner;
+          ctx.beginPath();
+          ctx.arc(cx, cy, R * 0.46, 0, Math.PI * 2);
+          ctx.fill();
+          if ((p.sparkle || 0) > 0.4) {
+            const tw = 0.55 + 0.45 * Math.abs(Math.sin(t * 2.4));
+            ctx.save();
+            ctx.translate(cx + R * 0.32, cy - R * 0.34);
+            ctx.rotate(t * 0.4);
+            ctx.fillStyle = "#ffffff";
+            ctx.globalAlpha = 0.8 * tw;
+            ctx.beginPath();
+            for (let k = 0; k < 8; k++) {
+              const a = (Math.PI * k) / 4;
+              const rad = k % 2 ? R * 0.035 : R * 0.13;
+              ctx.lineTo(Math.cos(a) * rad, Math.sin(a) * rad);
+            }
+            ctx.closePath();
+            ctx.fill();
+            ctx.restore();
+          }
+        }
+        // Small reflection highlight for depth.
+        ctx.beginPath();
+        ctx.ellipse(cx - R * 0.34, cy - R * 0.38, R * 0.16, R * 0.08, -0.55, 0, Math.PI * 2);
+        ctx.fillStyle = "rgba(255,255,255,0.35)";
+        ctx.fill();
+      },
+    }
+  );
 })(window);
