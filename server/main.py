@@ -1669,6 +1669,13 @@ class GameAnswerIn(BaseModel):
 
 class CheckinIn(BaseModel):
     device_id: str | None = None
+    # Client lifecycle signal: "responded" resets backoff; "dismissed" snoozes 1h.
+    action: str | None = None
+    spontaneous_enabled: bool | None = None
+    spontaneous_minutes: int | None = None
+    quiet_hours_start: int | None = None
+    quiet_hours_end: int | None = None
+    context: dict[str, Any] | None = None
 
 
 def _sse(obj: dict[str, Any]) -> str:
@@ -2594,97 +2601,290 @@ async def cable_note_delete(note_id: str, _: None = Depends(require_chat_auth)) 
 # ---------- vision / camera / screen ----------
 
 
+RECIPE_SCAN_MAX_TOKENS = 512
+RECIPE_SCAN_MAX_PAGES = 6
+
+
 @app.post("/api/life/recipes/scan")
 async def life_recipe_scan(
-    file: UploadFile = File(...),
+    file: UploadFile | None = File(default=None),
+    files: list[UploadFile] = File(default=[]),
     profile_id: str = Form(default="default"),
     attribution: str = Form(default=""),
     _: None = Depends(require_chat_auth),
 ) -> dict[str, Any]:
-    """Scan a privately owned recipe card (photo or PDF) into an editable draft.
+    """Scan a privately owned recipe card (one or more photos / PDFs) into an editable draft.
 
-    Images use the existing LAN Portable vision/OCR worker only (vis.analyze);
-    PDFs use local text extraction. No frame/file is stored and Station never
-    loads an inference model. Uncertain readings are returned for correction.
+    Photos go only to the existing LAN Portable vision/OCR worker via
+    vis.analyze(mode="document"): the worker honors the transcription prompt,
+    uses a bounded long-form output budget, improves OCR (orientation, small
+    print, multi-column crops) and returns both OCR and vision text for
+    reconciliation. PDFs use local text extraction. No frame/file is stored and
+    Station never loads an inference model. Partial readable results stay
+    editable and conflicts/missing readings are flagged for correction.
     """
     c = cfg()
     vcfg = c.get("vision") or {}
     max_bytes = int(vcfg.get("max_image_bytes") or 8 * 1024 * 1024)
-    raw = await file.read(max_bytes + 1)
-    if not raw:
+    uploads: list[UploadFile] = []
+    if file is not None:
+        uploads.append(file)
+    uploads.extend(files or [])
+    if not uploads:
         raise HTTPException(400, {"error": "empty_file", "detail": "Choose a recipe card photo or PDF."})
-    if len(raw) > max_bytes:
-        raise HTTPException(413, {"error": "file_too_large", "detail": f"file exceeds {max_bytes} bytes", "max_image_bytes": max_bytes})
-    fname = (file.filename or "recipe-card").strip()
-    ctype = (file.content_type or "").lower()
-    is_pdf = raw[:5] == b"%PDF-" or ctype == "application/pdf" or fname.lower().endswith(".pdf")
-    is_image = raw[:3] == b"\xff\xd8\xff" or raw[:8] == b"\x89PNG\r\n\x1a\n" or raw[:4] == b"RIFF" or ctype.startswith("image/")
-    source_kind = "pdf" if is_pdf else "image"
-    worker: dict[str, Any] | None = None
-    extracted_text = ""
-    if is_pdf:
-        try:
-            extracted_text = life_modes_mod.extract_pdf_text(raw)
-        except ValueError as e:
-            raise HTTPException(400, {"error": "bad_pdf", "detail": str(e)}) from e
-        if len(extracted_text.strip()) < 20:
-            raise HTTPException(
-                422,
-                {"error": "pdf_no_text", "detail": "This PDF has no selectable text (it may be a photo scan). Upload a photo or image of the card instead.", "frame_retained": False, "station_inference": False},
-            )
-    elif is_image:
-        if not (raw[:3] == b"\xff\xd8\xff" or raw[:8] == b"\x89PNG\r\n\x1a\n" or raw[:4] == b"RIFF"):
-            raise HTTPException(415, {"error": "unsupported_image", "detail": "Use a JPEG, PNG or WebP photo of the card."})
+    if len(uploads) > RECIPE_SCAN_MAX_PAGES:
+        raise HTTPException(400, {"error": "too_many_pages", "detail": f"Choose up to {RECIPE_SCAN_MAX_PAGES} photos or PDF pages at once."})
+    total_cap = max(max_bytes, 24 * 1024 * 1024)
+    raw_pages: list[tuple[int, str, str, bytes, str]] = []
+    total = 0
+    for idx, uf in enumerate(uploads, start=1):
+        fname = (uf.filename or f"recipe-card-{idx}").strip()
+        ctype = (uf.content_type or "").lower()
+        raw = await uf.read(max_bytes + 1)
+        if not raw:
+            raise HTTPException(400, {"error": "empty_file", "detail": f"Page {idx} ({fname}) is empty. Choose a photo or PDF."})
+        if len(raw) > max_bytes:
+            raise HTTPException(413, {"error": "file_too_large", "detail": f"Page {idx} ({fname}) exceeds {max_bytes} bytes.", "max_image_bytes": max_bytes})
+        total += len(raw)
+        if total > total_cap:
+            raise HTTPException(413, {"error": "files_too_large", "detail": "The selected card photos/PDFs exceed the total size limit."})
+        is_pdf = raw[:5] == b"%PDF-" or ctype == "application/pdf" or fname.lower().endswith(".pdf")
+        is_image = raw[:3] == b"\xff\xd8\xff" or raw[:8] == b"\x89PNG\r\n\x1a\n" or raw[:4] == b"RIFF" or ctype.startswith("image/")
+        if is_pdf:
+            raw_pages.append((idx, fname, "pdf", raw, ctype))
+        elif is_image:
+            raw_pages.append((idx, fname, "image", raw, ctype))
+        else:
+            if len(uploads) == 1:
+                raise HTTPException(415, {"error": "unsupported_file", "detail": "Use a JPEG/PNG/WebP photo or a text PDF of your recipe card."})
+            raw_pages.append((idx, fname, "unsupported", raw, ctype))
+
+    page_errors: list[dict[str, Any]] = []
+    pdf_texts: list[str] = []
+    image_pages: list[tuple[int, str, bytes]] = []
+    source_kinds: set[str] = set()
+    for idx, fname, kind, raw, ctype in raw_pages:
+        if kind == "pdf":
+            source_kinds.add("pdf")
+            try:
+                extracted = life_modes_mod.extract_pdf_text(raw)
+            except ValueError as e:
+                if len(uploads) == 1:
+                    raise HTTPException(400, {"error": "bad_pdf", "detail": str(e)}) from e
+                page_errors.append({"page": idx, "file": fname, "error": "bad_pdf", "detail": str(e)})
+                continue
+            if len(extracted.strip()) < 20:
+                if len(uploads) == 1:
+                    raise HTTPException(
+                        422,
+                        {"error": "pdf_no_text", "detail": "This PDF has no selectable text (it may be a photo scan). Upload a photo or image of the card instead.", "frame_retained": False, "station_inference": False},
+                    )
+                page_errors.append({
+                    "page": idx,
+                    "file": fname,
+                    "error": "pdf_no_text",
+                    "detail": "This PDF has no selectable text (it may be a photo scan). Upload a photo/image of that side.",
+                })
+                continue
+            pdf_texts.append(extracted)
+        elif kind == "image":
+            valid_magic = raw[:3] == b"\xff\xd8\xff" or raw[:8] == b"\x89PNG\r\n\x1a\n" or raw[:4] == b"RIFF"
+            if not valid_magic:
+                if len(uploads) == 1:
+                    raise HTTPException(415, {"error": "unsupported_image", "detail": "Use a JPEG, PNG or WebP photo of the card."})
+                page_errors.append({"page": idx, "file": fname, "error": "unsupported_image", "detail": "Use a JPEG, PNG or WebP photo."})
+                continue
+            source_kinds.add("image")
+            image_pages.append((idx, fname, raw))
+        else:
+            if len(uploads) == 1:
+                raise HTTPException(415, {"error": "unsupported_file", "detail": "Use a JPEG/PNG/WebP photo or a text PDF of your recipe card."})
+            page_errors.append({"page": idx, "file": fname, "error": "unsupported_file", "detail": "Use a JPEG/PNG/WebP photo or a text PDF."})
+
+    if not image_pages and not pdf_texts:
+        err = page_errors[0] if page_errors else {"error": "empty_file", "detail": "No usable card file was found."}
+        raise HTTPException(422, {**err, "frame_retained": False, "station_inference": False})
+
+    worker_pages: list[dict[str, Any]] = []
+    vision_parts: list[str] = []
+    ocr_parts: list[str] = []
+    scan_warnings: list[str] = []
+    last_busy = ""
+    last_unavailable = ""
+    for idx, fname, raw in image_pages:
         try:
             res = await vis.analyze(
                 c,
                 raw,
                 question=life_modes_mod.RECIPE_CARD_PROMPT,
-                mode="label",
+                mode="document",
                 context="Privately owned recipe card. Transcribe visible text only; flag unclear readings.",
                 ocr=True,
+                max_tokens=RECIPE_SCAN_MAX_TOKENS,
             )
         except vis.VisionBusy as e:
-            raise HTTPException(429, {"error": "vision_busy", "detail": str(e), "station_inference": False, "frame_retained": False}) from e
+            last_busy = str(e)
+            page_errors.append({"page": idx, "file": fname, "error": "vision_busy", "detail": str(e)})
+            continue
         except vis.VisionUnavailable as e:
-            raise HTTPException(503, {"error": "vision_unavailable", "detail": str(e), "station_inference": False, "frame_retained": False}) from e
-        worker = {
+            last_unavailable = str(e)
+            page_errors.append({"page": idx, "file": fname, "error": "vision_unavailable", "detail": str(e)})
+            continue
+        vm = res.get("ocr_meta") or {}
+        ocr_raw = str(res.get("ocr_text") or "").strip()
+        answer_raw = str(res.get("answer") or res.get("text") or "").strip()
+        worker_pages.append({
+            "page": idx,
+            "file": fname,
+            "mode": res.get("mode") or "document",
             "source": res.get("source"),
             "model": res.get("model") or res.get("vision_model") or "",
             "worker": res.get("worker") or res.get("host") or "portable",
-            "ocr": bool(res.get("ocr_text")),
+            "ocr": bool(ocr_raw),
+            "ocr_layout": vm.get("layout"),
+            "ocr_rotation": vm.get("rotation"),
+            "ocr_psm": vm.get("psm"),
+            "ocr_score": vm.get("score"),
+            "vision_chars": len(answer_raw),
+            "ocr_chars": len(ocr_raw),
+            "truncated": bool(res.get("truncated")),
+            "ocr_only": bool(res.get("ocr_only")),
+            "vision_error": res.get("vision_error") or "",
+            "blurry": bool(res.get("blurry")),
             "total_ms": res.get("total_ms"),
-        }
-        ocr_text = str(res.get("ocr_text") or "").strip()
-        answer_text = str(res.get("answer") or res.get("text") or "").strip()
-        # Prefer OCR for verbatim card text; fall back to the vision answer.
-        extracted_text = ocr_text if len(ocr_text) >= max(20, int(len(answer_text) * 0.6)) else answer_text
-        if len(extracted_text.strip()) < 8:
-            raise HTTPException(
-                422,
-                {"error": "recipe_unreadable", "detail": "No readable recipe text was found. Move closer, steady the camera in good light, and try again.", "frame_retained": False, "station_inference": False},
-            )
+            "tokens_predict": res.get("tokens_predict"),
+            "max_tokens": res.get("max_tokens"),
+        })
+        if answer_raw:
+            vision_parts.append(answer_raw)
+        if ocr_raw:
+            ocr_parts.append(ocr_raw)
+        if not answer_raw and not ocr_raw:
+            page_errors.append({
+                "page": idx,
+                "file": fname,
+                "error": "recipe_unreadable",
+                "detail": "Portable returned no readable text for this page (OCR empty and vision answer empty).",
+            })
+            continue
+        if res.get("truncated"):
+            scan_warnings.append(f"Page {idx}: the AI transcription reached its output limit — check the end of the card for missing lines.")
+        if res.get("ocr_only"):
+            scan_warnings.append(f"Page {idx}: AI transcription was unavailable ({res.get('vision_error') or 'vision error'}); this draft uses OCR text only — review layout and amounts.")
+        elif res.get("vision_error"):
+            scan_warnings.append(f"Page {idx}: vision note: {res.get('vision_error')}.")
         if res.get("blurry"):
-            extracted_text = extracted_text
-    else:
-        raise HTTPException(415, {"error": "unsupported_file", "detail": "Use a JPEG/PNG/WebP photo or a text PDF of your recipe card."})
+            scan_warnings.append(f"Page {idx}: the photo looks blurry or poorly lit — check flagged readings carefully.")
+
+    def _join_parts(parts: list[str]) -> str:
+        cleaned = [p.strip() for p in parts if p and p.strip()]
+        if len(cleaned) <= 1:
+            return cleaned[0] if cleaned else ""
+        return "\n\n".join(f"[[page:{i}]]\n{p}" for i, p in enumerate(cleaned, start=1))
+
+    vision_all = _join_parts(vision_parts)
+    ocr_all = _join_parts(ocr_parts + pdf_texts if image_pages else pdf_texts)
+    source_kind = "mixed" if len(source_kinds) > 1 else next(iter(source_kinds), "pdf")
+    worker_summary: dict[str, Any] | None = None
+    if worker_pages:
+        first = worker_pages[0]
+        total_ms = 0.0
+        for wp in worker_pages:
+            try:
+                total_ms += float(wp.get("total_ms") or 0)
+            except (TypeError, ValueError):
+                pass
+        worker_summary = {
+            "mode": "document",
+            "source": first.get("source"),
+            "model": first.get("model") or "",
+            "worker": first.get("worker") or "portable",
+            "ocr": any(p.get("ocr") for p in worker_pages),
+            "pages": len(worker_pages),
+            "page_details": worker_pages,
+            "total_ms": round(total_ms, 1) if total_ms else None,
+            "truncated": any(p.get("truncated") for p in worker_pages),
+            "ocr_only": any(p.get("ocr_only") for p in worker_pages),
+            "ocr_layout": first.get("ocr_layout"),
+            "ocr_rotation": first.get("ocr_rotation"),
+        }
+
+    if not vision_all and not ocr_all:
+        for pe in page_errors:
+            scan_warnings.append(f"Page {pe.get('page')}: {pe.get('detail') or pe.get('error')}")
+        if last_busy and not worker_pages:
+            raise HTTPException(429, {
+                "error": "vision_busy",
+                "detail": last_busy + " Wait a moment and try again.",
+                "hint": "Portable vision is busy with another job. Try again shortly.",
+                "page_errors": page_errors,
+                "station_inference": False,
+                "frame_retained": False,
+            })
+        if last_unavailable and not worker_pages:
+            raise HTTPException(503, {
+                "error": "vision_unavailable",
+                "detail": last_unavailable,
+                "hint": "Portable vision worker could not be reached. Check that Portable is awake on the LAN, then retry.",
+                "page_errors": page_errors,
+                "station_inference": False,
+                "frame_retained": False,
+            })
+        raise HTTPException(422, {
+            "error": "recipe_unreadable",
+            "detail": "No readable recipe text was found. Move closer, steady the camera in good light, fill more of the frame with the card, and try again.",
+            "hint": "You can also try the other side of the card or upload a text PDF.",
+            "page_errors": page_errors,
+            "frame_retained": False,
+            "station_inference": False,
+        })
+
+    attribution_text = (attribution or "").strip() or "User-provided scanned recipe card"
+    sources_info: dict[str, Any] = {}
     try:
-        parsed = life_modes_mod.parse_recipe_card_text(
-            extracted_text,
-            attribution=(attribution or "").strip() or "User-provided scanned recipe card",
-        )
+        if image_pages:
+            reconciled = life_modes_mod.reconcile_recipe_card_texts(vision_all, ocr_all, attribution=attribution_text)
+            parsed = {"draft": reconciled["draft"], "uncertain": reconciled["uncertain"]}
+            sources_info = reconciled.get("sources") or {}
+            extracted_text = vision_all if sources_info.get("primary") == "vision" else ocr_all
+            if not extracted_text:
+                extracted_text = vision_all or ocr_all
+        else:
+            parsed = life_modes_mod.parse_recipe_card_text(ocr_all, attribution=attribution_text)
+            extracted_text = ocr_all
     except ValueError as e:
-        raise HTTPException(422, {"error": "recipe_parse_failed", "detail": str(e), "frame_retained": False, "station_inference": False, "text_excerpt": extracted_text[:600]}) from e
+        raise HTTPException(422, {
+            "error": "recipe_parse_failed",
+            "detail": str(e),
+            "hint": "Review the card photo or try a closer, brighter photo.",
+            "page_errors": page_errors,
+            "frame_retained": False,
+            "station_inference": False,
+            "text_excerpt": (vision_all or ocr_all)[:600],
+        }) from e
+
     uncertain = list(parsed.get("uncertain") or [])
-    if worker and worker.get("ocr") is False and not uncertain:
+    for msg in scan_warnings:
+        if msg and msg not in uncertain:
+            uncertain.append(msg)
+    for pe in page_errors:
+        msg = f"Page {pe.get('page')}: {pe.get('detail') or pe.get('error')}"
+        if msg not in uncertain:
+            uncertain.append(msg)
+    if worker_summary and worker_summary.get("ocr") is False and not uncertain:
         uncertain.append("OCR text was unavailable; review every field against the card.")
+    if worker_summary and worker_summary.get("ocr_only") and not any("OCR text only" in u for u in uncertain):
+        uncertain.append("Draft uses OCR only — review layout and amounts against the card.")
     return {
         "ok": True,
         "draft": parsed["draft"],
-        "uncertain": uncertain,
+        "uncertain": list(dict.fromkeys(uncertain))[:32],
+        "partial": bool(scan_warnings or page_errors),
+        "page_errors": page_errors,
+        "sources": sources_info,
         "source_kind": source_kind,
         "text_excerpt": extracted_text[:1500],
-        "worker": worker,
+        "worker": worker_summary,
         "lan_only": True,
         "station_inference": False,
         "frame_retained": False,
@@ -3126,29 +3326,250 @@ async def games_get(game_id: str) -> dict[str, Any]:
     return g
 
 
-@app.post("/api/checkin")
-async def checkin(body: CheckinIn | None = None) -> dict[str, Any]:
-    comp = cfg().get("companion") or {}
-    a = int(comp.get("quiet_hours_start") if comp.get("quiet_hours_start") is not None else 22)
-    b = int(comp.get("quiet_hours_end") if comp.get("quiet_hours_end") is not None else 7)
-    hour = int(time.localtime().tm_hour)
-    quiet = (a <= hour < b) if a < b else (a == b and False) if a == b else (hour >= a or hour < b)
-    if quiet:
-        return {"offer": None, "quiet_hours": True, "reason": f"quiet hours {a:02d}:00–{b:02d}:00"}
-    if not comp.get("spontaneous_greetings", True):
-        return {"offer": None, "quiet_hours": False, "reason": "check-ins disabled"}
-    lines = [
+CHECKIN_DEFAULT_MINUTES = 8
+CHECKIN_MIN_MINUTES = 2
+CHECKIN_MAX_MINUTES = 60
+CHECKIN_MAX_BACKOFF_MINUTES = 240
+CHECKIN_SNOOZE_SECONDS = 3600
+CHECKIN_MAX_UNANSWERED = 5
+
+
+def _as_bool(value: Any, default: bool) -> bool:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return bool(value)
+    s = str(value).strip().lower()
+    if s in ("1", "true", "yes", "on"):
+        return True
+    if s in ("0", "false", "no", "off"):
+        return False
+    return default
+
+
+def _checkin_hour(value: Any, default: int) -> int:
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        n = default
+    return max(0, min(24, n))
+
+
+def _checkin_minutes(value: Any, default: int) -> int:
+    try:
+        n = int(value)
+    except (TypeError, ValueError):
+        n = default
+    return max(CHECKIN_MIN_MINUTES, min(CHECKIN_MAX_MINUTES, n))
+
+
+def _checkin_quiet_hour(a: int, b: int, hour: int) -> bool:
+    if a == b:
+        return False
+    return (a <= hour < b) if a < b else (hour >= a or hour < b)
+
+
+def _checkin_context_offers(now: float, ctx: dict[str, Any] | None = None) -> list[str]:
+    """Contextual, varied, low-pressure check-in lines (no repetitive script)."""
+    lt = time.localtime(now)
+    hour = int(lt.tm_hour)
+    weekday = int(lt.tm_wday)
+    weekend = weekday >= 5
+    ctx = ctx if isinstance(ctx, dict) else {}
+    life_mode = str(ctx.get("lifeMode") or "").lower()
+    clock_mode = str(ctx.get("mode") or "").lower()
+    offers: list[str] = []
+    if 5 <= hour < 11:
+        offers += [
+            "Good morning. Want help planning the day, or shall I just keep you company?",
+            "Morning check-in — I'm here if you'd like to talk, or I can stay quiet.",
+            "Starting the day? I can set a reminder or help with a quick task.",
+        ]
+    elif 11 <= hour < 16:
+        offers += [
+            "Afternoon check-in. Want a hand with something, or a quick game together?",
+            "I'm still here. Want to continue where we left off, or just sit a moment?",
+            "Midday pause? I can set a timer or keep you company for a bit.",
+        ]
+    elif 16 <= hour < 22:
+        offers += [
+            "Evening check-in. Want to wind down with a timer, a recipe, or a chat?",
+            "How is your evening going? I'm around if you want company.",
+            "Nice evening for a quiet moment — want to pick up our conversation?",
+        ]
+    else:
+        offers += [
+            "Still up? I can keep you company quietly, or set a reminder for the morning.",
+            "Late-night check-in — say the word if you need anything.",
+        ]
+    if life_mode == "kitchen":
+        offers += [
+            "Kitchen check-in — want a timer or help with the next step?",
+            "Need a hand in the kitchen? I can start a timer or read the next step.",
+        ]
+    elif life_mode == "desk":
+        offers += [
+            "Desk check-in — want a focus timer or a quick status note?",
+            "Taking a desk break? I can start a timer if you'd like.",
+        ]
+    elif life_mode == "bedtime":
+        offers += [
+            "Bedtime check-in — want to dim the mood and wind down?",
+            "Ready to rest? I can set a quiet morning reminder.",
+        ]
+    if clock_mode == "bedside":
+        offers.append("Bedside check-in — I'm here quietly if you need me.")
+    if weekend:
+        offers.append("Weekend check-in — want to play a game, cook something, or just chat?")
+    offers += [
         "Just checking in. I'm still here if you need me.",
         "Quiet moment. Want to play a quick game or look at something together?",
         "I remembered our conversation — say the word if you want to continue.",
     ]
+    return list(dict.fromkeys(offers))
+
+
+@app.post("/api/checkin")
+async def checkin(body: CheckinIn | None = None) -> dict[str, Any]:
+    body = body or CheckinIn()
+    comp = cfg().get("companion") or {}
+    device_id = (body.device_id or "default").strip()[:128] or "default"
+    saved = mem.get_kv(f"client:{device_id}", {}) if device_id != "default" else {}
+    if not isinstance(saved, dict):
+        saved = {}
+    enabled_default = _as_bool(comp.get("spontaneous_greetings", True), True)
+    enabled = _as_bool(body.spontaneous_enabled, _as_bool(saved.get("spontaneousEnabled"), enabled_default))
+    base_minutes = _checkin_minutes(
+        body.spontaneous_minutes if body.spontaneous_minutes is not None else saved.get("spontaneousMinutes", comp.get("spontaneous_minutes")),
+        CHECKIN_DEFAULT_MINUTES,
+    )
+    a = _checkin_hour(
+        body.quiet_hours_start if body.quiet_hours_start is not None else saved.get("quietHoursStart", comp.get("quiet_hours_start")),
+        22,
+    )
+    b = _checkin_hour(
+        body.quiet_hours_end if body.quiet_hours_end is not None else saved.get("quietHoursEnd", comp.get("quiet_hours_end")),
+        7,
+    )
+    now = time.time()
+    hour = int(time.localtime(now).tm_hour)
+    quiet = _checkin_quiet_hour(a, b, hour)
+    state_key = f"checkin:{device_id}"
+    state = mem.get_kv(state_key, {})
+    if not isinstance(state, dict):
+        state = {}
+    action = str(body.action or "").strip().lower()
+    if action in ("responded", "answered", "ack", "activity"):
+        state.update({
+            "unanswered_count": 0,
+            "last_response_at": now,
+            "next_eligible_at": 0,
+            "snooze_until": 0,
+            "updated_at": now,
+        })
+        mem.set_kv(state_key, state)
+        return {
+            "ok": True,
+            "responded": True,
+            "offer": None,
+            "quiet_hours": quiet,
+            "unanswered_count": 0,
+            "backoff_minutes": base_minutes,
+            "dismissible": True,
+        }
+    if action in ("dismissed", "snooze", "not_now"):
+        unanswered = min(CHECKIN_MAX_UNANSWERED, int(state.get("unanswered_count", 0) or 0) + 1)
+        state.update({
+            "unanswered_count": unanswered,
+            "snooze_until": now + CHECKIN_SNOOZE_SECONDS,
+            "last_offer_at": now,
+            "updated_at": now,
+        })
+        mem.set_kv(state_key, state)
+        return {
+            "ok": True,
+            "offer": None,
+            "quiet_hours": quiet,
+            "dismissible": True,
+            "snoozed": True,
+            "next_in_seconds": CHECKIN_SNOOZE_SECONDS,
+            "unanswered_count": unanswered,
+            "backoff_minutes": base_minutes,
+            "reason": "snoozed for 1 hour",
+        }
+    if quiet:
+        return {
+            "offer": None,
+            "quiet_hours": True,
+            "reason": f"quiet hours {a:02d}:00–{b:02d}:00",
+            "quiet_hours_start": a,
+            "quiet_hours_end": b,
+            "dismissible": True,
+        }
+    if not enabled:
+        return {"offer": None, "quiet_hours": False, "reason": "check-ins disabled", "dismissible": True}
+    snooze_until = float(state.get("snooze_until") or 0)
+    next_eligible = float(state.get("next_eligible_at") or 0)
+    if snooze_until > now:
+        wait = max(1, int(round(snooze_until - now)))
+        return {
+            "offer": None,
+            "quiet_hours": False,
+            "reason": "snoozed",
+            "next_in_seconds": wait,
+            "unanswered_count": int(state.get("unanswered_count", 0) or 0),
+            "backoff_minutes": base_minutes,
+            "dismissible": True,
+        }
+    if next_eligible > now:
+        wait = max(1, int(round(next_eligible - now)))
+        return {
+            "offer": None,
+            "quiet_hours": False,
+            "reason": "backoff",
+            "next_in_seconds": wait,
+            "unanswered_count": int(state.get("unanswered_count", 0) or 0),
+            "backoff_minutes": base_minutes,
+            "dismissible": True,
+        }
     import random
 
+    candidates = _checkin_context_offers(now, body.context)
+    last_offer = str(state.get("last_offer") or "")
+    fresh = [line for line in candidates if line != last_offer]
+    offer = random.choice(fresh or candidates)
+    unanswered = min(CHECKIN_MAX_UNANSWERED, int(state.get("unanswered_count", 0) or 0) + 1)
+    # Progressively longer backoff when nobody answers: base, 2x, 4x, 8x, capped 4h.
+    backoff_minutes = min(CHECKIN_MAX_BACKOFF_MINUTES, base_minutes * (2 ** max(0, unanswered - 1)))
+    next_at = now + backoff_minutes * 60
+    checkin_id = secrets.token_hex(4)
+    state.update({
+        "unanswered_count": unanswered,
+        "last_offer_at": now,
+        "last_offer": offer,
+        "last_offer_id": checkin_id,
+        "next_eligible_at": next_at,
+        "snooze_until": 0,
+        "updated_at": now,
+    })
+    mem.set_kv(state_key, state)
     return {
-        "offer": random.choice(lines),
+        "offer": offer,
         "quiet_hours": False,
         "dismissible": True,
-        "id": secrets.token_hex(4),
+        "id": checkin_id,
+        "context": {
+            "part_of_day": "morning" if 5 <= hour < 11 else "afternoon" if 11 <= hour < 16 else "evening" if 16 <= hour < 22 else "night",
+            "life_mode": str((body.context or {}).get("lifeMode") or "")[:40],
+        },
+        "unanswered_count": unanswered,
+        "backoff_minutes": backoff_minutes,
+        "next_in_seconds": int(backoff_minutes * 60),
+        "next_eligible_at": int(next_at),
+        "spontaneous_minutes": base_minutes,
+        "max_backoff_minutes": CHECKIN_MAX_BACKOFF_MINUTES,
     }
 
 
@@ -3203,6 +3624,41 @@ async def manifest():
     return FileResponse(
         WEB_DIR / "manifest.webmanifest", media_type="application/manifest+json"
     )
+
+
+@app.get("/favicon.ico")
+async def favicon():
+    ico = WEB_DIR / "icons" / "favicon.ico"
+    if ico.is_file():
+        return FileResponse(ico, media_type="image/x-icon", headers={"Cache-Control": "public, max-age=86400"})
+    png = WEB_DIR / "icons" / "icon-192.png"
+    if png.is_file():
+        return FileResponse(png, media_type="image/png", headers={"Cache-Control": "public, max-age=86400"})
+    raise HTTPException(404, "favicon not found")
+
+
+@app.get("/pocket-ca.crt")
+async def pocket_ca_cert():
+    """Serve the public LAN CA certificate so devices can install trust properly.
+
+    This is a public certificate, not a private key. TLS validation is never
+    bypassed; devices must install this CA (or a publicly trusted certificate)
+    for HTTPS, service-worker registration and microphone/camera APIs.
+    """
+    candidates = [
+        CERT_DIR / "father-fox-lan-ca.crt",
+        DATA_DIR.parent / "tls" / "father-fox-lan-ca.crt",
+        DATA_DIR / "father-fox-lan-ca.crt",
+    ]
+    for path in candidates:
+        if path.is_file():
+            return FileResponse(
+                path,
+                media_type="application/x-x509-ca-cert",
+                filename="father-fox-lan-ca.crt",
+                headers={"Cache-Control": "no-store"},
+            )
+    raise HTTPException(404, "LAN CA certificate is not available on this server")
 
 
 @app.get("/sw.js")

@@ -14,7 +14,7 @@
 (function (global) {
   "use strict";
 
-  const VERSION = "2.3.0-rc3";
+  const VERSION = "2.3.0-rc4";
 
   const SCENES = {
     food: {

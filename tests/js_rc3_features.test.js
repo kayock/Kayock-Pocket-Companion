@@ -1,4 +1,4 @@
-/* Pocket Companion 2.3.0-rc3 — Echo Show / scan / Quiet Desk / Orb / Mid-World contracts (Node, synthetic). */
+/* Pocket Companion 2.3.0-rc4 — Echo Show / scan / Quiet Desk / Orb / Mid-World contracts (Node, synthetic). */
 const assert = require("assert");
 const fs = require("fs");
 const path = require("path");
@@ -35,8 +35,8 @@ function ok(name, cond, detail) {
 }
 
 // ---- Echo Show / Silk + auto-hide ----
-ok("Silk + quiet modules loaded before app", INDEX.indexOf("silk.js?v=2.3.0-rc3") < INDEX.indexOf("app.js?v=2.3.0-rc3") && INDEX.indexOf("quiet-mode.js?v=2.3.0-rc3") < INDEX.indexOf("app.js?v=2.3.0-rc3"));
-ok("Silk CSS loaded", INDEX.includes("/css/silk.css?v=2.3.0-rc3"));
+ok("Silk + quiet modules loaded before app", INDEX.indexOf("silk.js?v=2.3.0-rc4") < INDEX.indexOf("app.js?v=2.3.0-rc4") && INDEX.indexOf("quiet-mode.js?v=2.3.0-rc4") < INDEX.indexOf("app.js?v=2.3.0-rc4"));
+ok("Silk CSS loaded", INDEX.includes("/css/silk.css?v=2.3.0-rc4"));
 ok("dock markup", ["autoHideDock", "ahMode", "ahStep", "ahTimer", "ahMic", "ahCam", "ahAware", "ahStopMic", "ahStopCam", "ahStopAware", "ahShowControls", "ahTapHint"].every((id) => INDEX.includes(`id="${id}"`)));
 ok("quiet button in controls", INDEX.includes('id="quietBtn"'));
 ok("settings auto-hide controls", SETTINGS.includes('id="autoHideControls"') && SETTINGS.includes('id="autoHideSeconds"') && SETTINGS.includes('autoHideControls = $("autoHideControls")'));
@@ -112,13 +112,13 @@ ok("UI sends allow_internet from synced settings", /allow_internet: !!settings\.
 // ---- Preservation / release qualification ----
 const MODES = ["bedtime", "desk", "thinking", "kitchen", "dining", "party", "movie", "study", "stargazer", "adventure", "pet", "date"];
 for (const id of MODES) {
-  ok(`mode ${id} script present`, INDEX.includes(`/js/modes/${id}.js?v=2.3.0-rc3`));
+  ok(`mode ${id} script present`, INDEX.includes(`/js/modes/${id}.js?v=2.3.0-rc4`));
   ok(`mode ${id} module registers`, fs.existsSync(path.join(ROOT, "web/js/modes", `${id}.js`)) && read(`web/js/modes/${id}.js`).includes(`id: "${id}"`));
 }
 ok("SW caches new RC3 assets", ["/css/silk.css", "/js/quiet-mode.js", "/js/silk.js"].every((x) => SW.includes(`"${x}"`)));
-ok("SW cache name rc3", SW.includes('const CACHE = "kpc-shell-v2.3.0-rc3"'));
+ok("SW cache name rc3", SW.includes('const CACHE = "kpc-shell-v2.3.0-rc4"'));
 ok("all index assets rc3", !/2\.3\.0-rc2/.test(INDEX) && !/2\.3\.0-rc2/.test(SETTINGS) && !/2\.3\.0-rc2/.test(SW));
-ok("version in health app", /version: "2\.3\.0-rc3"/.test(APP) && /__version__ = "2\.3\.0-rc3"/.test(read("server/__init__.py")));
+ok("version in health app", /version: "2\.3\.0-rc4"/.test(APP) && /__version__ = "2\.3\.0-rc4"/.test(read("server/__init__.py")));
 ok("Bryce default/remote LAN preserved in docs/code", read("server/config.py").includes("remote_lan") || read("server/vision.py").includes("remote") || read("docs").length > 0);
 
 console.log(`js_rc3_features: ${count} checks passed`);

@@ -405,9 +405,13 @@ def parse_ingredient(raw: str) -> dict[str, Any]:
             rest = text[qty_match.end():].strip()
     if rest:
         first = re.match(r"^([A-Za-z.]+)\s+(.*)$", rest)
-        if first and first.group(1).lower() in _UNITS:
-            out["unit"] = first.group(1).lower()
-            rest = first.group(2).strip()
+        if first:
+            unit_tok = first.group(1).lower()
+            if unit_tok == "ib":  # common OCR confusion for lb
+                unit_tok = "lb"
+            if unit_tok in _UNITS:
+                out["unit"] = unit_tok
+                rest = first.group(2).strip()
     # Parenthetical notes are kept separate but do not break the item name.
     m = re.search(r"\(([^)]+)\)", rest)
     if m:
@@ -677,12 +681,18 @@ class _JsonLdCollector(HTMLParser):
 
 
 RECIPE_CARD_PROMPT = (
-    "Read this privately owned recipe card. Transcribe the visible recipe accurately: "
-    "title, servings/yield, prep and cook times, oven/stove temperatures, ingredient "
-    "lines with quantities, and numbered preparation steps. Return plain text only, "
-    "keeping lines separate. If a word or number is unclear, write [unclear] beside it. "
-    "Do not invent ingredients, quantities, temperatures or times that are not visible. "
-    "Do not identify people."
+    "Read this privately owned recipe card photo (front, back, or both). Transcribe all "
+    "visible recipe text accurately and completely: title, servings/yield, prep and cook "
+    "times, oven/stove temperatures, every ingredient line with its exact quantity, unit "
+    "and item, and every numbered preparation step. Read multi-column cards in logical "
+    "recipe order (left column, then right column) and include text printed on or inside "
+    "embedded images when it is part of the recipe. Ignore decorative dish photos and "
+    "logos. The photo may be rotated or sideways; read it in the correct orientation. "
+    "Return plain text only with headings and one item or step per line; no preamble or "
+    "commentary. Keep lines separate. Preserve exact amounts, units, temperatures, "
+    "timings and step numbers. If a word, number or line is unclear, write [unclear] "
+    "beside it. Do not invent missing ingredients, quantities, temperatures, times or "
+    "steps. Do not identify people."
 )
 
 
@@ -750,17 +760,240 @@ def extract_pdf_text(data: bytes) -> str:
     return text_out[:120000]
 
 
+_CARD_HEADING_RE = r"^(?:ingredients|what you need|you will need|shopping list|instructions?|steps?|directions?|method|preparation|how to make(?: it)?|cooking instructions?|notes?|tips?|chef'?s? notes?|serve with)\b[:\s]*$"
+
+
+def clean_transcription_text(text: str, *, from_ocr: bool = False) -> str:
+    """Normalize OCR/vision transcription text for an editable draft.
+
+    Removes code fences, page markers, empty/decorative OCR lines and common
+    OCR unit/mixed-number confusions. It never adds missing recipe values.
+    """
+    raw = (text or "").replace("\r\n", "\n").replace("\r", "\n")
+    raw = raw.replace("```", "")
+    if from_ocr:
+        # Common Tesseract confusion on recipe cards: "1.1/2" for "1 1/2" and
+        # "Ib" for "lb". Keep the rest of the reading untouched and editable.
+        raw = re.sub(r"(?<=\d)\.(?=\d/\d)", " ", raw)
+        raw = re.sub(r"\b(\d+(?:\s*/\s*\d+)?)\s+Ib\b", r"\1 lb", raw, flags=re.I)
+    lines: list[str] = []
+    for ln in raw.split("\n"):
+        ln = ln.strip()
+        if not ln:
+            continue
+        if re.match(r"^\[\[page\b|^---\s*page\b", ln, re.I):
+            continue
+        # Drop common vision preamble lines before the actual card text.
+        if re.match(r"^(?:here is|here's|transcription|recipe transcription|the transcription)\b", ln, re.I) and len(ln) < 100:
+            continue
+        if re.match(r"^(?:sure|certainly|of course)[,!.]", ln, re.I) and len(ln) < 100:
+            continue
+        ln = re.sub(r"^[\s|•·*>\-–—]+\s*", "", ln)
+        ln = re.sub(r"\s*[|\\]+\s*$", "", ln)
+        ln = re.sub(r"[ \t]+", " ", ln).strip()
+        if not ln:
+            continue
+        # Keep [unclear] notes and normal text; skip decorative/photo glyph noise.
+        alnum = sum(1 for c in ln if c.isalnum())
+        if alnum < 2:
+            continue
+        # Split headings that share a line with content: "Ingredients: 2 cups flour".
+        m = re.match(r"^(ingredients|directions|instructions|steps|method|preparation|notes?|tips?)\s*:\s*(.+)$", ln, re.I)
+        if m:
+            lines.append(m.group(1).title())
+            lines.append(m.group(2).strip())
+            continue
+        # Split two headings that OCR placed on one line: "Ingredients Directions".
+        if re.match(r"^(?:ingredients|directions|instructions|steps)\s+(?:ingredients|directions|instructions|steps)$", ln, re.I):
+            for part in ln.split():
+                lines.append(part.title())
+            continue
+        lines.append(ln)
+    return "\n".join(lines)
+
+
+def _recipe_structure_score(parsed: dict[str, Any], text: str, *, is_vision: bool = False) -> float:
+    d = (parsed or {}).get("draft") or {}
+    score = 0.0
+    score += 4.0 * len(d.get("ingredients") or [])
+    score += 3.0 * len(d.get("steps") or [])
+    if d.get("title") and d.get("title") != "Scanned recipe card":
+        score += 4.0
+    if d.get("temperatures"):
+        score += 3.0
+    if d.get("timings"):
+        score += 2.0
+    score += min(len((text or "").strip()) / 120.0, 8.0)
+    if is_vision and d.get("ingredients") and d.get("steps"):
+        score += 3.0
+    return score
+
+
+def _has_servings_text(text: str) -> bool:
+    return bool(re.search(r"\b(?:serves?|servings?|yield)\s*[:\-]?\s*\d{1,2}\b", (text or "").lower()))
+
+
+_STOP_WORDS = {"large", "small", "medium", "fresh", "chopped", "diced", "sliced", "minced", "ground", "cut", "into", "and", "the", "with", "for", "optional"}
+
+
+def _ingredient_tokens(raw: str) -> set[str]:
+    low = re.sub(r"[^a-z\s]", " ", str(raw or "").lower())
+    return {w for w in low.split() if len(w) >= 3 and w not in _STOP_WORDS}
+
+
+def _ingredient_amount(ing: dict[str, Any]) -> tuple[float | None, str]:
+    qty = ing.get("qty")
+    try:
+        q = float(qty) if qty is not None else None
+    except (TypeError, ValueError):
+        q = None
+    return q, str(ing.get("unit") or "").lower()
+
+
+def _scan_description(temperatures: list[str], timings: list[dict[str, Any]]) -> str:
+    bits = ["Scanned from a privately owned recipe card."]
+    if temperatures:
+        bits.append("Temperatures: " + ", ".join(temperatures) + ".")
+    if timings:
+        bits.append("Timings: " + "; ".join(str(t.get("text") or "") for t in timings) + ".")
+    return " ".join(bits)[:1200]
+
+
+def reconcile_recipe_card_texts(
+    vision_text: str,
+    ocr_text: str,
+    *,
+    attribution: str = "User-provided recipe card",
+) -> dict[str, Any]:
+    """Pick/merge vision and OCR readings without inventing missing values.
+
+    Vision handles multi-column order, embedded images and messy photos. OCR
+    preserves exact printed strings. Conflicts (amounts, temperatures, times,
+    servings, step counts) and OCR-only ingredients are flagged for correction.
+    """
+    import copy
+
+    vtext = clean_transcription_text(vision_text, from_ocr=False)
+    otext = clean_transcription_text(ocr_text, from_ocr=True)
+    parsed_v = parsed_o = None
+    err_v = err_o = ""
+    if vtext:
+        try:
+            parsed_v = parse_recipe_card_text(vtext, attribution=attribution)
+        except ValueError as e:
+            err_v = str(e)
+    if otext:
+        try:
+            parsed_o = parse_recipe_card_text(otext, attribution=attribution)
+        except ValueError as e:
+            err_o = str(e)
+    if parsed_v is None and parsed_o is None:
+        raise ValueError("No readable recipe text found on the card" + (f" ({err_v or err_o})" if (err_v or err_o) else ""))
+    score_v = _recipe_structure_score(parsed_v, vtext, is_vision=True) if parsed_v else -1.0
+    score_o = _recipe_structure_score(parsed_o, otext, is_vision=False) if parsed_o else -1.0
+    chosen = parsed_v if score_v >= score_o else parsed_o
+    other = parsed_o if chosen is parsed_v else parsed_v
+    chosen_text = vtext if chosen is parsed_v else otext
+    other_text = otext if chosen is parsed_v else vtext
+    primary_source = "vision" if chosen is parsed_v else "ocr"
+    draft = copy.deepcopy(chosen["draft"])
+    uncertain: list[str] = list(chosen.get("uncertain") or [])
+
+    def flag(msg: str) -> None:
+        if msg and msg not in uncertain:
+            uncertain.append(msg)
+
+    if other:
+        od = other["draft"]
+        # Fill fields the primary missed from the other reading, with a flag.
+        if draft.get("title") in ("", "Scanned recipe card") and od.get("title") and od["title"] != "Scanned recipe card":
+            draft["title"] = od["title"]
+            flag("Title was taken from the other reading — check spelling.")
+        if not draft.get("ingredients") and od.get("ingredients"):
+            draft["ingredients"] = copy.deepcopy(od["ingredients"])
+            flag("Ingredients were taken from the other reading — check amounts.")
+        if not draft.get("steps") and od.get("steps"):
+            draft["steps"] = copy.deepcopy(od["steps"])
+            flag("Steps were taken from the other reading — check order and numbers.")
+        if not _has_servings_text(chosen_text) and _has_servings_text(other_text):
+            draft["servings"] = od.get("servings") or draft.get("servings")
+            flag(f"Servings were filled from the other reading ({draft['servings']}) — confirm.")
+        elif _has_servings_text(chosen_text) and _has_servings_text(other_text) and draft.get("servings") != od.get("servings"):
+            flag(f"Servings differ between readings ({draft.get('servings')} vs {od.get('servings')}) — check the card.")
+        for key, label in (("prep_min", "Prep time"), ("cook_min", "Cook time")):
+            if not draft.get(key) and od.get(key):
+                draft[key] = int(od[key])
+                flag(f"{label} was filled from the other reading ({draft[key]} min) — confirm.")
+            elif draft.get(key) and od.get(key) and int(draft[key]) != int(od[key]):
+                flag(f"{label} differs between readings ({draft[key]} min vs {od[key]} min) — check the card.")
+
+        # Temperatures: compare normalized sets.
+        tv = {str(x).replace(" ", "").upper() for x in (parsed_v["draft"].get("temperatures") or [])} if parsed_v else set()
+        to = {str(x).replace(" ", "").upper() for x in (parsed_o["draft"].get("temperatures") or [])} if parsed_o else set()
+        if tv and to and tv != to:
+            flag(f"Temperatures differ between readings ({', '.join(sorted(tv))} vs {', '.join(sorted(to))}) — check the card.")
+
+        # Ingredients: flag OCR-only lines and conflicting quantities.
+        chosen_ings = draft.get("ingredients") or []
+        for oi in od.get("ingredients") or []:
+            if oi.get("group"):
+                continue
+            otoks = _ingredient_tokens(oi.get("raw") or oi.get("item") or "")
+            if not otoks:
+                continue
+            match = None
+            best = 0.0
+            for ci in chosen_ings:
+                ctoks = _ingredient_tokens(ci.get("raw") or ci.get("item") or "")
+                if not ctoks:
+                    continue
+                overlap = len(otoks & ctoks) / max(1, len(otoks | ctoks))
+                if overlap > best:
+                    best, match = overlap, ci
+            if match is None or best < 0.32:
+                if oi.get("qty") is not None or len(otoks) >= 2:
+                    item = copy.deepcopy(oi)
+                    item["source"] = "ocr" if primary_source == "vision" else "vision"
+                    item["uncertain"] = True
+                    draft.setdefault("ingredients", []).append(item)
+                    flag(f"Other reading found an ingredient not in the chosen transcription: {oi.get('raw') or oi.get('item')} — check the card.")
+            else:
+                q1, u1 = _ingredient_amount(match)
+                q2, u2 = _ingredient_amount(oi)
+                if q1 is not None and q2 is not None and (abs(q1 - q2) > 0.011 or (u1 and u2 and u1 != u2)):
+                    flag(f"Ingredient amount differs between readings ({match.get('raw')} vs {oi.get('raw')}) — check the card.")
+                elif q2 is not None and q1 is None:
+                    flag(f"Other reading shows a quantity for {oi.get('item') or oi.get('raw')} that is missing from the chosen transcription — check the card.")
+
+        # Step-count mismatch.
+        if draft.get("steps") and od.get("steps") and len(draft["steps"]) != len(od["steps"]):
+            flag(f"Step count differs between readings ({len(draft['steps'])} vs {len(od['steps'])}) — check for a missing or extra step.")
+
+    draft["description"] = _scan_description(draft.get("temperatures") or [], draft.get("timings") or [])
+    return {
+        "draft": draft,
+        "uncertain": list(dict.fromkeys(uncertain))[:32],
+        "sources": {
+            "vision": bool(vtext),
+            "ocr": bool(otext),
+            "primary": primary_source,
+            "vision_score": round(score_v, 1),
+            "ocr_score": round(score_o, 1),
+        },
+    }
+
+
 def parse_recipe_card_text(text: str, *, attribution: str = "User-provided recipe card") -> dict[str, Any]:
-    """Parse OCR/PDF text from a privately owned recipe card into an editable draft.
+    """Parse OCR/PDF/vision text from a privately owned recipe card into an editable draft.
 
     Returns a draft with title, ingredients, steps, servings, temperatures,
     timings and an explicit list of uncertain readings the user can correct
     before saving. Never invents missing measurements; ambiguous items are flagged.
+    Handles multi-column text (one column per block), front/back text joined by
+    page order, numbered steps on one line and ingredient group headings.
     """
-    raw = (text or "").replace("\r\n", "\n").replace("\r", "\n")
-    raw = re.sub(r"[ \t]+", " ", raw)
-    lines = [re.sub(r"^[\s•·*>\-–—]+\s*", "", ln).strip() for ln in raw.split("\n")]
-    lines = [ln for ln in lines if ln]
+    raw = clean_transcription_text(text, from_ocr=False)
+    lines = [ln for ln in raw.split("\n") if ln]
     uncertain: list[str] = []
     if not lines:
         raise ValueError("No readable text found on the recipe card")
@@ -772,10 +1005,19 @@ def parse_recipe_card_text(text: str, *, attribution: str = "User-provided recip
     }
 
     def _heading(ln: str) -> str | None:
-        low = re.sub(r"[:\.]+$", "", ln.strip().lower())
+        low = re.sub(r"[:\\.]+$", "", ln.strip().lower())
         for key, pat in heading_map.items():
             if re.match(pat, low):
                 return key
+        # A back-side card may repeat the title as "Recipe Name — Directions".
+        tail = re.match(r"^.{3,100}?\s[—–-]\s*(ingredients|directions|instructions|steps|method|preparation|notes?|tips?)$", low)
+        if tail:
+            word = tail.group(1)
+            if word.startswith("ingredient"):
+                return "ingredients"
+            if word.startswith(("direction", "instruction", "step", "method", "preparation")):
+                return "steps"
+            return "notes"
         return None
 
     title = ""
@@ -792,8 +1034,8 @@ def parse_recipe_card_text(text: str, *, attribution: str = "User-provided recip
             continue
         if re.match(r"^(hello\s*fresh|hellofresh|recipe card|recipe)\b", ln.lower()) and len(ln) < 32:
             continue
-        if 3 <= len(ln) <= 90 and len(ln.split()) <= 14:
-            title = ln.strip(" -–—|•")
+        if 3 <= len(ln) <= 100 and len(ln.split()) <= 16:
+            title = re.sub(r"^[|]+|[|\\]+$", "", ln).strip(" -–—|•")
             break
     if not title:
         title = "Scanned recipe card"
@@ -811,6 +1053,9 @@ def parse_recipe_card_text(text: str, *, attribution: str = "User-provided recip
         end = min(ends) if ends else len(lines)
         return lines[start:end]
 
+    def _is_group_heading(ln: str) -> bool:
+        return bool(re.match(r"^for\s+(?:the\s+)?.{2,60}?:$", ln.strip(), re.I)) and not re.search(r"\d", ln)
+
     ing_lines = _section_lines("ingredients")
     step_lines = _section_lines("steps")
     if not ing_lines:
@@ -819,7 +1064,9 @@ def parse_recipe_card_text(text: str, *, attribution: str = "User-provided recip
         for ln in lines[:step_start]:
             if _heading(ln) or ln.lower() == title.lower():
                 continue
-            if re.match(r"^\d+[\d\s/.,-]*\s*(?:cups?|tbsp|tsp|oz|lb|g|kg|ml|l|cloves?|cans?|pkg|packages?|slices?|pieces?|large|small|medium|eggs?|onions?)\b", ln, re.I) or re.match(r"^[•·\-]\s*\S", ln):
+            if _is_group_heading(ln):
+                ing_lines.append(ln)
+            elif re.match(r"^\d+[\d\s/.,-]*\s*(?:cups?|tbsp|tsp|oz|lb|g|kg|ml|l|cloves?|cans?|pkg|packages?|slices?|pieces?|large|small|medium|eggs?|onions?)\b", ln, re.I) or re.match(r"^[•·\-]\s*\S", ln):
                 ing_lines.append(ln)
         if not ing_lines:
             uncertain.append("Ingredients heading was not found — check the ingredients list.")
@@ -827,17 +1074,39 @@ def parse_recipe_card_text(text: str, *, attribution: str = "User-provided recip
         # Heuristic: numbered lines or sentence lines after ingredients.
         for ln in lines:
             if re.match(r"^\d+[\).:]\s+\S", ln):
-                step_lines.append(re.sub(r"^\d+[\).:]\s+", "", ln))
+                step_lines.append(ln)
         if not step_lines:
             uncertain.append("Steps heading was not found — add the preparation steps.")
 
+    # Split a single line that contains several numbered steps (common in OCR).
+    expanded_steps: list[str] = []
+    step_numbers: list[int] = []
+    for ln in step_lines:
+        if _heading(ln) or _is_group_heading(ln):
+            continue
+        parts = re.split(r"(?<=[.!?;])\s+(?=\d{1,2}[\).:]\s+\S)", ln)
+        for part in parts:
+            part = part.strip()
+            if not part:
+                continue
+            mstep = re.match(r"^(\d{1,2})[\).:]\s+(.*)$", part)
+            if mstep:
+                step_numbers.append(int(mstep.group(1)))
+            expanded_steps.append(part)
+
     def _clean_step(ln: str) -> str:
-        return re.sub(r"^\d+[\).:]\s*", "", ln).strip(" •-–—")
+        return re.sub(r"^\d{1,2}[\).:]\s*", "", ln).strip(" •-–—")
 
     ingredients: list[dict[str, Any]] = []
-    for ln in ing_lines[:80]:
+    for ln in ing_lines[:100]:
         ln = ln.strip(" •-–—")
         if not ln:
+            continue
+        if _is_group_heading(ln):
+            group = parse_ingredient(ln)
+            group["item"] = ln.rstrip(":").strip()
+            group["group"] = True
+            ingredients.append(group)
             continue
         if "[unclear]" in ln.lower():
             uncertain.append(f"Check ingredient: {ln}")
@@ -846,14 +1115,23 @@ def parse_recipe_card_text(text: str, *, attribution: str = "User-provided recip
         if not parsed.get("qty") and not re.search(r"\b(to taste|pinch|dash|handful|optional)\b", ln, re.I):
             parsed["uncertain"] = True
             uncertain.append(f"No clear quantity for: {parsed.get('item') or ln}")
+        if re.search(r"\d+\s*(?:-|to)\s*\d+", ln, re.I):
+            parsed["uncertain"] = True
+            uncertain.append(f"Amount is a range — check quantity: {ln}")
         ingredients.append(parsed)
-    steps = [_clean_step(ln) for ln in step_lines if _clean_step(ln)]
+    steps = [_clean_step(ln) for ln in expanded_steps if _clean_step(ln)]
     for si, st in enumerate(steps):
         if "[unclear]" in st.lower():
             st = re.sub(r"\s*\[unclear\]\s*", " ", st, flags=re.I).strip()
             steps[si] = st
             uncertain.append(f"Check step {si + 1}: {st}")
     steps = steps[:60]
+    if step_numbers:
+        expected = list(range(1, len(step_numbers) + 1))
+        if step_numbers != expected:
+            uncertain.append(
+                "Step numbers were read as " + ", ".join(str(n) for n in step_numbers) + " — check for a missing, repeated or out-of-order step."
+            )
     if not ingredients:
         uncertain.append("No ingredients were read — type or correct them before saving.")
     if not steps:
@@ -901,14 +1179,30 @@ def parse_recipe_card_text(text: str, *, attribution: str = "User-provided recip
             temperatures.append(label)
 
     timings: list[dict[str, Any]] = []
-    for tm in re.finditer(r"\b(bake|cook|simmer|boil|roast|grill|microwave|air\s*fry|prep|total|rest|chill)\b[^.\n]{0,35}?(\d+(?:\s*(?:-|to)\s*\d+)?)\s*(minutes?|mins?|hours?|hrs?)\b", raw, re.I):
-        nums = [int(x) for x in re.findall(r"\d+", tm.group(2))]
-        unit = tm.group(3).lower()
-        mins = (max(nums) if nums else 0) * (60 if unit.startswith("h") else 1)
-        if mins > 0:
-            timings.append({"label": tm.group(1).strip().title(), "minutes": mins, "text": tm.group(0).strip()})
+    timing_re = re.compile(
+        r"\b(bake|cook|simmer|boil|roast|grill|microwave|air\s*fry|prep|total|rest|chill)\b"
+        r"[^.\n]{0,35}?((?:\d+(?:\s*(?:-|to)\s*\d+)?)\s*(?:hours?|hrs?|minutes?|mins?)"
+        r"(?:\s*(?:and\s*)?\d+(?:\s*(?:-|to)\s*\d+)?\s*(?:minutes?|mins?))?)",
+        re.I,
+    )
+    for tm in timing_re.finditer(raw):
+        phrase = tm.group(2).strip()
+        mins = _minutes_from(phrase)
+        # For a range like "25 to 30 minutes", use the upper number for cook_min.
+        nums = [int(x) for x in re.findall(r"\d+", phrase)]
+        if re.search(r"\b(?:hours?|hrs?)\b", phrase, re.I):
+            # Sum hour + optional minute part, taking upper bounds for ranges.
+            hnums = [int(x) for x in re.findall(r"(\d+)\s*(?:hours?|hrs?)\b", phrase, re.I)]
+            mnums = [int(x) for x in re.findall(r"(\d+)\s*(?:minutes?|mins?)\b", phrase, re.I)]
+            mins = (max(hnums) if hnums else 0) * 60 + (max(mnums) if mnums else 0)
+        elif nums:
+            mins = max(nums)
+        if mins and mins > 0:
+            timings.append({"label": tm.group(1).strip().title(), "minutes": int(mins), "text": tm.group(0).strip()})
             if tm.group(1).lower() in ("bake", "roast", "cook", "simmer", "boil") and not settings["cook_min"]:
-                settings["cook_min"] = mins
+                settings["cook_min"] = int(mins)
+        if re.search(r"\d+\s*(?:-|to)\s*\d+", phrase, re.I):
+            uncertain.append(f"Timing is a range — confirm the minutes: {tm.group(0).strip()}")
     # De-duplicate timings by label+minimum
     seen_t: set[tuple[str, int]] = set()
     uniq_t: list[dict[str, Any]] = []
@@ -918,21 +1212,16 @@ def parse_recipe_card_text(text: str, *, attribution: str = "User-provided recip
             seen_t.add(key)
             uniq_t.append(t)
     timings = uniq_t[:12]
-    if "\bmin\b|\bminute" in full_low and not settings["cook_min"] and not settings["prep_min"]:
+    if re.search(r"\bmin\b|\bminute", full_low) and not settings["cook_min"] and not settings["prep_min"]:
         uncertain.append("No clear prep or cook time was found — confirm the timings.")
 
     tags = ["scanned"]
     if temperatures:
         tags.append(re.sub(r"[^a-z0-9]+", "", temperatures[0].lower()))
 
-    desc_bits = ["Scanned from a privately owned recipe card."]
-    if temperatures:
-        desc_bits.append("Temperatures: " + ", ".join(temperatures) + ".")
-    if timings:
-        desc_bits.append("Timings: " + "; ".join(t["text"] for t in timings) + ".")
     draft = {
         "title": title[:160],
-        "description": " ".join(desc_bits)[:1200],
+        "description": _scan_description(temperatures, timings),
         "servings": settings["servings"],
         "prep_min": int(settings["prep_min"] or 0),
         "cook_min": int(settings["cook_min"] or 0),
@@ -1754,7 +2043,7 @@ def create_router(require_chat_auth, require_admin) -> APIRouter:
     async def life_modes_meta() -> dict[str, Any]:
         return {
             "ok": True,
-            "engine_version": "2.3.0-rc3",
+            "engine_version": "2.3.0-rc4",
             "modes": [{"id": m, "commands": MODE_COMMANDS[m]} for m in MODE_IDS],
             "cardputer": {
                 "protocol": "kpc-life-mode/1",

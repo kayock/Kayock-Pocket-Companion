@@ -1,5 +1,5 @@
 /**
- * Pocket Companion 2.3.0-rc3 — Quiet Desk / Meeting mode + optional local call hint.
+ * Pocket Companion 2.3.0-rc4 — Quiet Desk / Meeting mode + optional local call hint.
  *
  * Quiet mode suppresses unsolicited speech, automatic palette sounds and
  * interruptions, lowers voice volume, and shows information visually. It
@@ -11,7 +11,7 @@
  */
 (function (global) {
   "use strict";
-  const VERSION = "2.3.0-rc3";
+  const VERSION = "2.3.0-rc4";
 
   function classifyCallHint(samples, now) {
     // samples: [{t, rms}], rms normalized 0..1. Speech-like sustained level

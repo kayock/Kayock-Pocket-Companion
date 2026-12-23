@@ -1,5 +1,5 @@
 /**
- * Kayock Pocket Companion v2.3.0-rc3 — Portable Setup Edition
+ * Kayock Pocket Companion v2.3.0-rc4 — Portable Setup Edition
  * Preserves the v1.4.1 PCM/WAV PTT path, voices, faces and active-model warmup.
  */
 (function () {
@@ -73,7 +73,7 @@
     quietHoursStart: 22,
     quietHoursEnd: 7,
     presenceGreetings: true,
-    // v2.3.0-rc3 Smart Awareness (opt-in; default off)
+    // v2.3.0-rc4 Smart Awareness (opt-in; default off)
     awarenessEnabled: false,
     awarenessDeep: true,
     awarenessSpeech: false,
@@ -262,7 +262,7 @@
     emotionEngine.start(face, expressions);
   }
 
-  // v2.3.0-rc3: original face props drawn on the main face canvas.
+  // v2.3.0-rc4: original face props drawn on the main face canvas.
   let propDirector = null;
   let awarenessRuntime = null;
   function triggerFaceProp(id, opts) {
@@ -317,7 +317,7 @@
   let lastSelfTest = null;
   let lastSttHealth = null;
   let lastSttProbe = null;
-  const BUILD = { version: "2.3.0-rc3", sw_expected: "kpc-shell-v2.3.0-rc3" };
+  const BUILD = { version: "2.3.0-rc4", sw_expected: "kpc-shell-v2.3.0-rc4" };
   // Portable setup status: show a welcoming guide when no model is connected yet.
   async function loadSetupBanner() {
     const banner = document.getElementById("setupBanner");
@@ -1264,7 +1264,7 @@
           name: settings.deviceLabel || navigator.platform || "browser",
           platform: navigator.platform || "browser",
           capabilities: ["voice", "text", "camera", "screen", "gestures"],
-          meta: { mode: settings.mode, ua: navigator.userAgent.slice(0, 120), v: "2.3.0-rc3" },
+          meta: { mode: settings.mode, ua: navigator.userAgent.slice(0, 120), v: "2.3.0-rc4" },
         }),
       });
     } catch (e) {
@@ -1434,6 +1434,7 @@
     pendingPostSpeechSound = null;
     pttTrace({ kind: "chat_handoff", event: "send" });
     bumpUI();
+    try { window.dispatchEvent(new CustomEvent("kpc-user-activity", { detail: { source: "chat" } })); } catch {}
     appendTranscript("user", text);
     els.textInput.value = "";
     face.setState("thinking");
@@ -2081,7 +2082,7 @@
       await refreshSttHealth();
     }
     const lines = [
-      `Version: 2.3.0-rc3`,
+      `Version: 2.3.0-rc4`,
       `SW expected: ${BUILD.sw_expected}`,
       `SW controlled: ${JSON.stringify(KPCVoice.swInterceptionStatus())}`,
       `Last Local STT corr_id: ${(lastSttProbe && lastSttProbe.corr_id) || localStt.lastCorrId || "—"}`,
@@ -2232,23 +2233,66 @@
     if (Math.random() < 0.55) speech.enqueue(line);
   }, 60000);
 
-  // Swipe gestures
+  // Swipe-to-chat gesture arbitration: only a deliberate swipe that starts on
+  // the face itself may open/close the transcript. Touches in the footer,
+  // drawers, recipes, mode panels, toasts, games or other controls never reach
+  // this gesture path, so scrolling and tapping stay safe everywhere else.
+  const SWIPE_BLOCK_SELECTOR = [
+    "button", "a", "input", "select", "textarea", "label", "summary",
+    "[role='button']", "[contenteditable='true']",
+    ".chrome", "#controls", "#transcriptPanel", "#micDiag", "#autoHideDock",
+    ".ultra-drawer", ".ultra-toasts", ".ultra-toast", ".ultra-hf-bar",
+    ".ultra-standby", ".ultra-game-overlay", ".arcade-overlay",
+    ".life-mode-panel", ".lm-panel", ".lm-launcher", ".lm-fab",
+    ".lm-corner-btn", ".lm-return-chip", ".lm-toast", "#samwiseTalkReview",
+    "#camera", "[data-no-swipe='1']",
+  ].join(", ");
+  function canStartFaceSwipe(target) {
+    if (!target || !target.closest) return false;
+    try {
+      if (target.closest(SWIPE_BLOCK_SELECTOR)) return false;
+    } catch {}
+    return target === els.stage || target.id === "face" || !!target.closest("#face");
+  }
   let touchStartY = 0;
   let touchStartX = 0;
+  let touchActive = false;
+  let touchMoved = false;
   els.stage.addEventListener(
     "touchstart",
     (e) => {
-      touchStartY = e.changedTouches[0].clientY;
-      touchStartX = e.changedTouches[0].clientX;
+      if (!canStartFaceSwipe(e.target) || (e.touches && e.touches.length !== 1)) {
+        touchActive = false;
+        return;
+      }
+      const t = e.changedTouches[0];
+      touchStartY = t.clientY;
+      touchStartX = t.clientX;
+      touchActive = true;
+      touchMoved = false;
       bumpUI();
+    },
+    { passive: true }
+  );
+  els.stage.addEventListener(
+    "touchmove",
+    (e) => {
+      if (!touchActive) return;
+      const t = e.touches && e.touches[0];
+      if (!t) return;
+      if (Math.abs(t.clientY - touchStartY) > 12 || Math.abs(t.clientX - touchStartX) > 12) touchMoved = true;
     },
     { passive: true }
   );
   els.stage.addEventListener(
     "touchend",
     (e) => {
-      const dy = e.changedTouches[0].clientY - touchStartY;
-      const dx = e.changedTouches[0].clientX - touchStartX;
+      if (!touchActive) return;
+      touchActive = false;
+      if (!canStartFaceSwipe(e.target)) return;
+      const t = e.changedTouches[0];
+      const dy = t.clientY - touchStartY;
+      const dx = t.clientX - touchStartX;
       const landscape = window.matchMedia("(orientation: landscape)").matches;
       if (landscape && Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy)) {
         setTranscriptOpen(dx < 0);
@@ -2258,6 +2302,7 @@
     },
     { passive: true }
   );
+  els.stage.addEventListener("touchcancel", () => { touchActive = false; }, { passive: true });
 
   els.transcriptToggle.addEventListener("click", () => {
     setTranscriptOpen(document.body.dataset.transcript !== "1");
@@ -2345,12 +2390,48 @@
   });
 
   els.stage.addEventListener("pointerdown", (e) => {
-    if (e.target.closest(".chrome") || e.target.closest(".transcript-panel") || e.target.closest("#micDiag"))
-      return;
+    if (!e.target || !e.target.closest) return;
+    if (!canStartFaceSwipe(e.target)) return;
     const rect = els.stage.getBoundingClientRect();
     face.poke((e.clientX - rect.left) / rect.width, (e.clientY - rect.top) / rect.height);
     bumpUI();
   });
+
+  // Keep floating controls (Modes FAB, subtitle, hands-free bar) clear of the
+  // real footer height across orientation, font scaling and responsive wraps.
+  let chromeLayoutRaf = 0;
+  function syncChromeLayout() {
+    chromeLayoutRaf = 0;
+    const controls = document.getElementById("controls");
+    if (!controls) return;
+    const rect = controls.getBoundingClientRect();
+    const space = Math.max(0, Math.ceil(window.innerHeight - rect.top + 8));
+    document.documentElement.style.setProperty("--controls-space", space + "px");
+  }
+  function queueChromeLayout() {
+    if (chromeLayoutRaf) return;
+    const raf = window.requestAnimationFrame || ((fn) => setTimeout(fn, 16));
+    chromeLayoutRaf = raf(syncChromeLayout) || 1;
+  }
+  window.addEventListener("resize", queueChromeLayout, { passive: true });
+  window.addEventListener("orientationchange", queueChromeLayout, { passive: true });
+  try {
+    if (window.visualViewport && window.visualViewport.addEventListener) {
+      window.visualViewport.addEventListener("resize", queueChromeLayout, { passive: true });
+    }
+  } catch {}
+  try {
+    const controlsEl = document.getElementById("controls");
+    if (controlsEl && window.ResizeObserver) {
+      new ResizeObserver(queueChromeLayout).observe(controlsEl);
+    }
+  } catch {}
+  if (document.fonts && document.fonts.ready) {
+    document.fonts.ready.then(queueChromeLayout).catch(() => {});
+  }
+  syncChromeLayout();
+  setTimeout(syncChromeLayout, 250);
+  setTimeout(syncChromeLayout, 1200);
   ["pointermove", "keydown"].forEach((ev) =>
     window.addEventListener(ev, bumpUI, { passive: true })
   );
@@ -2361,7 +2442,7 @@
   // Capability guard: older browsers may expose the property without a usable
   // serviceWorker/caches implementation.
   if (navigator.serviceWorker && typeof navigator.serviceWorker.register === "function") {
-    navigator.serviceWorker.register("/sw.js?v=2.3.0-rc3").then((reg) => {
+    navigator.serviceWorker.register("/sw.js?v=2.3.0-rc4").then((reg) => {
       reg.update();
     }).catch(() => {});
     if (window.caches && typeof caches.keys === "function" && !sessionStorage.getItem("kpc.sw.cleared.118")) {
@@ -2504,7 +2585,7 @@
     cancelSamwiseTalk,
     sendMessage,
     runVoiceControl,
-    version: "2.3.0-rc3",
+    version: "2.3.0-rc4",
     pipe,
     doPrewarm,
     runMicSelfTest,
@@ -2581,7 +2662,7 @@
     },
   };
 
-  // v2.3.0-rc3: Quiet Desk / Meeting mode + Echo Show / Silk auto-hide controls.
+  // v2.3.0-rc4: Quiet Desk / Meeting mode + Echo Show / Silk auto-hide controls.
   if (window.KPCQuiet) {
     try {
       quiet = window.KPCQuiet.create({ getKPC: () => window.KPC });
@@ -2629,7 +2710,7 @@
     }
   }
 
-  // v2.3.0-rc3: opt-in Smart Awareness runtime (idle until the user enables it).
+  // v2.3.0-rc4: opt-in Smart Awareness runtime (idle until the user enables it).
   if (window.KPCAwareness) {
     try {
       awarenessRuntime = window.KPCAwareness.create({ getKPC: () => window.KPC });

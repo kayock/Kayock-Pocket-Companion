@@ -1,4 +1,4 @@
-/* Pocket Companion 2.3.0-rc3 — Echo Show / Silk, auto-hide, recipe scan,
+/* Pocket Companion 2.3.0-rc4 — Echo Show / Silk, auto-hide, recipe scan,
  * Quiet Desk / Meeting, Orb face, Dining awareness and older-browser smoke.
  *
  * Synthetic Chromium/Playwright test (fake media devices). Run against preview:
@@ -21,7 +21,7 @@ function loadPlaywright() {
 }
 const { chromium } = loadPlaywright();
 const BASE = process.env.KPC_BASE_URL || "https://127.0.0.1:7476";
-const SHOT_DIR = path.join(__dirname, "..", "docs", "screenshots", "v2.3.0-rc3");
+const SHOT_DIR = path.join(__dirname, "..", "docs", "screenshots", "v2.3.0-rc4");
 fs.mkdirSync(SHOT_DIR, { recursive: true });
 
 const results = [];

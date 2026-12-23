@@ -1,4 +1,4 @@
-"""Pocket Companion 2.3.0-rc3 — Life Modes backend, recipes and static contracts.
+"""Pocket Companion 2.3.0-rc4 — Life Modes backend, recipes and static contracts.
 
 Synthetic tests: local SQLite temp database, mocked URL fetcher, local files.
 No network access and no physical hardware are required.
@@ -44,7 +44,7 @@ def test_modes_metadata_lists_all_twelve_and_cardputer_protocol():
     assert r.status_code == 200
     body = r.json()
     assert body["ok"] is True
-    assert body["engine_version"] == "2.3.0-rc3"
+    assert body["engine_version"] == "2.3.0-rc4"
     ids = [m["id"] for m in body["modes"]]
     assert ids == list(ALL_MODES)
     for m in body["modes"]:
@@ -348,8 +348,8 @@ def test_ingredient_parser_handles_fractions_and_units():
 def test_shell_includes_all_life_mode_assets_and_files_exist():
     sw = (WEB / "sw.js").read_text(encoding="utf-8")
     index = (WEB / "index.html").read_text(encoding="utf-8")
-    assert 'CACHE = "kpc-shell-v2.3.0-rc3"' in sw
-    assert "2.3.0-rc3" in index
+    assert 'CACHE = "kpc-shell-v2.3.0-rc4"' in sw
+    assert "2.3.0-rc4" in index
     for mode in ALL_MODES:
         js = WEB / "js" / "modes" / f"{mode}.js"
         css = WEB / "css" / "modes" / f"{mode}.css"
@@ -357,7 +357,7 @@ def test_shell_includes_all_life_mode_assets_and_files_exist():
         assert css.exists() and css.stat().st_size > 200, f"missing/empty {css.name}"
         assert f"/js/modes/{mode}.js" in sw
         assert f"/css/modes/{mode}.css" in sw
-        assert f"/js/modes/{mode}.js?v=2.3.0-rc3" in index
+        assert f"/js/modes/{mode}.js?v=2.3.0-rc4" in index
     assert "/js/mode-engine.js" in sw and "/css/life-modes.css" in sw
     assert "/assets/astronomy/bright_stars.json" in sw
 

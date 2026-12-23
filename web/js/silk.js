@@ -1,5 +1,5 @@
 /**
- * Pocket Companion 2.3.0-rc3 — Echo Show / Silk and small-landscape support.
+ * Pocket Companion 2.3.0-rc4 — Echo Show / Silk and small-landscape support.
  *
  * Adds capability detection, comfortable large touch UI, configurable
  * auto-hide chrome, a compact always-available dock (recipe step, timers,
@@ -9,7 +9,7 @@
  */
 (function (global) {
   "use strict";
-  const VERSION = "2.3.0-rc3";
+  const VERSION = "2.3.0-rc4";
 
   function detectEnvironment(win) {
     win = win || global;
@@ -54,7 +54,7 @@
     opts = opts || {};
     const win = opts.window || global;
     const doc = win.document;
-    const env = detectEnvironment(win);
+    let env = detectEnvironment(win);
     const getK = () => (win.KPC || null);
     const getSettings = () => {
       const k = getK();
@@ -307,7 +307,7 @@
       root.dataset.smallLandscape = env.effectiveSmallLandscape ? "1" : "0";
       doc.body.classList.toggle("silk-ui", env.silk);
       doc.body.classList.toggle("small-landscape", env.effectiveSmallLandscape);
-      if (env.effectiveSmallLandscape) doc.body.classList.add("compact-landscape");
+      doc.body.classList.toggle("compact-landscape", env.effectiveSmallLandscape);
       // Touch gestures unlock audio once and keep controls awake.
       const fromDock = (ev) => !!(ev && ev.target && typeof ev.target.closest === "function" && ev.target.closest("#autoHideDock"));
       const onGesture = (ev) => {
@@ -331,13 +331,23 @@
       bind(doc, "mousemove", (ev) => { if (!fromDock(ev)) activity(); }, { passive: true });
       // Do not accidentally restore controls when the dock's own buttons are tapped:
       // dock buttons stopPropagation above; this capture listener only tracks activity.
-      bind(win, "resize", () => {
-        const e = detectEnvironment(win);
-        doc.documentElement.dataset.smallLandscape = e.effectiveSmallLandscape ? "1" : "0";
-        doc.body.classList.toggle("small-landscape", e.effectiveSmallLandscape);
-        doc.body.classList.toggle("compact-landscape", e.effectiveSmallLandscape);
-        schedule();
-      });
+      // Rotation and viewport changes recompute layout + auto-hide immediately,
+      // without a reload. Mode, timers and conversation state are untouched.
+      let refreshQueued = false;
+      const queueRefresh = () => {
+        if (refreshQueued) return;
+        refreshQueued = true;
+        const run = () => { refreshQueued = false; refresh(); };
+        try { win.requestAnimationFrame(run); } catch { setTimeout(run, 16); }
+      };
+      bind(win, "resize", queueRefresh);
+      bind(win, "orientationchange", queueRefresh);
+      try {
+        if (win.visualViewport && win.visualViewport.addEventListener) bind(win.visualViewport, "resize", queueRefresh);
+      } catch {}
+      try {
+        if (win.screen && win.screen.orientation && win.screen.orientation.addEventListener) bind(win.screen.orientation, "change", queueRefresh);
+      } catch {}
       bind(doc, "visibilitychange", () => {
         if (doc.visibilityState === "hidden") {
           clearTimeout(timer); timer = null;
@@ -376,16 +386,24 @@
     }
 
     function refresh() {
-      const e = detectEnvironment(win);
+      env = detectEnvironment(win);
       if (doc && doc.body) {
-        doc.body.classList.toggle("silk-ui", e.silk);
-        doc.body.classList.toggle("small-landscape", e.effectiveSmallLandscape);
-        doc.body.classList.toggle("compact-landscape", e.effectiveSmallLandscape);
-        doc.documentElement.dataset.silk = e.silk ? "1" : "0";
-        doc.documentElement.dataset.smallLandscape = e.effectiveSmallLandscape ? "1" : "0";
+        doc.body.classList.toggle("silk-ui", env.silk);
+        doc.body.classList.toggle("small-landscape", env.effectiveSmallLandscape);
+        doc.body.classList.toggle("compact-landscape", env.effectiveSmallLandscape);
+        doc.documentElement.dataset.silk = env.silk ? "1" : "0";
+        doc.documentElement.dataset.touch = env.touch ? "1" : "0";
+        doc.documentElement.dataset.smallLandscape = env.effectiveSmallLandscape ? "1" : "0";
       }
-      if (effectiveMode() === "off" && hidden) setHidden(false);
-      else schedule();
+      // Preserve hidden state when auto-hide still applies; show controls and
+      // cancel the timer when the new orientation/mode no longer auto-hides.
+      if (effectiveMode() === "off") {
+        if (hidden) setHidden(false);
+      } else if (hidden) {
+        updateDock();
+      } else {
+        schedule();
+      }
       return getState();
     }
 

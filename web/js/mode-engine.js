@@ -13,7 +13,7 @@
 (function (global) {
   "use strict";
 
-  const VERSION = "2.3.0-rc3";
+  const VERSION = "2.3.0-rc4";
   const STORAGE_PREFS = "kpc.lifeModes.prefs";
   const STORAGE_STATE_PREFIX = "kpc.lifeModes.state";
   const MODE_ORDER = [
@@ -264,9 +264,14 @@
             const ct = res.headers.get("content-type") || "";
             const body = ct.includes("application/json") ? await res.json().catch(() => null) : await res.text().catch(() => "");
             if (!res.ok) {
-              const d = body && typeof body === "object" ? body.detail || body.error || JSON.stringify(body) : body;
-              const err = new Error(typeof d === "string" ? d : JSON.stringify(d));
+              const d = body && typeof body === "object" ? (body.detail != null ? body.detail : (body.error != null ? body.error : body)) : body;
+              let msg = "Request failed";
+              if (typeof d === "string") msg = d;
+              else if (d && typeof d === "object") msg = d.detail || d.error || JSON.stringify(d);
+              else if (d != null) msg = String(d);
+              const err = new Error(msg);
               err.status = res.status;
+              err.body = body;
               throw err;
             }
             return body;
@@ -554,7 +559,7 @@
     reg.audioCtxs.length = 0;
     ctx.stopSpeech();
     ctx.stopSounds();
-    // v2.3.0-rc3: never let a prop from the previous mode bleed into the next
+    // v2.3.0-rc4: never let a prop from the previous mode bleed into the next
     // screen after a switch/exit, and clear the mode toast.
     try {
       const kk = K();

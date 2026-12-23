@@ -309,6 +309,7 @@ async def analyze(
     mode: str = "object",
     context: str = "",
     ocr: bool | None = None,
+    max_tokens: int | None = None,
 ) -> dict[str, Any]:
     vs = _settings(cfg)
     if not vs["enabled"]:
@@ -335,7 +336,7 @@ async def analyze(
     cache_key = ""
     if vs["cache_ttl_sec"] > 0 and not (question or "").startswith("!fresh"):
         digest = hashlib.sha256(image_bytes).hexdigest()
-        shape = json.dumps([digest, mode, (question or "").strip()[:800], (context or "")[:900], ocr], sort_keys=True)
+        shape = json.dumps([digest, mode, (question or "").strip()[:2000], (context or "")[:900], ocr, max_tokens], sort_keys=True)
         cache_key = hashlib.sha256(shape.encode()).hexdigest()
         hit = _result_cache.get(cache_key)
         if hit and time.time() - hit[0] <= vs["cache_ttl_sec"]:
@@ -374,13 +375,19 @@ async def analyze(
     t_run = time.time()
     _state["active"] += 1
     try:
-        payload = {
+        allowed_modes = ("object", "label", "screen", "document")
+        payload: dict[str, Any] = {
             "image_b64": base64.b64encode(image_bytes).decode("ascii"),
-            "question": (question or "").strip()[:800],
-            "mode": mode if mode in ("object", "label", "screen") else "object",
+            "question": (question or "").strip()[:2000],
+            "mode": mode if mode in allowed_modes else "object",
             "context": (context or "")[:900],
             "ocr": ocr,
         }
+        if max_tokens is not None:
+            try:
+                payload["max_tokens"] = max(128, min(2048, int(max_tokens)))
+            except (TypeError, ValueError):
+                pass
         if vs["transport"] == "http":
             data = await _run_http(cfg, payload, vs["timeout_sec"])
         else:

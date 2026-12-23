@@ -1,4 +1,4 @@
-"""Pocket Companion 2.3.0-rc3 — reliable HTTPS / service-worker migration contracts."""
+"""Pocket Companion 2.3.0-rc4 — reliable HTTPS / service-worker migration contracts."""
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -13,19 +13,19 @@ TROUBLE = (ROOT / "docs" / "TROUBLESHOOTING_2.2.md").read_text(encoding="utf-8")
 def test_version_223():
     from server import __version__
 
-    assert __version__ == "2.3.0-rc3"
-    assert 'version: "2.3.0-rc3"' in APP
-    assert 'CACHE = "kpc-shell-v2.3.0-rc3"' in SW
-    assert 'navigator.serviceWorker.register("/sw.js?v=2.3.0-rc3")' in APP
+    assert __version__ == "2.3.0-rc4"
+    assert 'version: "2.3.0-rc4"' in APP
+    assert 'CACHE = "kpc-shell-v2.3.0-rc4"' in SW
+    assert 'navigator.serviceWorker.register("/sw.js?v=2.3.0-rc4")' in APP
 
 
 def test_asset_cache_busters_223():
-    assert '/css/app.css?v=2.3.0-rc3' in INDEX
-    assert '/js/app.js?v=2.3.0-rc3' in INDEX
-    assert '/js/sound-library.js?v=2.3.0-rc3' in INDEX
-    assert '/js/sound-library.js?v=2.3.0-rc3' in SETTINGS
-    assert '/css/app.css?v=2.3.0-rc3' in SETTINGS
-    assert '/js/setup.js?v=2.3.0-rc3' in SETUP
+    assert '/css/app.css?v=2.3.0-rc4' in INDEX
+    assert '/js/app.js?v=2.3.0-rc4' in INDEX
+    assert '/js/sound-library.js?v=2.3.0-rc4' in INDEX
+    assert '/js/sound-library.js?v=2.3.0-rc4' in SETTINGS
+    assert '/css/app.css?v=2.3.0-rc4' in SETTINGS
+    assert '/js/setup.js?v=2.3.0-rc4' in SETUP
 
 
 def test_sw_does_not_mask_network_or_tls_errors_with_stale_shell():

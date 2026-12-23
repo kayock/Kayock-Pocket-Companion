@@ -1,5 +1,5 @@
 /* Kayock Pocket Companion — offline application shell */
-const CACHE = "kpc-shell-v2.3.0-rc3"; // stable name kept for legacy compatibility tests
+const CACHE = "kpc-shell-v2.3.0-rc4"; // stable name kept for legacy compatibility tests
 
 // Required app-shell assets. Cache each independently so one missing icon cannot
 // break offline use of the core UI.
@@ -8,6 +8,11 @@ const SHELL_ASSETS = [
   "/settings",
   "/setup",
   "/manifest.webmanifest",
+  "/favicon.ico",
+  "/icons/favicon.ico",
+  "/icons/apple-touch-icon.png",
+  "/icons/icon-192.png",
+  "/icons/icon-512.png",
   "/css/app.css",
   "/css/setup.css",
   "/css/life-tools.css",

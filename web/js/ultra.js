@@ -1,5 +1,5 @@
 /**
- * Pocket Companion LOOI Ultra client (v2.3.0-rc3)
+ * Pocket Companion LOOI Ultra client (v2.3.0-rc4)
  * - Hands-free session with streaming transcription, barge-in and visible Stop
  * - Look at this (camera snapshot, read label, live mode, gestures)
  * - Look at my screen (native picker, explicit sharing state, instant stop)
@@ -2012,28 +2012,101 @@
     toastBox.appendChild(card);
     return card;
   }
-  let lastCheckinAt = Number(localStorage.getItem("kpc.checkin.last") || 0);
-  let lastCheckinDismiss = Number(localStorage.getItem("kpc.checkin.dismiss") || 0);
+  // Per-device check-in state: varied contextual offers, progressive backoff
+  // for unanswered prompts, 1h snooze and quiet hours. The server also tracks
+  // per-device backoff; localStorage keeps each device's schedule separate.
+  const checkinKey = () => "kpc.checkin.v2." + (deviceId() || "device");
+  function loadCheckinState() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(checkinKey()) || "{}");
+      if (raw && typeof raw === "object" && !Array.isArray(raw)) return raw;
+    } catch {}
+    return {};
+  }
+  let checkinState = loadCheckinState();
+  function saveCheckinState(patch) {
+    checkinState = Object.assign({}, checkinState, patch || {});
+    try { localStorage.setItem(checkinKey(), JSON.stringify(checkinState)); } catch {}
+    return checkinState;
+  }
+  function checkinBaseMs() {
+    return Math.max(2, Math.min(60, Number(S.spontaneousMinutes) || 8)) * 60 * 1000;
+  }
+  async function checkinSignal(action) {
+    try {
+      const r = await uapi("/api/checkin", {
+        method: "POST",
+        body: JSON.stringify({ device_id: deviceId(), action }),
+      });
+      return r;
+    } catch { return null; }
+  }
   async function pollCheckin() {
     if (document.body.dataset.arcade === "1") return;
     if (!S.spontaneousEnabled || document.hidden || K.speech.isSpeaking) return;
     if (inQuietHoursClient()) return;
-    if (Date.now() - lastCheckinDismiss < 60 * 60 * 1000) return;
-    if (Date.now() - lastCheckinAt < Math.max(2, S.spontaneousMinutes || 8) * 60 * 1000) return;
+    const now = Date.now();
+    if (Number(checkinState.nextEligibleAt || 0) > now) return;
+    if (Number(checkinState.snoozeUntil || 0) > now) return;
     try {
-      const r = await uapi("/api/checkin", { method: "POST", body: JSON.stringify({ device_id: deviceId() }) });
-      if (!r.offer) return;
-      lastCheckinAt = Date.now();
-      localStorage.setItem("kpc.checkin.last", String(lastCheckinAt));
-      const card = showToast("💬 " + r.offer, "Not now (1h)", () => {
-        lastCheckinDismiss = Date.now();
-        localStorage.setItem("kpc.checkin.dismiss", String(lastCheckinDismiss));
-        card.remove();
+      const r = await uapi("/api/checkin", {
+        method: "POST",
+        body: JSON.stringify({
+          device_id: deviceId(),
+          spontaneous_enabled: !!S.spontaneousEnabled,
+          spontaneous_minutes: Math.max(2, Math.min(60, Number(S.spontaneousMinutes) || 8)),
+          quiet_hours_start: S.quietHoursStart | 0,
+          quiet_hours_end: S.quietHoursEnd | 0,
+          context: {
+            mode: S.mode || "desktop",
+            lifeMode: document.body.dataset.lifeMode || "",
+            profile: profileId(),
+          },
+        }),
       });
+      if (r && r.quiet_hours) {
+        saveCheckinState({ lastQuietHours: true });
+        return;
+      }
+      if (!r || !r.offer) {
+        const wait = Number(r && r.next_in_seconds || 0);
+        if (wait > 0) saveCheckinState({ nextEligibleAt: now + wait * 1000 });
+        return;
+      }
+      const backoffMs = Number(r.next_in_seconds || (Number(r.backoff_minutes) || 8) * 60) * 1000;
+      const nextAt = r.next_eligible_at ? Number(r.next_eligible_at) * 1000 : now + backoffMs;
+      saveCheckinState({
+        lastOfferAt: now,
+        lastOfferId: r.id || "",
+        lastOffer: r.offer,
+        unansweredCount: Number(r.unanswered_count || 0),
+        backoffMinutes: Number(r.backoff_minutes || 0),
+        nextEligibleAt: nextAt,
+        snoozeUntil: 0,
+        lastQuietHours: false,
+      });
+      const respond = async () => {
+        saveCheckinState({ unansweredCount: 0, nextEligibleAt: Date.now() + checkinBaseMs(), snoozeUntil: 0 });
+        card.remove();
+        await checkinSignal("responded");
+        if (!inQuietHoursClient() && !hfActive) speak("Good to see you.");
+      };
+      const notNow = async () => {
+        saveCheckinState({ snoozeUntil: Date.now() + 60 * 60 * 1000, nextEligibleAt: Date.now() + 60 * 60 * 1000 });
+        card.remove();
+        await checkinSignal("dismissed");
+      };
+      const card = showToast("💬 " + r.offer, "I'm here", respond, "Not now (1h)", notNow);
       K.face.setEmotion("curiosity");
       if (!inQuietHoursClient() && !hfActive) speak(r.offer);
     } catch {}
   }
+  window.addEventListener("kpc-user-activity", () => {
+    if (Number(checkinState.unansweredCount || 0) > 0) {
+      saveCheckinState({ unansweredCount: 0, nextEligibleAt: Date.now() + checkinBaseMs(), snoozeUntil: 0 });
+      checkinSignal("responded");
+    }
+  });
 
   // ---------- Standby clock ----------
   const standby = el("div", { id: "standbyClock", class: "ultra-standby", hidden: true, role: "button", tabindex: "0", "aria-label": "Standby clock — press Enter, Space or Escape to exit", onclick: () => { standby.hidden = true; document.body.dataset.standby = "0"; } }, [
@@ -2164,6 +2237,14 @@
     setSnapshotArmed,
     endSnapshotModes: endGestureSnapshotModes,
     isHandsFree: () => hfActive,
+    checkinState: () => ({
+      ...checkinState,
+      quietHours: inQuietHoursClient(),
+      enabled: !!S.spontaneousEnabled,
+      minutes: Math.max(2, Math.min(60, Number(S.spontaneousMinutes) || 8)),
+      pending: Number(checkinState.nextEligibleAt || 0) > Date.now(),
+    }),
+    pollCheckin,
     snapshotState: () => ({
       mode: snapshotModeName(),
       armed: snapshotArmed,
@@ -2174,6 +2255,6 @@
       hasCapture: !!gestureCapture,
       retryMode: gestureRetryMode,
     }),
-    version: "2.3.0-rc3",
+    version: "2.3.0-rc4",
   };
 })();

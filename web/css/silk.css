@@ -1,4 +1,4 @@
-/* Pocket Companion 2.3.0-rc3 — Echo Show / Silk, small landscape, auto-hide and Quiet Desk UI. */
+/* Pocket Companion 2.3.0-rc4 — Echo Show / Silk, small landscape, auto-hide and Quiet Desk UI. */
 
 /* Larger, easier touch targets and text on Silk and small landscape screens. */
 html[data-silk="1"] body,
@@ -329,4 +329,219 @@ html[data-small-landscape="1"] .kitchen-edit textarea {
   .life-mode-panel {
     transition: none !important;
   }
+}
+
+/* ==========================================================================
+   Stabilization: >=44px touch targets, non-clipping responsive footer,
+   no overlaps with Cam/Mic/Chat/Modes, 1.3x font scaling, Chrome 101 friendly.
+   This block loads after app.css/life-modes.css and uses no :has()/dvh.
+   ========================================================================== */
+button,
+select {
+  min-width: 44px;
+  min-height: 44px;
+}
+input[type="text"],
+input[type="number"],
+input[type="search"],
+input[type="url"],
+input[type="password"],
+input[type="file"] {
+  min-height: 44px;
+}
+.life-mode-panel button,
+.life-mode-panel input[type="text"],
+.life-mode-panel input[type="number"],
+.life-mode-panel input[type="search"],
+.life-mode-panel input[type="url"],
+.life-mode-panel select,
+.life-mode-panel input[type="file"],
+.lm-panel button,
+.lm-panel input[type="text"],
+.lm-panel input[type="number"],
+.lm-panel input[type="search"],
+.lm-panel input[type="url"],
+.lm-panel select,
+.lm-panel input[type="file"],
+.ultra-drawer button,
+.ultra-toast button,
+.ultra-hf-bar button,
+.arcade-actions button,
+.lm-launcher-actions button,
+.lm-panel-actions button,
+.lm-launcher button,
+.lm-return-chip,
+.lm-fab {
+  min-height: 44px;
+}
+.life-mode-panel button,
+.lm-panel button {
+  min-width: 44px;
+}
+.life-mode-panel input[type="checkbox"],
+.life-mode-panel input[type="radio"] {
+  min-width: 44px;
+  min-height: 44px;
+}
+
+#controls.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  align-content: flex-start;
+  gap: 6px;
+  padding: 8px calc(8px + env(safe-area-inset-right, 0px)) calc(8px + env(safe-area-inset-bottom, 0px)) calc(8px + env(safe-area-inset-left, 0px));
+  max-height: none !important;
+  overflow: visible !important;
+}
+#controls > #textInput {
+  order: -1;
+  flex: 1 1 100%;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  font-size: 16px;
+}
+#controls > button,
+#controls > select {
+  flex: 1 1 calc(25% - 6px);
+  min-width: 44px;
+  min-height: 44px;
+  padding: 8px 6px;
+  font-size: 13px;
+  line-height: 1.18;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+#controls #ptt {
+  flex: 1 1 calc(50% - 6px);
+  min-width: 110px;
+  font-weight: 700;
+}
+#controls .samwise-controls {
+  order: 1;
+  flex: 1 1 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+#controls .samwise-controls button {
+  flex: 0 1 auto;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 8px 10px;
+  font-size: 13px;
+}
+#controls .samwise-status {
+  min-width: 0;
+  white-space: normal;
+}
+/* Chat/Mic/Cam now live in the footer grid: no floating overlap on any edge. */
+#controls .edge-btn,
+#controls #transcriptToggle,
+#controls #micDiagToggle,
+#controls #camToggle {
+  position: static;
+  left: auto;
+  right: auto;
+  bottom: auto;
+  transform: none;
+  writing-mode: horizontal-tb;
+  border-radius: 12px;
+  padding: 8px 6px;
+  letter-spacing: normal;
+  text-transform: none;
+  font-size: 13px;
+  line-height: 1.18;
+  white-space: normal;
+}
+#controls #camToggle[data-on="1"] {
+  border-color: var(--accent-2);
+  color: var(--accent-2);
+}
+@media (orientation: landscape) and (min-width: 1000px) and (min-height: 700px) {
+  #controls > button,
+  #controls > select {
+    flex: 1 1 auto;
+  }
+  #controls > #textInput {
+    order: 0;
+    flex: 1 1 240px;
+  }
+  #controls #ptt {
+    flex: 0 1 auto;
+    min-width: 96px;
+  }
+  #controls .samwise-controls {
+    order: 0;
+    flex: 0 1 auto;
+  }
+}
+@media (orientation: portrait) {
+  #controls > button,
+  #controls > select {
+    flex: 1 1 calc(25% - 6px);
+    font-size: 12.5px;
+  }
+  #controls #ptt {
+    flex: 1 1 calc(25% - 6px);
+    min-width: 94px;
+  }
+}
+@media (orientation: portrait) and (min-width: 560px) {
+  #controls > button,
+  #controls > select,
+  #controls #ptt {
+    flex: 1 1 calc(20% - 6px);
+    font-size: 13px;
+  }
+}
+@media (max-width: 340px) and (orientation: portrait) {
+  #controls > button,
+  #controls > select,
+  #controls #ptt {
+    flex: 1 1 calc(33.333% - 6px);
+  }
+}
+/* Small landscape / Echo Show Silk: compact rows so the footer never clips
+   above the viewport and leaves the face visible; auto-hide still applies. */
+@media (orientation: landscape) and (max-height: 700px), html[data-small-landscape="1"] {
+  #controls > button,
+  #controls > select {
+    flex: 1 1 calc(12.5% - 6px);
+    min-width: 44px;
+    min-height: 44px;
+    padding: 6px 4px;
+    font-size: 12px;
+    line-height: 1.15;
+  }
+  #controls #ptt {
+    flex: 1 1 calc(25% - 6px);
+    min-width: 96px;
+  }
+  #controls .samwise-controls {
+    flex: 1 1 100%;
+    justify-content: flex-start;
+  }
+  #controls > #textInput {
+    min-height: 44px;
+    font-size: 16px;
+  }
+}
+/* Floating controls clear the measured footer height (set by app.js). */
+.lm-fab {
+  bottom: calc(var(--controls-space, 84px) + 10px + env(safe-area-inset-bottom, 0px)) !important;
+}
+body:not(.controls-hidden) .subtitle {
+  bottom: calc(var(--controls-space, 84px) + 10px) !important;
+}
+.ultra-hf-bar {
+  bottom: calc(var(--controls-space, 110px) + 8px) !important;
+}
+body[data-ui="calm"] #controls:focus-within {
+  opacity: 1;
+  pointer-events: auto;
 }

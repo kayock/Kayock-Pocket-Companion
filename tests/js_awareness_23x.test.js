@@ -1,4 +1,4 @@
-/* Pocket Companion 2.3.0-rc3 — Smart Awareness + face props (Node, synthetic).
+/* Pocket Companion 2.3.0-rc4 — Smart Awareness + face props (Node, synthetic).
  * Scripted visual observations, confidence failures, repeated events, scene
  * changes, low light, offline workers, manual overrides, noisy backgrounds,
  * speech interruption, room learning thresholds and static contracts.
@@ -416,7 +416,7 @@ function run(engine, obs, now, gating, local, extra) {
   ok("deep vision default on, spoken awareness default off", /awarenessDeep:\s*true/.test(appSrc) && /awarenessSpeech:\s*false/.test(appSrc));
   ok("index loads face-props, awareness-core, awareness", /face-props\.js/.test(indexSrc) && /awareness-core\.js/.test(indexSrc) && /awareness\.js/.test(indexSrc));
   ok("index has Awareness control", /id="awarenessBtn"/.test(indexSrc));
-  ok("service worker caches awareness + props modules and rc3 shell", /face-props\.js/.test(swSrc) && /awareness-core\.js/.test(swSrc) && /awareness\.js/.test(swSrc) && /kpc-shell-v2\.3\.0-rc3/.test(swSrc));
+  ok("service worker caches awareness + props modules and rc4 shell", /face-props\.js/.test(swSrc) && /awareness-core\.js/.test(swSrc) && /awareness\.js/.test(swSrc) && /kpc-shell-v2\.3\.0-rc4/.test(swSrc));
   ok("props are drawn post-render on the FaceHost canvas", /renderer\.draw\(frame, snap\)[\s\S]{0,220}propDirector\.draw/.test(faceSrc));
   ok("face-props has no DOM/canvas preview widget or image URLs", !/createElement|document\.|new Image|https?:\/\//.test(propSrc));
   ok("mode engine exposes ctx.prop with immersive stage", /prop\(id, opts\)/.test(engineSrc) && /lifeModeStage/.test(engineSrc) && /immersive/.test(engineSrc));

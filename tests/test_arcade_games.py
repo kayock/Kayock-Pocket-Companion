@@ -25,7 +25,7 @@ def test_arcade_logic_runtime():
 
 
 def test_arcade_wiring_and_offline():
-    assert 'src="/js/arcade.js?v=2.3.0-rc3' in INDEX
+    assert 'src="/js/arcade.js?v=2.3.0-rc4' in INDEX
     assert "Pocket Arcade" in ULTRA
     games = (
         ("Eye Jump", "jump"),

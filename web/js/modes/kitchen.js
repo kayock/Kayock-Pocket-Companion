@@ -1116,11 +1116,21 @@
       let scanCameraOn = false;
       let scanBusy = false;
       let scanDraftData = null;
+      let scanPages = [];
+      let scanTicker = null;
+      let scanStartedAt = 0;
+      let scanStatusBase = "";
       const scanAttr = h("input", { type: "text", placeholder: "Source / attribution note (for example: Grandma's card, or a store meal-kit card I own)", "aria-label": "Scanned recipe attribution" });
-      const scanFile = h("input", { type: "file", accept: "image/*,application/pdf,.pdf", "aria-label": "Choose a recipe card photo or PDF" });
+      const scanFile = h("input", { type: "file", multiple: true, accept: "image/*,application/pdf,.pdf", "aria-label": "Choose recipe card photos or PDFs (front and back)" });
       const scanCamBtn = h("button", { type: "button", "aria-pressed": "false", text: "Use camera for card scan: OFF" });
       const scanCaptureBtn = h("button", { type: "button", class: "primary", text: "Capture card photo", disabled: true });
-      const scanStatus = h("p", { class: "lm-muted kitchen-scan-status", "aria-live": "polite", text: "Choose a photo/PDF or use the camera. Only text is extracted into an editable draft." });
+      const scanUploadBtn = h("button", { type: "button", class: "primary", text: "Scan captured pages", disabled: true });
+      const scanPagesList = h("ul", { class: "kitchen-scan-pages lm-list" });
+      const scanPagesWrap = h("div", { class: "kitchen-scan-staged", hidden: true }, [
+        h("p", { class: "lm-muted", text: "Captured card sides are staged in memory only (up to 6 pages). Add the front, turn the card over, then capture the back." }),
+        scanPagesList,
+      ]);
+      const scanStatus = h("p", { class: "lm-muted kitchen-scan-status", "aria-live": "polite", text: "Choose one or more photos/PDFs (front and back) or use the camera. Only text is extracted into an editable draft." });
       const scanDraftBox = h("div", { class: "kitchen-scan-draft", hidden: true });
       const scanSection = h("section", { class: "lm-card kitchen-scan", id: "kitchenScan", "aria-label": "Scan a recipe card" }, [
         h("h3", { text: "Scan a recipe card (photo or PDF)" }),
@@ -1128,7 +1138,8 @@
         h("div", { class: "lm-col kitchen-scan-inputs" }, [
           scanAttr,
           h("div", { class: "lm-row" }, [scanFile, h("button", { type: "button", class: "primary", text: "Scan photo or PDF", onclick: () => runScanFile() })]),
-          h("div", { class: "lm-row" }, [scanCamBtn, scanCaptureBtn]),
+          h("div", { class: "lm-row" }, [scanCamBtn, scanCaptureBtn, scanUploadBtn]),
+          scanPagesWrap,
         ]),
         scanStatus,
         scanDraftBox,
@@ -1138,6 +1149,7 @@
       el.scanFile = scanFile;
       el.scanCamBtn = scanCamBtn;
       el.scanCaptureBtn = scanCaptureBtn;
+      el.scanUploadBtn = scanUploadBtn;
       el.scanStatus = scanStatus;
       el.scanDraftBox = scanDraftBox;
 
@@ -1146,17 +1158,74 @@
       }
       function scanErrorText(e) {
         let msg = e && e.message ? e.message : String(e);
-        try {
-          const parsed = JSON.parse(msg);
-          if (parsed && parsed.detail) msg = typeof parsed.detail === "string" ? parsed.detail : JSON.stringify(parsed.detail);
-        } catch {}
+        let obj = e && e.body && typeof e.body === "object" ? e.body : null;
+        if (!obj) {
+          try { obj = JSON.parse(msg); } catch {}
+        }
+        if (obj && obj.detail) {
+          const d = obj.detail;
+          if (typeof d === "string") return d;
+          if (typeof d === "object") {
+            const bits = [];
+            if (d.detail) bits.push(String(d.detail));
+            if (d.hint && d.hint !== d.detail) bits.push(String(d.hint));
+            if (d.error && !bits.length) bits.push(String(d.error));
+            if (Array.isArray(d.page_errors) && d.page_errors.length) {
+              bits.push("Page notes: " + d.page_errors.map((pe) => `page ${pe.page || "?"}: ${pe.detail || pe.error || "error"}`).join("; "));
+            }
+            if (bits.length) return bits.join(" ");
+            return JSON.stringify(d);
+          }
+        }
+        if (obj && obj.error) return String(obj.error);
         return msg;
+      }
+      function setScanStatus(text) {
+        scanStatusBase = String(text || "");
+        scanStatus.textContent = scanStatusBase;
+      }
+      function stopScanTicker() {
+        if (scanTicker) {
+          try { ctx.clearInterval(scanTicker); } catch { clearInterval(scanTicker); }
+          scanTicker = null;
+        }
+      }
+      function startScanTicker(base) {
+        stopScanTicker();
+        scanStartedAt = Date.now();
+        setScanStatus(base);
+        if (typeof ctx.setInterval === "function") {
+          scanTicker = ctx.setInterval(() => {
+            if (!scanBusy) return;
+            const sec = Math.max(0, Math.round((Date.now() - scanStartedAt) / 1000));
+            scanStatus.textContent = scanStatusBase + ` (${sec}s elapsed)`;
+          }, 1000);
+        }
+      }
+      function renderScanPages() {
+        scanPagesList.textContent = "";
+        scanPagesWrap.hidden = !scanPages.length;
+        scanPages.forEach((pg, idx) => {
+          const li = h("li", { class: "kitchen-scan-page lm-row" }, [
+            h("span", { text: `Page ${idx + 1}: ${pg.filename || "photo"}` }),
+            h("button", { type: "button", text: "Remove", "aria-label": `Remove captured page ${idx + 1}`, onclick: () => {
+              if (scanBusy) return;
+              scanPages.splice(idx, 1);
+              renderScanPages();
+              setScanStatus(scanPages.length ? `${scanPages.length} captured page(s) ready. Add another side or tap Scan captured pages.` : "Captured page removed. Nothing was sent.");
+            } }),
+          ]);
+          scanPagesList.appendChild(li);
+        });
+        scanUploadBtn.disabled = !scanPages.length || scanBusy;
+        scanUploadBtn.textContent = scanPages.length ? `Scan captured pages (${scanPages.length})` : "Scan captured pages";
       }
       function scanCameraUi() {
         scanCamBtn.setAttribute("aria-pressed", scanCameraOn ? "true" : "false");
         scanCamBtn.textContent = scanCameraOn ? "Use camera for card scan: ON" : "Use camera for card scan: OFF";
         scanCamBtn.classList.toggle("primary", scanCameraOn);
         scanCaptureBtn.disabled = !scanCameraOn || scanBusy;
+        scanUploadBtn.disabled = !scanPages.length || scanBusy;
       }
       function stopScanCamera() {
         scanCameraOn = false;
@@ -1177,55 +1246,114 @@
           try { canvas.toBlob((b) => resolve(b), "image/jpeg", 0.9); } catch { resolve(null); }
         });
       }
-      async function uploadScan(blob, filename) {
+      async function uploadScan(pages) {
+        const list = (pages || []).filter(Boolean);
+        if (!list.length) {
+          setScanStatus("Choose a JPEG/PNG/WebP photo or a text PDF first.");
+          return;
+        }
+        if (list.length > 6) {
+          setScanStatus("Choose up to 6 photos or PDF pages at once.");
+          return;
+        }
         const fd = new FormData();
-        fd.append("file", blob, filename);
+        if (list.length === 1) {
+          fd.append("file", list[0].blob, list[0].filename);
+        } else {
+          list.forEach((pg) => fd.append("files", pg.blob, pg.filename));
+        }
         fd.append("profile_id", ctx.profileId());
         fd.append("attribution", (el.scanAttr.value || "").trim());
-        scanStatus.textContent = filename.toLowerCase().endsWith(".pdf") || (blob.type || "").includes("pdf")
+        const allPdf = list.every((pg) => /\.pdf$/i.test(pg.filename || "") || (pg.blob.type || "").includes("pdf"));
+        const baseMsg = allPdf
           ? "Reading PDF text locally…"
-          : "Sending one frame to the LAN vision/OCR worker…";
+          : list.length > 1
+            ? `Scanning ${list.length} pages with the LAN Portable vision/OCR worker… This can take 1–2 minutes per photo; keep this screen open.`
+            : "Scanning the card with the LAN Portable vision/OCR worker… This can take about 1–2 minutes; keep this screen open.";
+        startScanTicker(baseMsg);
         try {
           const res = await ctx.api("/api/life/recipes/scan", { method: "POST", body: fd });
           scanDraftData = res;
           renderScanDraft(res);
-          const worker = res.worker && (res.worker.model || res.worker.worker) ? " · worker: " + [res.worker.model, res.worker.worker].filter(Boolean).join(" @ ") : "";
-          scanStatus.textContent = "Draft ready — review every field, fix flagged items, then save." + worker + " · No frame or file was retained.";
+          const w = (res && res.worker) || {};
+          const detail = (w.page_details && w.page_details[0]) || {};
+          const workerBits = [w.model, w.worker].filter(Boolean).join(" @ ");
+          const bits = ["Draft ready — review every field, fix flagged items, then save."];
+          if (workerBits) bits.push("Worker: " + workerBits);
+          if (detail.ocr_layout) bits.push("OCR layout: " + detail.ocr_layout + (detail.ocr_rotation ? " (rotation " + detail.ocr_rotation + "°)" : ""));
+          if (res && res.sources && res.sources.primary) bits.push("Primary text: " + res.sources.primary);
+          if (res && res.partial) bits.push("Partial result — check the page notes");
+          if (res && res.worker && res.worker.ocr === false) bits.push("OCR unavailable");
+          bits.push("No frame or file was retained.");
+          stopScanTicker();
+          setScanStatus(bits.join(" · "));
+          scanPages = [];
+          renderScanPages();
+          try { el.scanFile.value = ""; } catch {}
         } catch (e) {
-          scanStatus.textContent = "Scan failed: " + scanErrorText(e).slice(0, 240);
+          stopScanTicker();
+          const msg = scanErrorText(e).slice(0, 500);
+          setScanStatus("Scan failed: " + msg);
           ctx.toast("Recipe scan failed — see the message under Scan a recipe card");
         }
       }
       async function runScanFile() {
         if (scanBusy) return;
-        const file = el.scanFile.files && el.scanFile.files[0];
-        if (!file) {
-          scanStatus.textContent = "Choose a JPEG/PNG/WebP photo or a text PDF first.";
+        const selected = Array.from((el.scanFile && el.scanFile.files) || []);
+        if (!selected.length) {
+          setScanStatus("Choose a JPEG/PNG/WebP photo or a text PDF first.");
           return;
         }
-        if (file.size > 8 * 1024 * 1024) {
-          scanStatus.textContent = "That file is larger than 8 MB. Use a smaller photo or PDF.";
+        if (selected.length > 6) {
+          setScanStatus("Choose up to 6 photos or PDF pages at once (for example front and back).");
+          return;
+        }
+        const tooBig = selected.find((f) => f.size > 8 * 1024 * 1024);
+        if (tooBig) {
+          setScanStatus(`That file (${tooBig.name || "selected file"}) is larger than 8 MB. Use a smaller photo or PDF.`);
           return;
         }
         scanBusy = true;
-        scanCaptureBtn.disabled = true;
-        await uploadScan(file, file.name || "recipe-card");
-        scanBusy = false;
         scanCameraUi();
+        try {
+          await uploadScan(selected.map((f, i) => ({ blob: f, filename: f.name || `recipe-card-${i + 1}.jpg` })));
+        } finally {
+          scanBusy = false;
+          stopScanTicker();
+          scanCameraUi();
+        }
       }
-      async function captureAndScan() {
+      async function captureScanPage() {
         if (scanBusy) return;
+        if (scanPages.length >= 6) {
+          setScanStatus("You already captured 6 pages. Remove one or scan the captured pages before adding more.");
+          return;
+        }
         scanBusy = true;
         scanCameraUi();
         try {
           const blob = await captureScanFrame();
           if (!blob) throw new Error("No camera frame yet. Wait a moment after turning the camera on.");
           stopScanCamera();
-          await uploadScan(blob, "recipe-card.jpg");
+          scanPages.push({ blob, filename: `recipe-card-page-${scanPages.length + 1}.jpg` });
+          renderScanPages();
+          setScanStatus(`Captured page ${scanPages.length}. Turn the card over and capture the back, or tap Scan captured pages. Nothing was saved yet.`);
         } catch (e) {
-          scanStatus.textContent = "Scan failed: " + scanErrorText(e).slice(0, 240);
+          setScanStatus("Capture failed: " + scanErrorText(e).slice(0, 300));
         } finally {
           scanBusy = false;
+          scanCameraUi();
+        }
+      }
+      async function uploadCapturedPages() {
+        if (scanBusy || !scanPages.length) return;
+        scanBusy = true;
+        scanCameraUi();
+        try {
+          await uploadScan(scanPages.slice());
+        } finally {
+          scanBusy = false;
+          stopScanTicker();
           scanCameraUi();
         }
       }
@@ -1245,10 +1373,23 @@
         const ingIn = h("textarea", { rows: String(Math.min(12, Math.max(4, (d.ingredients || []).length + 1))), "aria-label": "Scanned ingredients, one per line", text: (d.ingredients || []).map((i) => i.raw || i.item || "").join("\n") });
         const stepIn = h("textarea", { rows: String(Math.min(14, Math.max(4, (d.steps || []).length + 1))), "aria-label": "Scanned preparation steps, one per line", text: (d.steps || []).join("\n") });
         const status = h("p", { class: "lm-muted", "aria-live": "polite" });
+        const metaBits = [];
+        if (res && res.source_kind) metaBits.push("Source: " + res.source_kind);
+        if (res && res.worker) {
+          const wb = [res.worker.model, res.worker.worker].filter(Boolean).join(" @ ");
+          if (wb) metaBits.push("Worker: " + wb);
+          if (res.worker.pages) metaBits.push(res.worker.pages + " page(s)");
+          if (res.worker.ocr === false) metaBits.push("OCR text unavailable");
+          if (res.worker.total_ms) metaBits.push("Worker time: " + (Math.round(Number(res.worker.total_ms) / 100) / 10) + "s");
+        }
+        if (res && res.sources && res.sources.primary) metaBits.push("Primary text: " + res.sources.primary);
+        if (res && res.partial) metaBits.push("Partial result — check flagged page notes");
+        if (res && res.lan_only) metaBits.push("LAN-only · no Station inference · frame not retained");
+        if (metaBits.length) box.appendChild(h("p", { class: "lm-muted kitchen-scan-meta", text: metaBits.join(" · ") }));
         if (uncertain.length) {
           const warn = h("div", { class: "kitchen-scan-uncertain", role: "alert" }, [
             h("strong", { text: "Check these flagged readings:" }),
-            h("ul", { class: "lm-list" }, uncertain.map((u) => h("li", { text: u }))),
+            h("ul", { class: "lm-list" }, uncertain.map((u) => h("li", { text: String(u) }))),
           ]);
           box.appendChild(warn);
         }
@@ -1306,24 +1447,27 @@
               box.hidden = true;
               box.textContent = "";
               scanDraftData = null;
-              scanStatus.textContent = "Draft discarded. Nothing was saved.";
+              setScanStatus("Draft discarded. Nothing was saved.");
             } }),
           ]),
           status,
         ]));
       }
       scanCamBtn.addEventListener("click", () => {
+        if (scanBusy) return;
         scanCameraOn = !scanCameraOn;
         if (scanCameraOn) {
           ctx.setCamera(true);
-          scanStatus.textContent = "Camera on — hold the recipe card steady in good light, then tap Capture card photo.";
+          setScanStatus("Camera on — hold one side of the recipe card steady in good light, then tap Capture card photo. Capture the front, then flip the card for the back.");
         } else {
           ctx.setCamera(false);
-          scanStatus.textContent = "Camera off — hardware released. No frame was saved.";
+          setScanStatus("Camera off — hardware released. No frame was saved.");
         }
         scanCameraUi();
       });
-      scanCaptureBtn.addEventListener("click", captureAndScan);
+      scanCaptureBtn.addEventListener("click", captureScanPage);
+      scanUploadBtn.addEventListener("click", uploadCapturedPages);
+      renderScanPages();
       scanCameraUi();
 
       wrap.append(librarySection, detailSection, timersSection, shoppingSection, scanSection, importSection);

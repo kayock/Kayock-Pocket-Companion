@@ -70,6 +70,22 @@ The app opens Settings on first run if no server URL is saved.
 | "Connection timed out" / "Could not connect" | Check the server is running on port 7475, firewall allows it, and both devices are on the same network |
 | Server error 5xx | Check the Pocket service log: `journalctl --user -u kayock-pocket-companion -n 50` |
 
+## Android 7 / Chrome: trusted HTTPS, CA and service worker
+
+- The server publishes the public LAN CA at `https://<server>:7476/pocket-ca.crt`
+  (certificate only, no private key). Open it on the device, or copy
+  `certs/father-fox-lan-ca.crt` to the device.
+- On Android 7, a user CA install needs a secure lock screen. Set a temporary
+  PIN or pattern, then open Settings → Security → Credential storage → Install
+  from SD card → CA certificate and pick the CA file.
+- After the CA is installed, you can remove the temporary PIN and set the lock
+  screen back to Swipe. On the Lenovo TB-8304F1 running Chrome 101, trust and
+  the service worker stayed valid after a Chrome restart. Verify the lock
+  screen state after you change it.
+- Open the HTTPS preview URL. Confirm `isSecureContext` is true, the service
+  worker is active and `/favicon.ico` returns HTTP 200. Never bypass TLS
+  certificate validation.
+
 **Upgrading from the 2.1.0-rc1 APK:** the 2.1 RC preview APK was signed with a different test key. If Android says the update signature does not match, uninstall the old preview APK and install `pocket-companion-2.2.0-dev-signed.apk`. Your conversations, memory and settings stay on the Pocket server.
 
 ## iPhone / iPad microphone does not work

@@ -199,9 +199,15 @@ body[data-life-mode="kitchen"] .lm-panel {
   gap: 8px;
 }
 .kitchen-servings-input {
-  width: 76px;
+  width: 84px;
   text-align: center;
-  min-height: 40px;
+  min-height: 44px;
+  min-width: 44px;
+}
+.kitchen-servings-controls button,
+.kitchen-servings-row button {
+  min-width: 44px;
+  min-height: 44px;
 }
 .kitchen-ingredients {
   margin: 0;
@@ -236,8 +242,8 @@ body[data-life-mode="kitchen"] .lm-panel {
   gap: 6px;
 }
 .kitchen-step-dot {
-  min-width: 40px;
-  min-height: 40px !important;
+  min-width: 44px;
+  min-height: 44px !important;
   padding: 0 !important;
   border-radius: 999px !important;
 }
@@ -318,7 +324,11 @@ body[data-life-mode="kitchen"] .lm-panel {
   display: flex;
   align-items: center;
   gap: 8px;
-  min-height: 32px;
+  min-height: 44px;
+}
+.kitchen-shop-line input[type="checkbox"] {
+  min-width: 44px;
+  min-height: 44px;
 }
 .kitchen-shop-line.checked {
   opacity: 0.55;
@@ -328,9 +338,35 @@ body[data-life-mode="kitchen"] .lm-panel {
   cursor: pointer;
   font-weight: 700;
   font-size: 15px;
-  min-height: 32px;
+  min-height: 44px;
   display: flex;
   align-items: center;
+}
+.kitchen-scan-pages {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.kitchen-scan-page {
+  justify-content: space-between;
+  padding: 6px 8px;
+  border: 1px solid rgba(130, 160, 200, 0.22);
+  border-radius: 10px;
+}
+.kitchen-scan-page button {
+  min-width: 44px;
+  min-height: 44px;
+}
+.kitchen-scan-staged[hidden] {
+  display: none;
+}
+.kitchen-scan input[type="file"] {
+  min-height: 44px;
+  flex: 1 1 240px;
+  min-width: 0;
 }
 .kitchen-import-body {
   margin-top: 10px;

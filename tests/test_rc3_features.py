@@ -1,4 +1,4 @@
-"""Pocket Companion 2.3.0-rc3 — Echo Show / scan / Quiet / Mid-World / internet tests.
+"""Pocket Companion 2.3.0-rc4 — Echo Show / scan / Quiet / Mid-World / internet tests.
 
 Synthetic tests only (temp SQLite DB, mocked HTTP and LAN vision worker).
 No network access or physical hardware is required.
@@ -68,7 +68,7 @@ def test_silk_and_auto_hide_static_contracts():
     assert 'id="autoHideDock"' in INDEX and 'id="quietBtn"' in INDEX
     assert "autoHideControls" in SETTINGS and "autoHideSeconds" in SETTINGS
     assert "silk.js" in SW and "quiet-mode.js" in SW and "silk.css" in SW
-    assert "/js/silk.js?v=2.3.0-rc3" in INDEX and "/css/silk.css?v=2.3.0-rc3" in INDEX
+    assert "/js/silk.js?v=2.3.0-rc4" in INDEX and "/css/silk.css?v=2.3.0-rc4" in INDEX
     for fn in ("detectEnvironment", "createController", "autoHideControls", "unlockAudio", "visibilitychange", "pageshow", "online", "offline"):
         assert fn in SILK or fn in APP, f"missing Silk behavior: {fn}"
     assert "kpc-silk-wake" in APP and "kpc-reconnect" in APP
@@ -183,8 +183,8 @@ def test_image_scan_uses_lan_vision_worker_and_flags_uncertain(client, monkeypat
 
     calls = []
 
-    async def fake_analyze(c, raw, question="", mode="", context="", ocr=False):
-        calls.append({"question": question, "ocr": ocr, "bytes": len(raw), "context": context})
+    async def fake_analyze(c, raw, question="", mode="", context="", ocr=False, max_tokens=None):
+        calls.append({"question": question, "mode": mode, "ocr": ocr, "bytes": len(raw), "context": context, "max_tokens": max_tokens})
         return {
             "ocr_text": "Mom's Soup\nServes 3\nIngredients\n2 cups broth\n1 [unclear] carrot\nSteps\n1. Simmer broth.\n2. Add carrot.",
             "answer": "",
@@ -207,6 +207,7 @@ def test_image_scan_uses_lan_vision_worker_and_flags_uncertain(client, monkeypat
     body = r.json()
     assert len(calls) == 1
     assert "recipe" in calls[0]["question"].lower() and calls[0]["ocr"] is True
+    assert calls[0]["mode"] == "document" and calls[0]["max_tokens"] == 512
     assert body["lan_only"] is True and body["frame_retained"] is False and body["station_inference"] is False
     assert body["source_kind"] == "image"
     assert body["worker"]["model"] == "bryce-q4" and body["worker"]["worker"] == "portable"
@@ -485,8 +486,8 @@ def test_tools_config_exposes_units_and_ui_indicator_sync(client):
 def test_rc3_version_and_shell_assets_are_consistent():
     from server import __version__
 
-    assert __version__ == "2.3.0-rc3"
-    assert 'version: "2.3.0-rc3"' in APP
-    assert 'CACHE = "kpc-shell-v2.3.0-rc3"' in SW
+    assert __version__ == "2.3.0-rc4"
+    assert 'version: "2.3.0-rc4"' in APP
+    assert 'CACHE = "kpc-shell-v2.3.0-rc4"' in SW
     for asset in ("quiet-mode.js", "silk.js", "silk.css", "face-themes.js", "awareness.js", "face-props.js"):
         assert asset in SW

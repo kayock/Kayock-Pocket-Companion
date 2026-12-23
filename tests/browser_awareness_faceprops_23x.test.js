@@ -1,4 +1,4 @@
-/* Pocket Companion 2.3.0-rc3 — Face props + Smart Awareness browser test.
+/* Pocket Companion 2.3.0-rc4 — Face props + Smart Awareness browser test.
  *
  * Synthetic Chromium/Playwright test (fake media devices). Run against the
  * isolated preview:
@@ -28,7 +28,7 @@ function loadPlaywright() {
 }
 const { chromium } = loadPlaywright();
 const BASE = process.env.KPC_BASE_URL || "https://127.0.0.1:7476";
-const SHOT_DIR = path.join(__dirname, "..", "docs", "screenshots", "v2.3.0-rc3");
+const SHOT_DIR = path.join(__dirname, "..", "docs", "screenshots", "v2.3.0-rc4");
 fs.mkdirSync(SHOT_DIR, { recursive: true });
 
 const PROPS = ["burger", "sip", "cheers", "popcorn", "yawn", "sleep", "cake", "notes", "pet", "curious", "surprise", "laugh", "celebrate", "read", "clap", "focus"];
@@ -143,7 +143,7 @@ function mockSceneBody(overrides) {
       canvases: document.querySelectorAll("canvas").length,
       face: document.getElementById("face").getBoundingClientRect().toJSON(),
     }));
-    assert.ok(init.version.includes("2.3.0-rc3"), `${vp.name}: version ${init.version}`);
+    assert.ok(init.version.includes("2.3.0-rc4"), `${vp.name}: version ${init.version}`);
     assert.strictEqual(init.awarenessEnabled, false, `${vp.name}: awareness must default off`);
     assert.strictEqual(init.cameraLive, false);
     assert.strictEqual(init.hudHidden, true);

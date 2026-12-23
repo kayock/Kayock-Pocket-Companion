@@ -539,7 +539,7 @@ def test_wizard_dashboard_ui_wiring_and_mobile():
     assert 'href="/setup"' in SETTINGS and "/api/capabilities" in SETTINGS
     # Service worker caches setup shell.
     assert '"/setup"' in SW and '"/js/setup.js"' in SW and '"/css/setup.css"' in SW
-    assert 'kpc-shell-v2.3.0-rc3' in SW
+    assert 'kpc-shell-v2.3.0-rc4' in SW
     # JS syntax check with Node.
     node = subprocess.run(["node", "--check", str(ROOT / "web" / "js" / "setup.js")], capture_output=True, text=True)
     assert node.returncode == 0, node.stderr

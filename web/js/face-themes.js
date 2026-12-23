@@ -1144,7 +1144,7 @@
     }
   );
 
-  // ----- Glow Orb (v2.3.0-rc3 original optional orb face) -----
+  // ----- Glow Orb (v2.3.0-rc4 original optional orb face) -----
   // Animated from real face states: listening, thinking, speaking, sleep, idle.
   registerTheme(
     "orb",
