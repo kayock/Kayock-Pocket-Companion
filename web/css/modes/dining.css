@@ -1,0 +1,270 @@
+/* Dining Life Mode — warm table, original animated food and glass */
+body[data-life-mode="dining"] {
+  --lm-accent: #ffc879;
+  --lm-accent-2: #ff8f6b;
+}
+body[data-life-mode="dining"] .lm-panel {
+  background:
+    radial-gradient(900px 500px at 20% -15%, rgba(255, 160, 90, 0.2), transparent 60%),
+    linear-gradient(180deg, #1a100b, #0a090d 65%);
+}
+#lifeModeContent .dining-mode {
+  max-width: 980px;
+}
+.dining-card {
+  padding: 14px;
+  border-radius: 16px;
+  border: 1px solid rgba(255, 200, 121, 0.24);
+  background: linear-gradient(160deg, rgba(42, 28, 20, 0.86), rgba(14, 13, 20, 0.92));
+}
+.dining-card h3 {
+  margin: 0 0 8px;
+  font: 700 19px/1.2 var(--font-display, "Avenir Next", sans-serif);
+}
+.dining-meal-name {
+  color: #ffe0b0;
+}
+.dining-scene {
+  position: relative;
+  min-height: 250px;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: clamp(14px, 5vw, 60px);
+  padding: 18px 10px 8px;
+  border-radius: 14px;
+  background:
+    radial-gradient(ellipse at 50% 100%, rgba(255, 185, 110, 0.22), transparent 65%),
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.03) 0 2px, transparent 2px 26px),
+    #120d0b;
+  overflow: hidden;
+}
+.dining-plate {
+  position: relative;
+  width: clamp(150px, 38vw, 250px);
+  height: clamp(150px, 38vw, 250px);
+  border-radius: 50%;
+  background: radial-gradient(circle at 45% 35%, #fdf8ec, #d3cbb8 68%, #9f9682);
+  box-shadow: 0 16px 34px rgba(0, 0, 0, 0.55), inset 0 0 0 12px rgba(255, 255, 255, 0.28), inset 0 0 0 30px rgba(190, 180, 160, 0.28);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  transition: transform 0.25s ease;
+}
+.dining-plate[data-bites="1"] .dining-food-emoji { transform: scale(0.92) rotate(-4deg); }
+.dining-plate[data-bites="2"] .dining-food-emoji { transform: scale(0.84) rotate(5deg); }
+.dining-plate[data-bites="3"] .dining-food-emoji { transform: scale(0.74) rotate(-6deg); }
+.dining-plate[data-bites="4"] .dining-food-emoji { transform: scale(0.62) rotate(7deg); }
+.dining-plate[data-bites="5"] .dining-food-emoji { transform: scale(0.46) rotate(-8deg); opacity: 0.75; }
+.dining-plate[data-bites="6"] .dining-food-emoji { transform: scale(0.15); opacity: 0; }
+.dining-food-emoji {
+  font-size: clamp(76px, 19vw, 122px);
+  line-height: 1;
+  filter: drop-shadow(0 10px 12px rgba(0, 0, 0, 0.4));
+  transition: transform 0.35s ease, opacity 0.35s ease;
+  z-index: 2;
+}
+.dining-plate.bite-anim { animation: dining-plate-bite 0.55s ease; }
+@keyframes dining-plate-bite {
+  0% { transform: scale(1); }
+  35% { transform: scale(0.93) rotate(-2deg); }
+  100% { transform: scale(1); }
+}
+.dining-steam {
+  position: absolute;
+  top: 4px;
+  left: 50%;
+  width: 70px;
+  height: 70px;
+  transform: translateX(-50%);
+  z-index: 1;
+}
+.dining-steam span {
+  position: absolute;
+  bottom: 0;
+  width: 8px;
+  height: 34px;
+  border-radius: 999px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0), rgba(255, 255, 255, 0.35));
+  animation: dining-steam 2.8s ease-in-out infinite;
+}
+.dining-steam span:nth-child(2) { left: 22px; animation-delay: 0.9s; height: 42px; }
+.dining-steam span:nth-child(3) { left: 44px; animation-delay: 1.7s; height: 30px; }
+.dining-plate:not(.hot) .dining-steam { display: none; }
+@keyframes dining-steam {
+  0% { transform: translateY(14px) scaleY(0.7); opacity: 0; }
+  35% { opacity: 0.8; }
+  100% { transform: translateY(-28px) scaleY(1.25); opacity: 0; }
+}
+.dining-crumbs {
+  position: absolute;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  color: #7c6a4d;
+  font-size: 18px;
+  letter-spacing: 6px;
+  opacity: 0;
+  z-index: 3;
+}
+.dining-crumbs.crumbs-anim { animation: dining-crumbs 0.8s ease; }
+@keyframes dining-crumbs {
+  0% { opacity: 0; transform: translate(-50%, -8px) scale(0.7); }
+  40% { opacity: 1; }
+  100% { opacity: 0.6; transform: translate(-50%, 4px) scale(1.1); }
+}
+.dining-glass {
+  --fill: 100%;
+  position: relative;
+  width: clamp(64px, 15vw, 96px);
+  height: clamp(112px, 24vw, 160px);
+  border-radius: 8px 8px 26px 26px;
+  border: 2px solid rgba(220, 240, 255, 0.55);
+  background: rgba(180, 220, 255, 0.08);
+  overflow: hidden;
+  flex: 0 0 auto;
+  box-shadow: 0 12px 24px rgba(0, 0, 0, 0.4);
+}
+.dining-liquid {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: var(--fill);
+  background: linear-gradient(180deg, #ffb066, #e2633d);
+  transition: height 0.45s ease;
+  box-shadow: inset 0 8px 0 rgba(255, 255, 255, 0.22);
+}
+.dining-glass.hot .dining-liquid {
+  background: linear-gradient(180deg, #9c6b45, #5b3a24);
+}
+.dining-straw {
+  position: absolute;
+  top: -12px;
+  right: 18%;
+  width: 6px;
+  height: 90%;
+  border-radius: 999px;
+  background: linear-gradient(180deg, #ff8f6b, #ffe0b0);
+  transform: rotate(8deg);
+  opacity: 0.85;
+}
+.dining-glass.sip-anim { animation: dining-sip 0.5s ease; }
+@keyframes dining-sip {
+  0% { transform: rotate(0) translateY(0); }
+  40% { transform: rotate(-14deg) translateY(-4px); }
+  100% { transform: rotate(0) translateY(0); }
+}
+.dining-toast-anim {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: clamp(84px, 22vw, 150px);
+  opacity: 0;
+  pointer-events: none;
+  z-index: 5;
+}
+.dining-toast-anim.clink-anim { animation: dining-clink 1s ease; }
+@keyframes dining-clink {
+  0% { opacity: 0; transform: scale(0.5) rotate(-12deg); }
+  25% { opacity: 1; transform: scale(1.12) rotate(6deg); }
+  55% { opacity: 1; transform: scale(1) rotate(-4deg); }
+  100% { opacity: 0; transform: scale(1.25) translateY(-16px); }
+}
+.dining-line {
+  min-height: 24px;
+  margin: 10px 0 6px;
+  font-size: 18px;
+  font-weight: 600;
+  color: #fff0d9;
+  text-align: center;
+}
+.dining-pips {
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.dining-pip {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 1px solid rgba(255, 200, 121, 0.5);
+  background: transparent;
+}
+.dining-pip.on {
+  background: #ffc879;
+  box-shadow: 0 0 8px rgba(255, 200, 121, 0.6);
+}
+.dining-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: center;
+}
+.dining-actions button {
+  min-height: 48px;
+  font-size: 15px;
+  font-weight: 600;
+  flex: 1 1 auto;
+  min-width: 120px;
+}
+.dining-meals {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(128px, 1fr));
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.dining-meal-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 52px;
+  justify-content: flex-start;
+}
+.dining-meal-btn.active {
+  border-color: #ffc879;
+  box-shadow: 0 0 0 1px #ffc879 inset;
+  background: rgba(70, 45, 22, 0.85);
+}
+.dining-meal-icon {
+  font-size: 24px;
+  line-height: 1;
+}
+.dining-cam-card.camera-on {
+  border-color: rgba(124, 240, 195, 0.55);
+}
+.dining-guess-result {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(130, 160, 200, 0.25);
+  background: rgba(8, 14, 26, 0.7);
+  line-height: 1.5;
+}
+.dining-guess-result p {
+  margin: 6px 0;
+}
+@media (max-width: 480px) {
+  .dining-scene {
+    min-height: 210px;
+    gap: 12px;
+  }
+  .dining-actions button {
+    min-width: 100%;
+  }
+  .dining-meals {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dining-steam span,
+  .dining-plate.bite-anim,
+  .dining-glass.sip-anim,
+  .dining-toast-anim.clink-anim {
+    animation: none;
+  }
+}

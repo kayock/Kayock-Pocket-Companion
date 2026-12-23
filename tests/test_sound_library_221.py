@@ -1,4 +1,4 @@
-"""Pocket Companion 2.2.3 — expressive CC0 sound library contracts."""
+"""Pocket Companion 2.3.0-rc1 — expressive CC0 sound library contracts."""
 import json
 import shutil
 import subprocess
@@ -18,11 +18,11 @@ SOUND_DIR = ROOT / "web" / "assets" / "sounds"
 def test_version_221():
     from server import __version__
 
-    assert __version__ == "2.2.3"
+    assert __version__ == "2.3.0-rc1"
     voice = (ROOT / "web" / "js" / "voice.js").read_text(encoding="utf-8")
     assert "speech" in voice  # existing voice engine preserved
     assert 'ADVANCED_GREETING = "Greetings and salutations, fellow human!"' in APP
-    assert 'version: "2.2.3"' in APP
+    assert 'version: "2.3.0-rc1"' in APP
 
 
 def test_js_sound_library_runtime():
@@ -72,7 +72,7 @@ def test_bundled_assets_trimmed_normalized_local_and_offline():
     assert "fetchImpl(BASE_URL + sound.file" in LIB
     # Service worker caches the library and every bundled sound for offline use.
     assert '"/js/sound-library.js"' in SW
-    assert 'CACHE = "kpc-shell-v2.2.3"' in SW
+    assert 'CACHE = "kpc-shell-v2.3.0-rc1"' in SW
     for item in files:
         assert f'"/assets/sounds/{item["file"]}"' in SW
     # ffprobe confirms durations are short and mono/44.1k where available.
@@ -136,10 +136,10 @@ def test_settings_audition_gallery_and_controls():
     assert 'id="soundMuted"' in SETTINGS
     assert 'id="soundVolume"' in SETTINGS
     assert 'id="soundStopBtn"' in SETTINGS
-    assert 'src="/js/sound-library.js?v=2.2.3"' in SETTINGS
+    assert 'src="/js/sound-library.js?v=2.3.0-rc1"' in SETTINGS
     assert "renderSoundGallery" in SETTINGS and "auditionSound" in SETTINGS
     assert "data-sound-play" in SETTINGS
     assert "soundEnabled" in SETTINGS and "soundVolume" in SETTINGS
-    assert "/js/sound-library.js?v=2.2.3" in INDEX
+    assert "/js/sound-library.js?v=2.3.0-rc1" in INDEX
     assert ".sound-gallery" in CSS
     assert "Sound Library" in SETTINGS

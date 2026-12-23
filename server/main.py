@@ -41,6 +41,7 @@ from . import vision as vis
 from . import tools as tools_mod
 from . import companion as comp_mod
 from . import setup as setup_mod
+from . import life_modes as life_modes_mod
 
 logging.basicConfig(
     level=logging.INFO,
@@ -384,6 +385,7 @@ async def _ollama_keepalive_loop() -> None:
 async def on_startup() -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     mem.init_db()
+    life_modes_mod.init_db()
     comp_mod._conn().close()
     reload_cfg()
     st = config_status()
@@ -2963,6 +2965,7 @@ async def checkin(body: CheckinIn | None = None) -> dict[str, Any]:
 
 # ---------- 2.1 companion APIs ----------
 app.include_router(comp_mod.create_router(cfg, require_chat_auth, require_admin))
+app.include_router(life_modes_mod.create_router(require_chat_auth, require_admin))
 
 
 # ---------- static / PWA ----------

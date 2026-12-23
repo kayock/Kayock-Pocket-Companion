@@ -1,34 +1,44 @@
 # Kayock Pocket Companion
 
-**v2.2.3 Expressive Robot Palette Default (verified release)** — local-first animated AI companion for iPhone, Android, tablets, Cardputer ADV, and desktop browsers.
+**v2.3.0-rc1 Life Modes Edition (release candidate)** — local-first animated AI companion for iPhone, Android, tablets, Cardputer ADV, and desktop browsers.
 
-See [docs/RELEASE_NOTES_2.2.3.md](docs/RELEASE_NOTES_2.2.3.md) and [docs/SOUND_LIBRARY.md](docs/SOUND_LIBRARY.md).
+See [docs/RELEASE_NOTES_2.3.0-rc1.md](docs/RELEASE_NOTES_2.3.0-rc1.md) and [docs/LIFE_MODES_2.3.md](docs/LIFE_MODES_2.3.md). Production `:7475` remains on verified v2.2.3 until hands-on testing signs off this candidate; the candidate runs on preview `:7476`.
 
 Inspired by LOOI, EMO, and Stack-chan — **no robotic hardware required**. Mount a phone on a magnetic charging stand and it becomes the companion.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-6be6dd.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-2.2.3-85a7ff.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-2.3.0--rc1-85a7ff.svg)](CHANGELOG.md)
 
-**Product homepage:** [GitHub Pages](https://kayock.github.io/Kayock-Pocket-Companion/) · **Releases:** [v2.2.3](https://github.com/kayock/Kayock-Pocket-Companion/releases/tag/v2.2.3) · **Getting Started:** [docs/GETTING_STARTED_2.2.md](docs/GETTING_STARTED_2.2.md)
+**Product homepage:** [GitHub Pages](https://kayock.github.io/Kayock-Pocket-Companion/) · **Releases:** [v2.3.0-rc1](https://github.com/kayock/Kayock-Pocket-Companion/releases/tag/v2.3.0-rc1) · **Getting Started:** [docs/GETTING_STARTED_2.2.md](docs/GETTING_STARTED_2.2.md)
 
-> **Release scope:** v2.2.1 adds the verified CC0 expressive sound library, human giggle greeting and Settings audition gallery to the v2.2.0 Easy Install Edition. Automated suites and preview browser checks passed; production was promoted with a v2.2.0 rollback backup. Physical audio/Android/iPhone/Cardputer hardware checks remain open. Existing installs keep their policy, model, voices, memory and Bridge settings.
+> **Release scope:** v2.3.0-rc1 is the Life Modes Edition built on verified v2.2.3. It adds a unified mode engine, twelve complete modes (Bedtime, Desk, Thinking, Kitchen, Dining, Party, Movie Night, Study Buddy, Stargazer, Adventure, Pet Companion, Date Night), ten original CC0 mode sounds, eight original CC0 example recipes with JSON/JSON-LD/URL import, and an offline astronomy catalog. Automated Python/Node/browser suites and preview screenshots passed on synthetic tests. Physical device/audio/camera/Cardputer checks remain open; see [docs/PHYSICAL_TEST_CHECKLIST_2.3.0-rc1.md](docs/PHYSICAL_TEST_CHECKLIST_2.3.0-rc1.md). Production `:7475` was not modified.
 
-## Download v2.2.3
+## Download v2.3.0-rc1
 
-- Source archive: [Kayock-Pocket-Companion-v2.2.3.tar.gz](https://github.com/kayock/Kayock-Pocket-Companion/releases/download/v2.2.3/Kayock-Pocket-Companion-v2.2.3.tar.gz)
-- Checksums: [`releases/Kayock-Pocket-Companion-v2.2.3.sha256`](releases/Kayock-Pocket-Companion-v2.2.3.sha256)
-- Release notes: [docs/RELEASE_NOTES_2.2.3.md](docs/RELEASE_NOTES_2.2.3.md) · Sound library: [docs/SOUND_LIBRARY.md](docs/SOUND_LIBRARY.md) · Rollback: [docs/ROLLBACK_2.2.3.md](docs/ROLLBACK_2.2.3.md)
-- Android APK and Cardputer firmware are unchanged from [v2.2.0](https://github.com/kayock/Kayock-Pocket-Companion/releases/tag/v2.2.0).
+- Source archive: [Kayock-Pocket-Companion-v2.3.0-rc1.tar.gz](https://github.com/kayock/Kayock-Pocket-Companion/releases/download/v2.3.0-rc1/Kayock-Pocket-Companion-v2.3.0-rc1.tar.gz)
+- Checksums: [`releases/Kayock-Pocket-Companion-v2.3.0-rc1.sha256`](releases/Kayock-Pocket-Companion-v2.3.0-rc1.sha256)
+- Release notes: [docs/RELEASE_NOTES_2.3.0-rc1.md](docs/RELEASE_NOTES_2.3.0-rc1.md) · Life Modes: [docs/LIFE_MODES_2.3.md](docs/LIFE_MODES_2.3.md) · Licenses: [docs/LICENSES_2.3.md](docs/LICENSES_2.3.md) · Sound library: [docs/SOUND_LIBRARY.md](docs/SOUND_LIBRARY.md) · Rollback: [docs/ROLLBACK_2.3.0-rc1.md](docs/ROLLBACK_2.3.0-rc1.md) · Physical checklist: [docs/PHYSICAL_TEST_CHECKLIST_2.3.0-rc1.md](docs/PHYSICAL_TEST_CHECKLIST_2.3.0-rc1.md)
+- Android APK and Cardputer firmware are unchanged from [v2.2.0](https://github.com/kayock/Kayock-Pocket-Companion/releases/tag/v2.2.0). Cardputer Life Modes protocol is documentation only ([docs/CARDPUTER_LIFE_MODES.md](docs/CARDPUTER_LIFE_MODES.md)); no hardware is flashed or required.
 
 Quick start on Linux:
 
 ```bash
-git clone --branch v2.2.3 --depth 1 https://github.com/kayock/Kayock-Pocket-Companion.git
+git clone --branch v2.3.0-rc1 --depth 1 https://github.com/kayock/Kayock-Pocket-Companion.git
 cd Kayock-Pocket-Companion
 ./deploy/install.sh
 ```
 
 Then open `https://<your-server-ip>:7475/setup`, scan for your Ollama or llama.cpp server, choose a model, test and save. Text-only, offline, phone/tablet, local voice/vision and troubleshooting steps are in [Getting Started 2.2](docs/GETTING_STARTED_2.2.md).
+
+## New in 2.3.0-rc1 — Life Modes Edition
+
+- **Unified mode engine:** touch/keyboard/voice launcher on the main face, animated corner companion when a mode needs the screen, instant return to the full-screen face, per-device/profile preferences, fast switching and automatic release of timers, audio, camera and speech on exit.
+- **Twelve complete modes:** Bedtime, Desk, Thinking, Kitchen, Dining, Party, Movie Night, Study Buddy, Stargazer, Adventure, Pet Companion and Date Night, each with its own layout, personality, expressions, sounds, speech and saved session state.
+- **Kitchen:** original CC0 example recipes, recipe cards with readable steps, hands-free next/back/repeat, named timers, servings scaling, pantry search, substitutions, consolidated shopping lists, favorites/search/dedupe/offline fallback, and JSON/JSON-LD/public-URL import with attribution and SSRF protection. No copyrighted recipe photos/cards or HelloFresh crawler code are used.
+- **Stargazer:** red-lit offline sky map from a bundled CC0 bright-star catalog (114 stars / 43 constellations), computed planet predictions, manual location/time, confidence labels and optional bright-point photo analysis. Predictions are clearly separated from photo matches; no invented identifications.
+- **Expressive additions:** ten original CC0 synthesized mode sounds (19 total), eight new activity reactions, cooldowns and speech-overlap protection; signature giggle and robot palette preserved.
+- **Preserved architecture:** Station UI/coordination only, LAN workers for inference, no Station fallback, selected vs actual model/host display, offline/text use without optional services, and existing faces, voices, games, memories, Bridge and Cardputer protocol compatibility.
+- **Docs and verification:** release notes, licenses/credits, physical checklist, rollback and Cardputer protocol docs above; `tests/test_life_modes_23x.py`, `tests/js_life_modes_23x.test.js` and `tests/browser_life_modes.test.js` added.
 
 ## New in 2.2 — Easy Install Edition
 
@@ -56,6 +66,7 @@ These screenshots were captured from the production build using a fresh syntheti
 
 ## Features
 
+- **Life Modes (2.3.0-rc1):** unified engine with twelve modes (Bedtime, Desk, Thinking, Kitchen, Dining, Party, Movie Night, Study Buddy, Stargazer, Adventure, Pet Companion, Date Night), animated corner companion, per-device/profile saved state, original CC0 sounds/recipes/catalog, JSON/JSON-LD/URL recipe import, and honest predicted astronomy. See [docs/LIFE_MODES_2.3.md](docs/LIFE_MODES_2.3.md).
 - **Ultra 2.1 memory and continuity:** structured turn digests, two-stage FTS5 recall (18/18 hit@5, MRR 0.972, profile isolation), optional remote-only semantic recall using Portable `nomic-embed-text:v1.5` (9/10 vs 3/10 FTS on paraphrases), fact provenance/edit/forget, TTL and correction/deletion propagation, Continuity Butler (where work stopped, due resurfacing), Teach Me skills, memory proposals/conflicts and profile isolation.
 - **Existing lab default preserved:** Existing Station lab deployments keep their configured default model; new installs choose their own model in Setup. Selected vs actual model/provider/host is visible on the main screen and Settings.
 - **Remote-LAN-only inference:** Ultra chat, vision/OCR, TTS, STT and optional embeddings route to configured LAN workers (Portable); Station inference is blocked by policy. Lab Readiness verifies availability read-only without starting jobs or loading Station models.

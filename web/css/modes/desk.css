@@ -1,0 +1,104 @@
+/* Desk mode — v2.3.0-rc1 */
+body[data-life-mode="desk"] .desk-hero {
+  background: linear-gradient(150deg, rgba(22, 38, 64, 0.92), rgba(8, 14, 26, 0.92));
+  border-color: rgba(94, 200, 255, 0.35);
+}
+body[data-life-mode="desk"] .desk-hero-top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 10px;
+}
+body[data-life-mode="desk"] .desk-clock {
+  font: 700 clamp(44px, 12vw, 104px) / 0.95 var(--font-display, "Avenir Next", sans-serif);
+  letter-spacing: 0.02em;
+  color: #e9f7ff;
+  text-shadow: 0 0 32px rgba(94, 200, 255, 0.35);
+  font-variant-numeric: tabular-nums;
+}
+body[data-life-mode="desk"] .desk-date {
+  font-size: clamp(13px, 2vw, 17px);
+  color: var(--lm-muted);
+  margin-bottom: 6px;
+}
+body[data-life-mode="desk"] .desk-grid {
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  align-items: start;
+}
+body[data-life-mode="desk"] .desk-wide {
+  grid-column: 1 / -1;
+}
+body[data-life-mode="desk"] .desk-focus-time {
+  font-variant-numeric: tabular-nums;
+  margin: 4px 0 2px;
+  color: #9bf6d8;
+}
+body[data-life-mode="desk"] .desk-presets button {
+  min-width: 76px;
+}
+body[data-life-mode="desk"] .desk-num {
+  width: 76px;
+  text-align: center;
+}
+body[data-life-mode="desk"] .desk-grow {
+  flex: 1 1 160px;
+  min-width: 120px;
+}
+body[data-life-mode="desk"] .desk-rem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+body[data-life-mode="desk"] .desk-rem.done {
+  opacity: 0.62;
+}
+body[data-life-mode="desk"] .desk-rem-main {
+  min-width: 0;
+  flex: 1 1 160px;
+  overflow-wrap: anywhere;
+}
+body[data-life-mode="desk"] .desk-brief {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+  margin: 10px 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(6, 11, 22, 0.65);
+  border: 1px solid rgba(130, 160, 200, 0.16);
+  font-size: 14px;
+}
+body[data-life-mode="desk"] .desk-lab,
+body[data-life-mode="desk"] .desk-status {
+  margin-top: 10px;
+  overflow-wrap: anywhere;
+  line-height: 1.45;
+}
+body[data-life-mode="desk"] .desk-line {
+  font-size: 13px;
+  padding: 3px 0;
+  border-bottom: 1px dashed rgba(130, 160, 200, 0.14);
+}
+body[data-life-mode="desk"] .desk-strong {
+  font-weight: 700;
+  color: #c8ffef;
+  margin: 0 0 6px;
+}
+body[data-life-mode="desk"] .lm-label {
+  margin: 10px 0 6px;
+  font-size: 12px;
+  color: var(--lm-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+@media (max-width: 480px) {
+  body[data-life-mode="desk"] .desk-grid {
+    grid-template-columns: 1fr;
+  }
+  body[data-life-mode="desk"] .desk-clock {
+    font-size: clamp(40px, 16vw, 64px);
+  }
+}

@@ -366,6 +366,91 @@
     oscillators: [{ channel: "tilt", amp: 0.07, freq: 0.5, phase: 0.3 }],
   });
 
+  // Life Modes activity reactions (v2.3). Original Pocket expressions.
+  reaction("munch", {
+    label: "Munch",
+    group: "activity",
+    blurb: "Happy little chewing bob with bright eyes.",
+    duration: 1200,
+    priority: 4,
+    channels: { eyeOpen: 0.1, eyeShape: 0.14, squash: 0.12, brightness: 0.08 },
+    oscillators: [
+      { channel: "squash", amp: 0.16, freq: 5.2, phase: 0 },
+      { channel: "tilt", amp: 0.04, freq: 2.6, phase: 0.4 },
+    ],
+  });
+  reaction("sip", {
+    label: "Sip",
+    group: "activity",
+    blurb: "Small contented lift and slow blink.",
+    duration: 1300,
+    priority: 4,
+    channels: { eyeOpen: -0.08, eyeShape: 0.08, tilt: 0.05, brightness: 0.05 },
+    oscillators: [{ channel: "gazeY", amp: 0.1, freq: 1.1, phase: 0.4 }],
+  });
+  reaction("cheers", {
+    label: "Cheers",
+    group: "activity",
+    blurb: "Bouncy toast with sparkle and a jaunty tilt.",
+    duration: 1500,
+    priority: 5,
+    channels: { eyeOpen: 0.14, eyeShape: 0.18, brightness: 0.14, stretch: 0.14, tilt: 0.05 },
+    oscillators: [
+      { channel: "squash", amp: 0.3, freq: 3.4, phase: 0 },
+      { channel: "tilt", amp: 0.16, freq: 2.1, phase: 0.5 },
+    ],
+  });
+  reaction("sleepy", {
+    label: "Sleepy",
+    group: "activity",
+    blurb: "Drooping lids, slow breathing and a soft yawn stretch.",
+    duration: 2400,
+    priority: 3,
+    riseMs: 520,
+    fallMs: 800,
+    channels: { eyeOpen: -0.2, blinkRate: -0.3, breathRate: -0.3, breathAmp: 0.18, tilt: 0.08 },
+    oscillators: [{ channel: "eyeOpen", amp: -0.12, freq: 0.7, phase: 0.2 }],
+  });
+  reaction("concentrate", {
+    label: "Concentrate",
+    group: "activity",
+    blurb: "Narrowed focus, steady gaze, tiny rhythmic nod.",
+    duration: 1900,
+    priority: 3,
+    channels: { eyeOpen: -0.06, eyeShape: -0.1, gazeY: -0.06, blinkRate: -0.25, squash: 0.05 },
+    oscillators: [{ channel: "gazeX", amp: 0.06, freq: 0.9, phase: 0 }],
+  });
+  reaction("appreciate", {
+    label: "Appreciate",
+    group: "activity",
+    blurb: "Warm, slow pleased squint with a gentle sway.",
+    duration: 1600,
+    priority: 4,
+    channels: { eyeOpen: 0.08, eyeShape: 0.16, warmth: 0, brightness: 0.1, tilt: 0.04 },
+    oscillators: [{ channel: "tilt", amp: 0.08, freq: 1.4, phase: 0.2 }],
+  });
+  reaction("excited", {
+    label: "Excited",
+    group: "activity",
+    blurb: "Quick gleeful bounce with wide sparkle eyes.",
+    duration: 1300,
+    priority: 5,
+    channels: { eyeOpen: 0.18, eyeShape: 0.2, brightness: 0.18, stretch: 0.16 },
+    oscillators: [
+      { channel: "squash", amp: 0.42, freq: 5.5, phase: 0 },
+      { channel: "eyeShape", amp: 0.12, freq: 5.5, phase: 0.6 },
+    ],
+  });
+  reaction("dice_roll", {
+    label: "Dice roll",
+    group: "activity",
+    blurb: "Curious glance down and back up as dice tumble.",
+    duration: 1000,
+    priority: 4,
+    channels: { eyeOpen: 0.1, tilt: 0.06, gazeY: 0.18, brightness: 0.06 },
+    oscillators: [{ channel: "tilt", amp: 0.12, freq: 4.4, phase: 0 }],
+  });
+
   const IDLE_POOL = REACTION_LIST.filter((r) => r.group === "idle").map((r) => r.id);
 
   const CONTEXT_BASE = {

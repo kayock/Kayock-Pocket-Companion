@@ -1,0 +1,121 @@
+/* Study Buddy mode — v2.3.0-rc1 */
+body[data-life-mode="study"] .study-hero {
+  background: linear-gradient(150deg, rgba(16, 44, 54, 0.9), rgba(9, 15, 28, 0.92));
+  border-color: rgba(94, 224, 190, 0.32);
+}
+body[data-life-mode="study"] .study-grid {
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  align-items: start;
+}
+body[data-life-mode="study"] .study-wide {
+  grid-column: 1 / -1;
+}
+body[data-life-mode="study"] .study-grow {
+  flex: 1 1 150px;
+  min-width: 110px;
+}
+body[data-life-mode="study"] .study-deckinput {
+  width: 130px;
+}
+body[data-life-mode="study"] .study-review,
+body[data-life-mode="study"] .study-quiz {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+}
+body[data-life-mode="study"] .study-front {
+  padding: 18px 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(94, 224, 190, 0.3);
+  background: rgba(6, 16, 24, 0.72);
+  font: 700 clamp(18px, 2.6vw, 24px) / 1.35 var(--font-display, "Avenir Next", sans-serif);
+  text-align: center;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+body[data-life-mode="study"] .study-back {
+  padding: 14px;
+  border-radius: 14px;
+  border: 1px dashed rgba(130, 160, 200, 0.4);
+  background: rgba(14, 25, 42, 0.75);
+  font-size: 16px;
+  line-height: 1.45;
+  text-align: center;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
+body[data-life-mode="study"] .study-grades button {
+  min-width: 78px;
+  flex: 1 1 70px;
+}
+body[data-life-mode="study"] .study-options {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 8px;
+}
+body[data-life-mode="study"] .study-option {
+  width: 100%;
+  text-align: left;
+  min-height: 46px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+body[data-life-mode="study"] .study-option.correct {
+  border-color: #6be6a8;
+  background: rgba(22, 88, 64, 0.65);
+  color: #e6fff4;
+}
+body[data-life-mode="study"] .study-option.wrong {
+  border-color: #ff8aa5;
+  background: rgba(88, 26, 40, 0.65);
+  color: #ffe0e8;
+}
+body[data-life-mode="study"] .study-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+body[data-life-mode="study"] .study-itemtext {
+  flex: 1 1 170px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+body[data-life-mode="study"] .study-itemfront {
+  font-weight: 700;
+  font-size: 14px;
+}
+body[data-life-mode="study"] .study-cardlist {
+  margin-top: 10px;
+  max-height: 420px;
+  overflow: auto;
+}
+body[data-life-mode="study"] .study-io {
+  width: 100%;
+  min-height: 92px;
+  margin: 8px 0;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 12px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+body[data-life-mode="study"] .study-progress h4 {
+  margin: 12px 0 6px;
+}
+body[data-life-mode="study"] .study-cardlist input[type="text"],
+body[data-life-mode="study"] .study-item input {
+  min-height: 38px;
+}
+@media (max-width: 480px) {
+  body[data-life-mode="study"] .study-grid {
+    grid-template-columns: 1fr;
+  }
+  body[data-life-mode="study"] .study-deckinput {
+    width: 100%;
+    flex: 1 1 120px;
+  }
+}

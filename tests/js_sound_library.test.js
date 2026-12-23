@@ -259,7 +259,7 @@ function fakeAudioContext() {
   }
   for (let i = 0; i < expectedIds.length; i++) assert.strictEqual(seenIds[i], expectedIds[i]);
   for (const id of expectedIds) assert.ok(lib.SOUND_BY_ID[id], `missing sound ${id}`);
-  assert.strictEqual(lib.SOUNDS.length, 9);
+  assert.strictEqual(lib.SOUNDS.length, 19);
 
   // Emotion-based selection keeps sounds tied to face/emotion context.
   player.stopAll();

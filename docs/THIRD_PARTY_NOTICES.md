@@ -76,3 +76,23 @@ The files were trimmed, faded, peak-normalized and re-encoded locally as mono
 `web/assets/sounds/CREDITS.md`, `web/assets/sounds/CREDITS.json` and
 `docs/SOUND_LIBRARY.md`. No microphone access, remote streaming or TTS voice
 change is used for sound effects.
+
+## Life Modes original assets and data (CC0 1.0, v2.3.0-rc1)
+
+- **Mode sounds:** `web/assets/sounds/mode_*.mp3` (10 files) were synthesized
+  from scratch by `scripts/generate_mode_sounds.py` for this project and are
+  dedicated to CC0 1.0. No third-party recordings or samples are used.
+- **Example recipes:** the eight seeded recipes in `server/life_modes.py` are
+  project-authored originals dedicated to CC0 1.0. No HelloFresh or other
+  third-party recipe text, photos or cards are bundled, and no HelloFresh
+  crawler code was reused (`devosland/hellofresh` had no license;
+  `alexcodito/HelloFreshCrawler` scrapes copyrighted content).
+- **Bright-star catalog:** `web/assets/astronomy/bright_stars.json` is a CC0
+  1.0 compilation of public-domain factual star positions/magnitudes and
+  IAU-recognized names, with explicit uncertainty notes. It is not copied
+  from copyrighted star-chart artwork.
+- **Planet math and photo helper:** original implementations using standard
+  low-precision orbital elements; predictions are labeled and photo analysis
+  makes no identification/plate-solving claim.
+
+Full details: `docs/LICENSES_2.3.md`.

@@ -2,6 +2,32 @@
 
 All notable changes to Kayock Pocket Companion are documented here.
 
+## [2.3.0-rc1] — 2026-12-23 — Life Modes Edition (release candidate)
+
+Release candidate deployed to preview `:7476` only; production `:7475` stays on verified v2.2.3.
+
+### Added
+- Unified Life Modes engine (`web/js/mode-engine.js`, `web/css/life-modes.css`) with a touch/keyboard/voice launcher, animated corner companion, instant full-face return chip, per-device/profile preferences and per-mode state stored locally and synced through `/api/life/prefs` and `/api/life/state`, plus automatic release of timers, audio, camera streams, Web Audio contexts and speech on exit.
+- Twelve complete Life Modes: Bedtime, Desk, Thinking, Kitchen, Dining, Party, Movie Night, Study Buddy, Stargazer, Adventure, Pet Companion and Date Night, each with its own JS module and scoped CSS theme.
+- Kitchen backend (`server/life_modes.py`): SQLite tables `life_prefs`, `life_state`, `recipes`, `recipe_favorites`; 8 original CC0 example recipes; recipe search/tag/pantry/favorites/dedupe/edit/delete; substitutions; consolidated shopping lists; JSON/schema.org JSON-LD/URL import with attribution, 8 s timeout, 2 MB limit, SSRF guard and no photo downloads.
+- Stargazer offline catalog `web/assets/astronomy/bright_stars.json` (114 stars, 43 constellations, CC0) with computed planet predictions, confidence/evidence labels and bright-point photo helper that never claims star matching.
+- Ten original CC0 synthesized mode sounds in `web/assets/sounds/mode_*.mp3` (`scripts/generate_mode_sounds.py`), sound library expanded to 19 sounds with event mappings and cooldowns, and eight new expression reactions (`munch`, `sip`, `cheers`, `sleepy`, `concentrate`, `appreciate`, `excited`, `dice_roll`).
+- Docs: `docs/RELEASE_NOTES_2.3.0-rc1.md`, `docs/LIFE_MODES_2.3.md`, `docs/LICENSES_2.3.md`, `docs/CARDPUTER_LIFE_MODES.md`, `docs/ROLLBACK_2.3.0-rc1.md`, `docs/PHYSICAL_TEST_CHECKLIST_2.3.0-rc1.md`; updated credits, sound library, third-party notices, README and product page.
+- Tests: `tests/test_life_modes_23x.py` (23 tests), `tests/js_life_modes_23x.test.js`, `tests/browser_life_modes.test.js` (Playwright synthetic browser test), preview screenshots under `docs/screenshots/v2.3.0-rc1/`.
+- Cardputer read-only command protocol `kpc-life-mode/1` exposed via `/api/life/modes`; no firmware flashed or hardware required.
+
+### Changed
+- Version, cache busters, service worker shell cache and docs updated to `2.3.0-rc1` / `kpc-shell-v2.3.0-rc1`.
+- Service worker shell includes all Life Modes JS/CSS, astronomy catalog and new sounds for offline use.
+- `app.js` voice control routes Life Modes commands (`open <mode> mode`, `open life modes`, `next`/`back`/`repeat`, `exit mode`) before general chat.
+
+### Preserved
+- Existing faces, voices, games, memories, Samwise Bridge, Arcade, Lab Readiness, PWA behavior, LAN-worker-only inference, Bryce Q4 default and production `:7475` on verified v2.2.3.
+- Signature greeting giggle, robot sound palette default, speech-overlap protection and user voice/sound settings.
+
+### Verification
+- Synthetic: full Python suite `237 passed`; all Node suites passed; headless Chromium browser test 14 groups passed on preview `:7476` (desktop + 375x667 portrait, offline, provider outage, timer accuracy, persistence, media/audio cleanup). Physical device testing remains open.
+
 ## [2.2.3] — 2026-12-22 — Reliable Service-Worker and HTTPS Migration (released)
 
 Released as tag `v2.2.3` after reproducing the Station Firefox `"Starting…"`

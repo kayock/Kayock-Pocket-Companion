@@ -1,0 +1,238 @@
+/* Adventure — warm tabletop parchment and candle theme */
+body[data-life-mode="adventure"] #lifeModePanel {
+  background:
+    radial-gradient(900px 520px at 15% -10%, rgba(214, 150, 70, 0.16), transparent 60%),
+    radial-gradient(800px 600px at 100% 100%, rgba(120, 70, 160, 0.14), transparent 55%),
+    #0d0a08;
+  --lm-accent: #f3c377;
+  --lm-accent-2: #d98a4b;
+  --lm-border: rgba(243, 195, 119, 0.28);
+  --lm-text: #f6ead8;
+  --lm-muted: #c6b195;
+  --lm-card: rgba(30, 23, 17, 0.9);
+}
+body[data-life-mode="adventure"] .lm-panel-head {
+  background: rgba(16, 12, 9, 0.94);
+  border-bottom-color: rgba(243, 195, 119, 0.22);
+}
+body[data-life-mode="adventure"] .lm-panel-icon,
+body[data-life-mode="adventure"] .lm-panel-title {
+  color: #f7cf8e;
+}
+body[data-life-mode="adventure"] .life-mode-panel button {
+  background: rgba(46, 34, 24, 0.92);
+  border-color: rgba(243, 195, 119, 0.34);
+  color: #f6ead8;
+}
+body[data-life-mode="adventure"] .life-mode-panel button.primary {
+  background: linear-gradient(160deg, #9d5c1f, #6f3d16);
+  border-color: rgba(243, 195, 119, 0.75);
+  color: #fff7e8;
+  font-weight: 700;
+}
+body[data-life-mode="adventure"] .life-mode-panel button:hover {
+  border-color: #f3c377;
+}
+body[data-life-mode="adventure"] .life-mode-panel input,
+body[data-life-mode="adventure"] .life-mode-panel select,
+body[data-life-mode="adventure"] .life-mode-panel textarea {
+  background: rgba(18, 13, 9, 0.92);
+  border-color: rgba(243, 195, 119, 0.3);
+  color: #f6ead8;
+  color-scheme: dark;
+}
+body[data-life-mode="adventure"] .lm-hero {
+  background: linear-gradient(160deg, rgba(52, 37, 24, 0.88), rgba(20, 14, 10, 0.9));
+  border-color: rgba(243, 195, 119, 0.26);
+}
+body[data-life-mode="adventure"] .lm-card {
+  border-color: rgba(243, 195, 119, 0.2);
+}
+body[data-life-mode="adventure"] .lm-pill {
+  background: rgba(42, 31, 21, 0.85);
+  border-color: rgba(243, 195, 119, 0.3);
+  color: #e3cba7;
+}
+body[data-life-mode="adventure"] .lm-pill.ok {
+  border-color: rgba(243, 195, 119, 0.65);
+  color: #ffe3b8;
+}
+body[data-life-mode="adventure"] .adv-nav {
+  gap: 6px;
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  padding: 6px;
+  border-radius: 14px;
+  background: rgba(14, 10, 8, 0.92);
+  border: 1px solid rgba(243, 195, 119, 0.2);
+}
+body[data-life-mode="adventure"] .adv-tab {
+  flex: 1 1 auto;
+  min-height: 42px;
+  font-weight: 600;
+}
+body[data-life-mode="adventure"] .adv-tab.active {
+  border-color: #f3c377 !important;
+  background: rgba(110, 68, 28, 0.75) !important;
+  color: #fff3dd !important;
+}
+body[data-life-mode="adventure"] .adv-status {
+  min-height: 18px;
+  font-size: 12px;
+  color: #d9b98a;
+}
+body[data-life-mode="adventure"] .adv-section[hidden] {
+  display: none;
+}
+body[data-life-mode="adventure"] .adv-form {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin-bottom: 10px;
+}
+body[data-life-mode="adventure"] .adv-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--lm-muted);
+}
+body[data-life-mode="adventure"] .adv-stat-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+body[data-life-mode="adventure"] .adv-char-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+body[data-life-mode="adventure"] .adv-char-card.active {
+  border-color: rgba(243, 195, 119, 0.7);
+}
+body[data-life-mode="adventure"] .adv-char-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+}
+body[data-life-mode="adventure"] .adv-campaign-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+body[data-life-mode="adventure"] .adv-sheet {
+  margin-bottom: 2px;
+}
+body[data-life-mode="adventure"] .adv-sheet-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 8px;
+  font-size: 15px;
+}
+body[data-life-mode="adventure"] .adv-resolve {
+  color: #f3c377;
+  font-weight: 700;
+  font-size: 13px;
+}
+body[data-life-mode="adventure"] .adv-scene {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+body[data-life-mode="adventure"] .adv-scene.ending {
+  border-color: rgba(243, 195, 119, 0.7);
+  box-shadow: 0 0 0 1px rgba(243, 195, 119, 0.35) inset;
+}
+body[data-life-mode="adventure"] .adv-scene-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+body[data-life-mode="adventure"] .adv-scene-title h3 {
+  margin: 0;
+  font: 700 clamp(18px, 2.6vw, 24px) / 1.2 var(--font-display, "Avenir Next", sans-serif);
+  color: #f8d8a4;
+}
+body[data-life-mode="adventure"] .adv-scene-text {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.65;
+  color: #f0e1c8;
+}
+body[data-life-mode="adventure"] .adv-choice {
+  justify-content: flex-start;
+  text-align: left !important;
+  min-height: 48px;
+  line-height: 1.35;
+  background: rgba(42, 31, 21, 0.9) !important;
+}
+body[data-life-mode="adventure"] .adv-choice:hover {
+  background: rgba(72, 48, 26, 0.95) !important;
+}
+body[data-life-mode="adventure"] .adv-roll-note {
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px dashed rgba(243, 195, 119, 0.5);
+  color: #f6d7a4;
+  font-size: 12px;
+  line-height: 1.45;
+}
+body[data-life-mode="adventure"] .adv-voice-box h4 {
+  margin-bottom: 8px;
+}
+body[data-life-mode="adventure"] .adv-dice-out {
+  margin: 10px 0 2px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(243, 195, 119, 0.25);
+  background: rgba(16, 11, 8, 0.85);
+  font-size: 18px;
+  font-weight: 700;
+  color: #ffe0a8;
+  min-height: 48px;
+}
+body[data-life-mode="adventure"] .adv-dice-out.rolling {
+  animation: adv-roll-pop 0.42s ease;
+}
+@keyframes adv-roll-pop {
+  0% { transform: scale(0.96) rotate(-1.5deg); }
+  55% { transform: scale(1.03) rotate(1deg); }
+  100% { transform: scale(1) rotate(0); }
+}
+body[data-life-mode="adventure"] .adv-dice-quick button {
+  min-width: 54px;
+  font-weight: 700;
+}
+body[data-life-mode="adventure"] .adv-note-text {
+  white-space: pre-wrap;
+  line-height: 1.5;
+  margin-bottom: 6px;
+  color: #f2e4cd;
+}
+body[data-life-mode="adventure"] .lm-list-item .lm-row {
+  margin-top: 6px;
+}
+@media (max-width: 480px) {
+  body[data-life-mode="adventure"] .adv-tab {
+    padding: 8px 6px;
+    font-size: 12px;
+  }
+  body[data-life-mode="adventure"] .adv-scene-text {
+    font-size: 14px;
+  }
+  body[data-life-mode="adventure"] .adv-stat-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  body[data-life-mode="adventure"] .adv-dice-out.rolling {
+    animation: none;
+  }
+}

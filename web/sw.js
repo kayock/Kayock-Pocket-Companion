@@ -1,5 +1,5 @@
 /* Kayock Pocket Companion — offline application shell */
-const CACHE = "kpc-shell-v2.2.3"; // stable name kept for legacy compatibility tests
+const CACHE = "kpc-shell-v2.3.0-rc1"; // stable name kept for legacy compatibility tests
 
 // Required app-shell assets. Cache each independently so one missing icon cannot
 // break offline use of the core UI.
@@ -11,6 +11,7 @@ const SHELL_ASSETS = [
   "/css/app.css",
   "/css/setup.css",
   "/css/life-tools.css",
+  "/css/life-modes.css",
   "/js/kayock-vocab.js",
   "/js/kayock-voice-providers.js",
   "/js/face-sdk.js",
@@ -31,6 +32,32 @@ const SHELL_ASSETS = [
   "/js/samwise.js",
   "/js/life-tools.js",
   "/js/setup.js",
+  "/js/mode-engine.js",
+  "/js/modes/bedtime.js",
+  "/js/modes/desk.js",
+  "/js/modes/thinking.js",
+  "/js/modes/kitchen.js",
+  "/js/modes/dining.js",
+  "/js/modes/party.js",
+  "/js/modes/movie.js",
+  "/js/modes/study.js",
+  "/js/modes/stargazer.js",
+  "/js/modes/adventure.js",
+  "/js/modes/pet.js",
+  "/js/modes/date.js",
+  "/css/modes/bedtime.css",
+  "/css/modes/desk.css",
+  "/css/modes/thinking.css",
+  "/css/modes/kitchen.css",
+  "/css/modes/dining.css",
+  "/css/modes/party.css",
+  "/css/modes/movie.css",
+  "/css/modes/study.css",
+  "/css/modes/stargazer.css",
+  "/css/modes/adventure.css",
+  "/css/modes/pet.css",
+  "/css/modes/date.css",
+  "/assets/astronomy/bright_stars.json",
   "/icons/icon-192.png",
   "/assets/sounds/giggle_soft.mp3",
   "/assets/sounds/giggle_cute.mp3",
@@ -41,6 +68,16 @@ const SHELL_ASSETS = [
   "/assets/sounds/startup_chirp.mp3",
   "/assets/sounds/startup_chirp_long.mp3",
   "/assets/sounds/disappointment.mp3",
+  "/assets/sounds/mode_eat_crunch.mp3",
+  "/assets/sounds/mode_sip.mp3",
+  "/assets/sounds/mode_cheers_clink.mp3",
+  "/assets/sounds/mode_sleepy_yawn.mp3",
+  "/assets/sounds/mode_focus_pulse.mp3",
+  "/assets/sounds/mode_appreciate_hum.mp3",
+  "/assets/sounds/mode_excited_pop.mp3",
+  "/assets/sounds/mode_dice_roll.mp3",
+  "/assets/sounds/mode_bell_chime.mp3",
+  "/assets/sounds/mode_timer_done.mp3",
 ];
 
 self.addEventListener("install", (event) => {

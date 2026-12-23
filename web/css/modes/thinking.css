@@ -1,0 +1,125 @@
+/* Thinking mode — v2.3.0-rc1 */
+body[data-life-mode="thinking"] .think-hero {
+  background: linear-gradient(150deg, rgba(48, 34, 72, 0.9), rgba(10, 14, 28, 0.92));
+  border-color: rgba(180, 150, 255, 0.32);
+}
+body[data-life-mode="thinking"] .think-title {
+  width: 100%;
+  font-size: 18px;
+  font-weight: 700;
+}
+body[data-life-mode="thinking"] .think-prompt {
+  padding: 11px 13px;
+  border-radius: 12px;
+  border: 1px dashed rgba(180, 150, 255, 0.45);
+  background: rgba(10, 14, 28, 0.65);
+  font-size: 14px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+body[data-life-mode="thinking"] .think-grow {
+  flex: 1 1 180px;
+  min-width: 120px;
+}
+body[data-life-mode="thinking"] .think-board {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 10px;
+  margin-top: 10px;
+  min-height: 84px;
+}
+body[data-life-mode="thinking"] .think-empty {
+  grid-column: 1 / -1;
+  padding: 12px;
+}
+body[data-life-mode="thinking"] .think-note {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(0, 0, 0, 0.25);
+  box-shadow: 0 8px 18px rgba(0, 0, 0, 0.28);
+  color: #17120a;
+  cursor: grab;
+}
+body[data-life-mode="thinking"] .think-note:active {
+  cursor: grabbing;
+}
+body[data-life-mode="thinking"] .think-note.think-amber { background: #ffd98a; }
+body[data-life-mode="thinking"] .think-note.think-mint { background: #b9f3d4; }
+body[data-life-mode="thinking"] .think-note.think-sky { background: #b9dcff; }
+body[data-life-mode="thinking"] .think-note.think-violet { background: #d8c6ff; }
+body[data-life-mode="thinking"] .think-note.think-rose { background: #ffc6d6; }
+body[data-life-mode="thinking"] .think-note-text {
+  width: 100%;
+  min-height: 58px;
+  padding: 4px 2px;
+  border: none;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.35);
+  color: #17120a;
+  font-size: 14px;
+  line-height: 1.35;
+  resize: vertical;
+  user-select: text;
+  -webkit-user-select: text;
+}
+body[data-life-mode="thinking"] .think-note-text:focus-visible {
+  outline: 2px solid #3a2a00;
+  outline-offset: 1px;
+}
+body[data-life-mode="thinking"] .think-note-tools {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+body[data-life-mode="thinking"] .think-note-tools button {
+  min-height: 32px;
+  min-width: 32px;
+  padding: 4px 7px;
+  background: rgba(255, 255, 255, 0.55);
+  border-color: rgba(0, 0, 0, 0.25);
+  color: #17120a;
+  font-size: 12px;
+}
+body[data-life-mode="thinking"] .think-grid {
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  align-items: start;
+}
+body[data-life-mode="thinking"] .think-q {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+body[data-life-mode="thinking"] .think-q.done .think-qtext {
+  text-decoration: line-through;
+  opacity: 0.65;
+}
+body[data-life-mode="thinking"] .think-qtext {
+  flex: 1 1 120px;
+  min-width: 0;
+}
+body[data-life-mode="thinking"] .think-notes {
+  width: 100%;
+  min-height: 130px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+body[data-life-mode="thinking"] .think-summary {
+  width: 100%;
+  min-height: 150px;
+  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  font-size: 12px;
+  line-height: 1.5;
+  user-select: text;
+  -webkit-user-select: text;
+}
+body[data-life-mode="thinking"] .think-card {
+  border-color: rgba(180, 150, 255, 0.2);
+}
+@media (max-width: 360px) {
+  body[data-life-mode="thinking"] .think-board {
+    grid-template-columns: 1fr;
+  }
+}

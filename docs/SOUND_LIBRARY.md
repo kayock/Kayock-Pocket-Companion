@@ -150,3 +150,31 @@ Settings → **Sound Library** provides:
 - `tests/test_sound_library_221.py`: version, bundled files, MP3 durations and
   format, credit files, service-worker offline cache, greeting integration,
   event sync and Settings gallery contracts.
+
+## Life Modes original sounds (v2.3.0-rc1)
+
+The library now contains **19 local sounds**. Ten new original sounds were
+synthesized from scratch for Life Modes by `scripts/generate_mode_sounds.py`
+(Python 3 + ffmpeg); they contain no samples or third-party recordings and are
+dedicated to CC0 1.0 as project originals. All files are mono 44.1 kHz MP3 in
+`web/assets/sounds/`, with per-sound cooldowns and event mappings in
+`web/js/sound-library.js`.
+
+| File | Character | Event | License |
+|---|---|---|---|
+| `mode_eat_crunch.mp3` | Crunchy eating munch | `eat` / `crunch` | CC0 1.0 (project original) |
+| `mode_sip.mp3` | Soft sip and gulp | `sip` / `drink` | CC0 1.0 (project original) |
+| `mode_cheers_clink.mp3` | Glass clink | `cheers` / `clink` | CC0 1.0 (project original) |
+| `mode_sleepy_yawn.mp3` | Soft sleepy yawn | `sleepy` / `yawn` | CC0 1.0 (project original) |
+| `mode_focus_pulse.mp3` | Gentle focus pulse | `focus` / `concentrate` | CC0 1.0 (project original) |
+| `mode_appreciate_hum.mp3` | Warm appreciative hum | `appreciate` / `mmm` | CC0 1.0 (project original) |
+| `mode_excited_pop.mp3` | Bright excited pop | `excited` / `pop` | CC0 1.0 (project original) |
+| `mode_dice_roll.mp3` | Tabletop dice clatter | `dice` / `roll` | CC0 1.0 (project original) |
+| `mode_bell_chime.mp3` | Soft bell chime | `chime` / `bell` | CC0 1.0 (project original) |
+| `mode_timer_done.mp3` | Friendly timer-complete chime | `timer_done` / `timer` | CC0 1.0 (project original) |
+
+Cooldowns, the global gap, single-voice playback, speech-overlap blocking and
+the user's enable/mute/volume/palette/quiet settings all still apply. The
+signature greeting giggle and robot palette are unchanged. Credits are kept in
+`web/assets/sounds/CREDITS.md`, `web/assets/sounds/CREDITS.json`,
+`docs/LICENSES_2.3.md` and `THIRD_PARTY_NOTICES.md`.

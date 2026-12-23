@@ -1,0 +1,1436 @@
+{
+  "meta": {
+    "catalog": "Pocket Companion bright-star catalog",
+    "epoch": "J2000.0",
+    "coordinates": "right ascension in decimal hours, declination in decimal degrees",
+    "magnitude": "approximate visual magnitude (brighter stars have smaller or negative values; Mira and Algol are variable)",
+    "attribution": "Compiled from public-domain astronomical data and IAU-recognized star names. Star positions and magnitudes are factual observational data and are not copied from copyrighted star-chart artwork.",
+    "license": "CC0 1.0 dedication for this compiled data file",
+    "uncertainty": "Positions are rounded to about 0.001 hour / 0.01 degree. Magnitudes are approximate. Use this catalog for sky-map guidance, not for telescope pointing."
+  },
+  "stars": [
+    {
+      "id": "sirius",
+      "name": "Sirius",
+      "ra": 6.7525,
+      "dec": -16.716,
+      "mag": -1.46,
+      "con": "CMa"
+    },
+    {
+      "id": "canopus",
+      "name": "Canopus",
+      "ra": 6.3992,
+      "dec": -52.696,
+      "mag": -0.72,
+      "con": "Car"
+    },
+    {
+      "id": "acen",
+      "name": "Rigil Kentaurus",
+      "ra": 14.66,
+      "dec": -60.834,
+      "mag": -0.27,
+      "con": "Cen"
+    },
+    {
+      "id": "arcturus",
+      "name": "Arcturus",
+      "ra": 14.261,
+      "dec": 19.182,
+      "mag": -0.05,
+      "con": "Boo"
+    },
+    {
+      "id": "vega",
+      "name": "Vega",
+      "ra": 18.6156,
+      "dec": 38.784,
+      "mag": 0.03,
+      "con": "Lyr"
+    },
+    {
+      "id": "capella",
+      "name": "Capella",
+      "ra": 5.2782,
+      "dec": 45.998,
+      "mag": 0.08,
+      "con": "Aur"
+    },
+    {
+      "id": "rigel",
+      "name": "Rigel",
+      "ra": 5.2423,
+      "dec": -8.202,
+      "mag": 0.13,
+      "con": "Ori"
+    },
+    {
+      "id": "procyon",
+      "name": "Procyon",
+      "ra": 7.6551,
+      "dec": 5.225,
+      "mag": 0.34,
+      "con": "CMi"
+    },
+    {
+      "id": "achernar",
+      "name": "Achernar",
+      "ra": 1.6286,
+      "dec": -57.237,
+      "mag": 0.46,
+      "con": "Eri"
+    },
+    {
+      "id": "betelgeuse",
+      "name": "Betelgeuse",
+      "ra": 5.9195,
+      "dec": 7.407,
+      "mag": 0.5,
+      "con": "Ori"
+    },
+    {
+      "id": "hadar",
+      "name": "Hadar",
+      "ra": 14.0637,
+      "dec": -60.373,
+      "mag": 0.61,
+      "con": "Cen"
+    },
+    {
+      "id": "altair",
+      "name": "Altair",
+      "ra": 19.8464,
+      "dec": 8.868,
+      "mag": 0.77,
+      "con": "Aql"
+    },
+    {
+      "id": "acrux",
+      "name": "Acrux",
+      "ra": 12.4433,
+      "dec": -63.099,
+      "mag": 0.77,
+      "con": "Cru"
+    },
+    {
+      "id": "aldebaran",
+      "name": "Aldebaran",
+      "ra": 4.5987,
+      "dec": 16.509,
+      "mag": 0.85,
+      "con": "Tau"
+    },
+    {
+      "id": "spica",
+      "name": "Spica",
+      "ra": 13.4199,
+      "dec": -11.161,
+      "mag": 0.98,
+      "con": "Vir"
+    },
+    {
+      "id": "antares",
+      "name": "Antares",
+      "ra": 16.4901,
+      "dec": -26.432,
+      "mag": 0.96,
+      "con": "Sco"
+    },
+    {
+      "id": "pollux",
+      "name": "Pollux",
+      "ra": 7.7553,
+      "dec": 28.026,
+      "mag": 1.14,
+      "con": "Gem"
+    },
+    {
+      "id": "fomalhaut",
+      "name": "Fomalhaut",
+      "ra": 22.9608,
+      "dec": -29.622,
+      "mag": 1.16,
+      "con": "PsA"
+    },
+    {
+      "id": "deneb",
+      "name": "Deneb",
+      "ra": 20.6905,
+      "dec": 45.28,
+      "mag": 1.25,
+      "con": "Cyg"
+    },
+    {
+      "id": "mimosa",
+      "name": "Mimosa",
+      "ra": 12.7953,
+      "dec": -59.689,
+      "mag": 1.25,
+      "con": "Cru"
+    },
+    {
+      "id": "regulus",
+      "name": "Regulus",
+      "ra": 10.1395,
+      "dec": 11.967,
+      "mag": 1.35,
+      "con": "Leo"
+    },
+    {
+      "id": "adhara",
+      "name": "Adhara",
+      "ra": 6.9771,
+      "dec": -28.972,
+      "mag": 1.5,
+      "con": "CMa"
+    },
+    {
+      "id": "castor",
+      "name": "Castor",
+      "ra": 7.5767,
+      "dec": 31.888,
+      "mag": 1.58,
+      "con": "Gem"
+    },
+    {
+      "id": "gacrux",
+      "name": "Gacrux",
+      "ra": 12.5194,
+      "dec": -57.113,
+      "mag": 1.63,
+      "con": "Cru"
+    },
+    {
+      "id": "shaula",
+      "name": "Shaula",
+      "ra": 17.5601,
+      "dec": -37.104,
+      "mag": 1.62,
+      "con": "Sco"
+    },
+    {
+      "id": "bellatrix",
+      "name": "Bellatrix",
+      "ra": 5.4189,
+      "dec": 6.35,
+      "mag": 1.64,
+      "con": "Ori"
+    },
+    {
+      "id": "elnath",
+      "name": "Elnath",
+      "ra": 5.4382,
+      "dec": 28.608,
+      "mag": 1.65,
+      "con": "Tau"
+    },
+    {
+      "id": "miaplacidus",
+      "name": "Miaplacidus",
+      "ra": 9.22,
+      "dec": -69.717,
+      "mag": 1.67,
+      "con": "Car"
+    },
+    {
+      "id": "alnilam",
+      "name": "Alnilam",
+      "ra": 5.6036,
+      "dec": -1.202,
+      "mag": 1.69,
+      "con": "Ori"
+    },
+    {
+      "id": "alnitak",
+      "name": "Alnitak",
+      "ra": 5.6793,
+      "dec": -1.943,
+      "mag": 1.77,
+      "con": "Ori"
+    },
+    {
+      "id": "alioth",
+      "name": "Alioth",
+      "ra": 12.9005,
+      "dec": 55.96,
+      "mag": 1.77,
+      "con": "UMa"
+    },
+    {
+      "id": "dubhe",
+      "name": "Dubhe",
+      "ra": 11.0621,
+      "dec": 61.751,
+      "mag": 1.79,
+      "con": "UMa"
+    },
+    {
+      "id": "alkaid",
+      "name": "Alkaid",
+      "ra": 13.7923,
+      "dec": 49.313,
+      "mag": 1.86,
+      "con": "UMa"
+    },
+    {
+      "id": "mirfak",
+      "name": "Mirfak",
+      "ra": 3.4054,
+      "dec": 49.861,
+      "mag": 1.79,
+      "con": "Per"
+    },
+    {
+      "id": "wezen",
+      "name": "Wezen",
+      "ra": 7.1399,
+      "dec": -26.393,
+      "mag": 1.83,
+      "con": "CMa"
+    },
+    {
+      "id": "sargas",
+      "name": "Sargas",
+      "ra": 17.6219,
+      "dec": -42.998,
+      "mag": 1.86,
+      "con": "Sco"
+    },
+    {
+      "id": "kausaustralis",
+      "name": "Kaus Australis",
+      "ra": 18.4029,
+      "dec": -34.385,
+      "mag": 1.79,
+      "con": "Sgr"
+    },
+    {
+      "id": "avior",
+      "name": "Avior",
+      "ra": 8.3752,
+      "dec": -59.51,
+      "mag": 1.86,
+      "con": "Car"
+    },
+    {
+      "id": "alhena",
+      "name": "Alhena",
+      "ra": 6.6285,
+      "dec": 16.399,
+      "mag": 1.93,
+      "con": "Gem"
+    },
+    {
+      "id": "peacock",
+      "name": "Peacock",
+      "ra": 20.4275,
+      "dec": -56.735,
+      "mag": 1.94,
+      "con": "Pav"
+    },
+    {
+      "id": "polaris",
+      "name": "Polaris",
+      "ra": 2.5303,
+      "dec": 89.264,
+      "mag": 1.98,
+      "con": "UMi"
+    },
+    {
+      "id": "mirzam",
+      "name": "Mirzam",
+      "ra": 6.3783,
+      "dec": -17.956,
+      "mag": 1.98,
+      "con": "CMa"
+    },
+    {
+      "id": "alphard",
+      "name": "Alphard",
+      "ra": 9.4598,
+      "dec": -8.659,
+      "mag": 2.0,
+      "con": "Hya"
+    },
+    {
+      "id": "algieba",
+      "name": "Algieba",
+      "ra": 10.3329,
+      "dec": 19.841,
+      "mag": 2.01,
+      "con": "Leo"
+    },
+    {
+      "id": "hamal",
+      "name": "Hamal",
+      "ra": 2.1195,
+      "dec": 23.463,
+      "mag": 2.01,
+      "con": "Ari"
+    },
+    {
+      "id": "diphda",
+      "name": "Diphda",
+      "ra": 0.7265,
+      "dec": -17.987,
+      "mag": 2.02,
+      "con": "Cet"
+    },
+    {
+      "id": "alpheratz",
+      "name": "Alpheratz",
+      "ra": 0.1398,
+      "dec": 29.091,
+      "mag": 2.06,
+      "con": "And"
+    },
+    {
+      "id": "mirach",
+      "name": "Mirach",
+      "ra": 1.1622,
+      "dec": 35.62,
+      "mag": 2.05,
+      "con": "And"
+    },
+    {
+      "id": "almach",
+      "name": "Almach",
+      "ra": 2.065,
+      "dec": 42.33,
+      "mag": 2.1,
+      "con": "And"
+    },
+    {
+      "id": "menkalinan",
+      "name": "Menkalinan",
+      "ra": 5.9921,
+      "dec": 44.947,
+      "mag": 1.9,
+      "con": "Aur"
+    },
+    {
+      "id": "kochab",
+      "name": "Kochab",
+      "ra": 14.8451,
+      "dec": 74.156,
+      "mag": 2.08,
+      "con": "UMi"
+    },
+    {
+      "id": "rasalhague",
+      "name": "Rasalhague",
+      "ra": 17.5822,
+      "dec": 12.56,
+      "mag": 2.08,
+      "con": "Oph"
+    },
+    {
+      "id": "nunki",
+      "name": "Nunki",
+      "ra": 18.9211,
+      "dec": -26.297,
+      "mag": 2.05,
+      "con": "Sgr"
+    },
+    {
+      "id": "denebola",
+      "name": "Denebola",
+      "ra": 11.8177,
+      "dec": 14.572,
+      "mag": 2.14,
+      "con": "Leo"
+    },
+    {
+      "id": "algol",
+      "name": "Algol",
+      "ra": 3.1361,
+      "dec": 40.956,
+      "mag": 2.12,
+      "con": "Per"
+    },
+    {
+      "id": "suhail",
+      "name": "Suhail",
+      "ra": 9.1333,
+      "dec": -43.433,
+      "mag": 2.21,
+      "con": "Vel"
+    },
+    {
+      "id": "alphecca",
+      "name": "Alphecca",
+      "ra": 15.5781,
+      "dec": 26.715,
+      "mag": 2.22,
+      "con": "CrB"
+    },
+    {
+      "id": "mizar",
+      "name": "Mizar",
+      "ra": 13.3988,
+      "dec": 54.925,
+      "mag": 2.23,
+      "con": "UMa"
+    },
+    {
+      "id": "schedar",
+      "name": "Schedar",
+      "ra": 0.6751,
+      "dec": 56.537,
+      "mag": 2.24,
+      "con": "Cas"
+    },
+    {
+      "id": "eltanin",
+      "name": "Eltanin",
+      "ra": 17.9434,
+      "dec": 51.489,
+      "mag": 2.24,
+      "con": "Dra"
+    },
+    {
+      "id": "caph",
+      "name": "Caph",
+      "ra": 0.153,
+      "dec": 59.15,
+      "mag": 2.27,
+      "con": "Cas"
+    },
+    {
+      "id": "dschubba",
+      "name": "Dschubba",
+      "ra": 16.0055,
+      "dec": -22.622,
+      "mag": 2.29,
+      "con": "Sco"
+    },
+    {
+      "id": "izar",
+      "name": "Izar",
+      "ra": 14.7498,
+      "dec": 27.074,
+      "mag": 2.35,
+      "con": "Boo"
+    },
+    {
+      "id": "enif",
+      "name": "Enif",
+      "ra": 21.7364,
+      "dec": 9.875,
+      "mag": 2.39,
+      "con": "Peg"
+    },
+    {
+      "id": "scheat",
+      "name": "Scheat",
+      "ra": 23.0629,
+      "dec": 28.083,
+      "mag": 2.42,
+      "con": "Peg"
+    },
+    {
+      "id": "phecda",
+      "name": "Phecda",
+      "ra": 11.8971,
+      "dec": 53.695,
+      "mag": 2.44,
+      "con": "UMa"
+    },
+    {
+      "id": "alderamin",
+      "name": "Alderamin",
+      "ra": 21.3096,
+      "dec": 62.585,
+      "mag": 2.45,
+      "con": "Cep"
+    },
+    {
+      "id": "aludra",
+      "name": "Aludra",
+      "ra": 7.4016,
+      "dec": -29.303,
+      "mag": 2.45,
+      "con": "CMa"
+    },
+    {
+      "id": "navi",
+      "name": "Navi",
+      "ra": 0.9451,
+      "dec": 60.717,
+      "mag": 2.47,
+      "con": "Cas"
+    },
+    {
+      "id": "markab",
+      "name": "Markab",
+      "ra": 23.0793,
+      "dec": 15.205,
+      "mag": 2.49,
+      "con": "Peg"
+    },
+    {
+      "id": "menkar",
+      "name": "Menkar",
+      "ra": 3.0375,
+      "dec": 4.09,
+      "mag": 2.53,
+      "con": "Cet"
+    },
+    {
+      "id": "zosma",
+      "name": "Zosma",
+      "ra": 11.2351,
+      "dec": 20.524,
+      "mag": 2.56,
+      "con": "Leo"
+    },
+    {
+      "id": "gienahcrv",
+      "name": "Gienah",
+      "ra": 12.2634,
+      "dec": -17.542,
+      "mag": 2.59,
+      "con": "Crv"
+    },
+    {
+      "id": "ascella",
+      "name": "Ascella",
+      "ra": 19.0435,
+      "dec": -29.88,
+      "mag": 2.6,
+      "con": "Sgr"
+    },
+    {
+      "id": "zubeneschamali",
+      "name": "Zubeneschamali",
+      "ra": 15.2834,
+      "dec": -9.383,
+      "mag": 2.61,
+      "con": "Lib"
+    },
+    {
+      "id": "acrab",
+      "name": "Acrab",
+      "ra": 16.0906,
+      "dec": -19.805,
+      "mag": 2.62,
+      "con": "Sco"
+    },
+    {
+      "id": "unukalhai",
+      "name": "Unukalhai",
+      "ra": 15.7377,
+      "dec": 6.426,
+      "mag": 2.63,
+      "con": "Ser"
+    },
+    {
+      "id": "kraz",
+      "name": "Kraz",
+      "ra": 12.5736,
+      "dec": -23.397,
+      "mag": 2.65,
+      "con": "Crv"
+    },
+    {
+      "id": "muphrid",
+      "name": "Muphrid",
+      "ra": 13.9114,
+      "dec": 18.398,
+      "mag": 2.68,
+      "con": "Boo"
+    },
+    {
+      "id": "ruchbah",
+      "name": "Ruchbah",
+      "ra": 1.4303,
+      "dec": 60.235,
+      "mag": 2.68,
+      "con": "Cas"
+    },
+    {
+      "id": "lesath",
+      "name": "Lesath",
+      "ra": 17.5124,
+      "dec": -37.296,
+      "mag": 2.7,
+      "con": "Sco"
+    },
+    {
+      "id": "tarazed",
+      "name": "Tarazed",
+      "ra": 19.77,
+      "dec": 10.613,
+      "mag": 2.72,
+      "con": "Aql"
+    },
+    {
+      "id": "porrima",
+      "name": "Porrima",
+      "ra": 12.6943,
+      "dec": -1.449,
+      "mag": 2.74,
+      "con": "Vir"
+    },
+    {
+      "id": "zubenelgenubi",
+      "name": "Zubenelgenubi",
+      "ra": 14.8479,
+      "dec": -16.042,
+      "mag": 2.75,
+      "con": "Lib"
+    },
+    {
+      "id": "rastaban",
+      "name": "Rastaban",
+      "ra": 17.5072,
+      "dec": 52.301,
+      "mag": 2.79,
+      "con": "Dra"
+    },
+    {
+      "id": "cursa",
+      "name": "Cursa",
+      "ra": 5.1308,
+      "dec": -5.086,
+      "mag": 2.79,
+      "con": "Eri"
+    },
+    {
+      "id": "vindemiatrix",
+      "name": "Vindemiatrix",
+      "ra": 13.0363,
+      "dec": 10.959,
+      "mag": 2.83,
+      "con": "Vir"
+    },
+    {
+      "id": "algenib",
+      "name": "Algenib",
+      "ra": 0.2206,
+      "dec": 15.184,
+      "mag": 2.83,
+      "con": "Peg"
+    },
+    {
+      "id": "denebalgedi",
+      "name": "Deneb Algedi",
+      "ra": 21.784,
+      "dec": -16.127,
+      "mag": 2.85,
+      "con": "Cap"
+    },
+    {
+      "id": "sadalsuud",
+      "name": "Sadalsuud",
+      "ra": 21.5259,
+      "dec": -5.571,
+      "mag": 2.9,
+      "con": "Aqr"
+    },
+    {
+      "id": "corcaroli",
+      "name": "Cor Caroli",
+      "ra": 12.9338,
+      "dec": 38.318,
+      "mag": 2.9,
+      "con": "CVn"
+    },
+    {
+      "id": "sadalmelik",
+      "name": "Sadalmelik",
+      "ra": 22.0964,
+      "dec": -0.32,
+      "mag": 2.95,
+      "con": "Aqr"
+    },
+    {
+      "id": "zaurak",
+      "name": "Zaurak",
+      "ra": 3.9672,
+      "dec": -13.509,
+      "mag": 2.95,
+      "con": "Eri"
+    },
+    {
+      "id": "algorab",
+      "name": "Algorab",
+      "ra": 12.4977,
+      "dec": -16.515,
+      "mag": 2.95,
+      "con": "Crv"
+    },
+    {
+      "id": "algenubi",
+      "name": "Algenubi",
+      "ra": 9.7642,
+      "dec": 23.774,
+      "mag": 2.98,
+      "con": "Leo"
+    },
+    {
+      "id": "seginus",
+      "name": "Seginus",
+      "ra": 14.5346,
+      "dec": 38.308,
+      "mag": 3.04,
+      "con": "Boo"
+    },
+    {
+      "id": "mira",
+      "name": "Mira",
+      "ra": 2.3225,
+      "dec": -2.978,
+      "mag": 3.04,
+      "con": "Cet"
+    },
+    {
+      "id": "dabih",
+      "name": "Dabih",
+      "ra": 20.35,
+      "dec": -14.781,
+      "mag": 3.05,
+      "con": "Cap"
+    },
+    {
+      "id": "albireo",
+      "name": "Albireo",
+      "ra": 19.512,
+      "dec": 27.96,
+      "mag": 3.08,
+      "con": "Cyg"
+    },
+    {
+      "id": "errai",
+      "name": "Errai",
+      "ra": 23.6558,
+      "dec": 77.632,
+      "mag": 3.21,
+      "con": "Cep"
+    },
+    {
+      "id": "alfirk",
+      "name": "Alfirk",
+      "ra": 21.4776,
+      "dec": 70.561,
+      "mag": 3.23,
+      "con": "Cep"
+    },
+    {
+      "id": "sulafat",
+      "name": "Sulafat",
+      "ra": 18.9824,
+      "dec": 32.69,
+      "mag": 3.24,
+      "con": "Lyr"
+    },
+    {
+      "id": "skat",
+      "name": "Skat",
+      "ra": 22.9106,
+      "dec": -15.821,
+      "mag": 3.27,
+      "con": "Aqr"
+    },
+    {
+      "id": "megrez",
+      "name": "Megrez",
+      "ra": 12.2571,
+      "dec": 57.033,
+      "mag": 3.31,
+      "con": "UMa"
+    },
+    {
+      "id": "chertan",
+      "name": "Chertan",
+      "ra": 11.2373,
+      "dec": 15.429,
+      "mag": 3.33,
+      "con": "Leo"
+    },
+    {
+      "id": "segin",
+      "name": "Segin",
+      "ra": 1.9065,
+      "dec": 63.67,
+      "mag": 3.35,
+      "con": "Cas"
+    },
+    {
+      "id": "nekkar",
+      "name": "Nekkar",
+      "ra": 15.032,
+      "dec": 40.39,
+      "mag": 3.49,
+      "con": "Boo"
+    },
+    {
+      "id": "sheliak",
+      "name": "Sheliak",
+      "ra": 18.8347,
+      "dec": 33.363,
+      "mag": 3.52,
+      "con": "Lyr"
+    },
+    {
+      "id": "rana",
+      "name": "Rana",
+      "ra": 3.7207,
+      "dec": -9.763,
+      "mag": 3.54,
+      "con": "Eri"
+    },
+    {
+      "id": "zavijava",
+      "name": "Zavijava",
+      "ra": 11.8449,
+      "dec": 1.765,
+      "mag": 3.61,
+      "con": "Vir"
+    },
+    {
+      "id": "thuban",
+      "name": "Thuban",
+      "ra": 14.0731,
+      "dec": 64.376,
+      "mag": 3.65,
+      "con": "Dra"
+    },
+    {
+      "id": "alshain",
+      "name": "Alshain",
+      "ra": 19.9214,
+      "dec": 6.407,
+      "mag": 3.71,
+      "con": "Aql"
+    },
+    {
+      "id": "alnair",
+      "name": "Alnair",
+      "ra": 22.1372,
+      "dec": -46.961,
+      "mag": 1.74,
+      "con": "Gru"
+    },
+    {
+      "id": "ankaa",
+      "name": "Ankaa",
+      "ra": 0.4381,
+      "dec": -42.306,
+      "mag": 2.4,
+      "con": "Phe"
+    }
+  ],
+  "constellations": {
+    "UMa": {
+      "name": "Ursa Major",
+      "lines": [
+        [
+          "dubhe",
+          "megrez"
+        ],
+        [
+          "megrez",
+          "phecda"
+        ],
+        [
+          "phecda",
+          "alioth"
+        ],
+        [
+          "alioth",
+          "mizar"
+        ],
+        [
+          "mizar",
+          "alkaid"
+        ],
+        [
+          "phecda",
+          "dubhe"
+        ]
+      ]
+    },
+    "UMi": {
+      "name": "Ursa Minor",
+      "lines": [
+        [
+          "polaris",
+          "kochab"
+        ]
+      ]
+    },
+    "Cas": {
+      "name": "Cassiopeia",
+      "lines": [
+        [
+          "caph",
+          "schedar"
+        ],
+        [
+          "schedar",
+          "navi"
+        ],
+        [
+          "navi",
+          "ruchbah"
+        ],
+        [
+          "ruchbah",
+          "segin"
+        ]
+      ]
+    },
+    "Cep": {
+      "name": "Cepheus",
+      "lines": [
+        [
+          "alderamin",
+          "alfirk"
+        ],
+        [
+          "alfirk",
+          "errai"
+        ]
+      ]
+    },
+    "Ori": {
+      "name": "Orion",
+      "lines": [
+        [
+          "betelgeuse",
+          "bellatrix"
+        ],
+        [
+          "bellatrix",
+          "alnilam"
+        ],
+        [
+          "alnilam",
+          "alnitak"
+        ],
+        [
+          "alnitak",
+          "betelgeuse"
+        ],
+        [
+          "alnilam",
+          "rigel"
+        ],
+        [
+          "rigel",
+          "alnitak"
+        ]
+      ]
+    },
+    "Tau": {
+      "name": "Taurus",
+      "lines": [
+        [
+          "aldebaran",
+          "elnath"
+        ]
+      ]
+    },
+    "Gem": {
+      "name": "Gemini",
+      "lines": [
+        [
+          "castor",
+          "pollux"
+        ],
+        [
+          "pollux",
+          "alhena"
+        ]
+      ]
+    },
+    "CMa": {
+      "name": "Canis Major",
+      "lines": [
+        [
+          "sirius",
+          "mirzam"
+        ],
+        [
+          "sirius",
+          "wezen"
+        ],
+        [
+          "wezen",
+          "aludra"
+        ]
+      ]
+    },
+    "CMi": {
+      "name": "Canis Minor",
+      "lines": []
+    },
+    "Lyr": {
+      "name": "Lyra",
+      "lines": [
+        [
+          "vega",
+          "sheliak"
+        ],
+        [
+          "sheliak",
+          "sulafat"
+        ],
+        [
+          "sulafat",
+          "vega"
+        ]
+      ]
+    },
+    "Cyg": {
+      "name": "Cygnus",
+      "lines": []
+    },
+    "Aql": {
+      "name": "Aquila",
+      "lines": [
+        [
+          "altair",
+          "tarazed"
+        ],
+        [
+          "altair",
+          "alshain"
+        ]
+      ]
+    },
+    "Boo": {
+      "name": "Boötes",
+      "lines": [
+        [
+          "arcturus",
+          "izar"
+        ],
+        [
+          "izar",
+          "seginus"
+        ],
+        [
+          "seginus",
+          "nekkar"
+        ],
+        [
+          "nekkar",
+          "muphrid"
+        ],
+        [
+          "muphrid",
+          "arcturus"
+        ]
+      ]
+    },
+    "Leo": {
+      "name": "Leo",
+      "lines": [
+        [
+          "regulus",
+          "algieba"
+        ],
+        [
+          "algieba",
+          "zosma"
+        ],
+        [
+          "zosma",
+          "denebola"
+        ],
+        [
+          "algieba",
+          "chertan"
+        ],
+        [
+          "chertan",
+          "denebola"
+        ],
+        [
+          "regulus",
+          "algenubi"
+        ]
+      ]
+    },
+    "Vir": {
+      "name": "Virgo",
+      "lines": [
+        [
+          "spica",
+          "porrima"
+        ],
+        [
+          "porrima",
+          "zavijava"
+        ],
+        [
+          "porrima",
+          "vindemiatrix"
+        ]
+      ]
+    },
+    "Sco": {
+      "name": "Scorpius",
+      "lines": [
+        [
+          "acrab",
+          "dschubba"
+        ],
+        [
+          "dschubba",
+          "antares"
+        ],
+        [
+          "antares",
+          "sargas"
+        ],
+        [
+          "sargas",
+          "shaula"
+        ],
+        [
+          "shaula",
+          "lesath"
+        ]
+      ]
+    },
+    "Sgr": {
+      "name": "Sagittarius",
+      "lines": [
+        [
+          "kausaustralis",
+          "ascella"
+        ],
+        [
+          "ascella",
+          "nunki"
+        ],
+        [
+          "nunki",
+          "kausaustralis"
+        ]
+      ]
+    },
+    "Cru": {
+      "name": "Crux",
+      "lines": [
+        [
+          "acrux",
+          "gacrux"
+        ],
+        [
+          "mimosa",
+          "acrux"
+        ]
+      ]
+    },
+    "Cen": {
+      "name": "Centaurus",
+      "lines": [
+        [
+          "acen",
+          "hadar"
+        ]
+      ]
+    },
+    "Peg": {
+      "name": "Pegasus",
+      "lines": [
+        [
+          "markab",
+          "scheat"
+        ],
+        [
+          "scheat",
+          "alpheratz"
+        ],
+        [
+          "alpheratz",
+          "algenib"
+        ],
+        [
+          "algenib",
+          "markab"
+        ]
+      ]
+    },
+    "And": {
+      "name": "Andromeda",
+      "lines": [
+        [
+          "alpheratz",
+          "mirach"
+        ],
+        [
+          "mirach",
+          "almach"
+        ]
+      ]
+    },
+    "Per": {
+      "name": "Perseus",
+      "lines": [
+        [
+          "mirfak",
+          "algol"
+        ]
+      ]
+    },
+    "Aur": {
+      "name": "Auriga",
+      "lines": [
+        [
+          "capella",
+          "menkalinan"
+        ]
+      ]
+    },
+    "Dra": {
+      "name": "Draco",
+      "lines": [
+        [
+          "eltanin",
+          "rastaban"
+        ],
+        [
+          "rastaban",
+          "thuban"
+        ]
+      ]
+    },
+    "Crv": {
+      "name": "Corvus",
+      "lines": [
+        [
+          "gienahcrv",
+          "algorab"
+        ],
+        [
+          "algorab",
+          "kraz"
+        ],
+        [
+          "kraz",
+          "gienahcrv"
+        ]
+      ]
+    },
+    "Lib": {
+      "name": "Libra",
+      "lines": [
+        [
+          "zubenelgenubi",
+          "zubeneschamali"
+        ]
+      ]
+    },
+    "CrB": {
+      "name": "Corona Borealis",
+      "lines": []
+    },
+    "Oph": {
+      "name": "Ophiuchus",
+      "lines": []
+    },
+    "Crt": {
+      "name": "Crater",
+      "lines": []
+    },
+    "Cet": {
+      "name": "Cetus",
+      "lines": [
+        [
+          "diphda",
+          "menkar"
+        ]
+      ]
+    },
+    "Eri": {
+      "name": "Eridanus",
+      "lines": [
+        [
+          "zaurak",
+          "cursa"
+        ],
+        [
+          "cursa",
+          "rana"
+        ]
+      ]
+    },
+    "Car": {
+      "name": "Carina",
+      "lines": [
+        [
+          "canopus",
+          "miaplacidus"
+        ],
+        [
+          "miaplacidus",
+          "avior"
+        ]
+      ]
+    },
+    "Vel": {
+      "name": "Vela",
+      "lines": []
+    },
+    "Pav": {
+      "name": "Pavo",
+      "lines": []
+    },
+    "Gru": {
+      "name": "Grus",
+      "lines": []
+    },
+    "Phe": {
+      "name": "Phoenix",
+      "lines": []
+    },
+    "Aqr": {
+      "name": "Aquarius",
+      "lines": [
+        [
+          "sadalmelik",
+          "sadalsuud"
+        ],
+        [
+          "sadalsuud",
+          "skat"
+        ]
+      ]
+    },
+    "Cap": {
+      "name": "Capricornus",
+      "lines": [
+        [
+          "dabih",
+          "denebalgedi"
+        ]
+      ]
+    },
+    "Ari": {
+      "name": "Aries",
+      "lines": []
+    },
+    "PsA": {
+      "name": "Piscis Austrinus",
+      "lines": []
+    },
+    "Hya": {
+      "name": "Hydra",
+      "lines": []
+    },
+    "Ser": {
+      "name": "Serpens",
+      "lines": []
+    },
+    "CVn": {
+      "name": "Canes Venatici",
+      "lines": []
+    }
+  }
+}

@@ -104,6 +104,97 @@
       "source_id": "538150",
       "label": "Robot disappointment",
       "edit": "0.00-0.46s slice, 12ms fade-in, 40ms fade-out, peak -1.5 dB"
+    },
+    {
+      "file": "mode_eat_crunch.mp3",
+      "source_id": null,
+      "origin": "original",
+      "label": "Munch crunch",
+      "description": "Crunchy eating munch",
+      "license": "CC0 1.0 (project original, synthesized by scripts/generate_mode_sounds.py)",
+      "edit": "Synthesized from scratch with Python + ffmpeg; no third-party samples"
+    },
+    {
+      "file": "mode_sip.mp3",
+      "source_id": null,
+      "origin": "original",
+      "label": "Sip and gulp",
+      "description": "Soft sip and gulp",
+      "license": "CC0 1.0 (project original, synthesized by scripts/generate_mode_sounds.py)",
+      "edit": "Synthesized from scratch with Python + ffmpeg; no third-party samples"
+    },
+    {
+      "file": "mode_cheers_clink.mp3",
+      "source_id": null,
+      "origin": "original",
+      "label": "Glass clink",
+      "description": "Virtual cheers glass clink",
+      "license": "CC0 1.0 (project original, synthesized by scripts/generate_mode_sounds.py)",
+      "edit": "Synthesized from scratch with Python + ffmpeg; no third-party samples"
+    },
+    {
+      "file": "mode_sleepy_yawn.mp3",
+      "source_id": null,
+      "origin": "original",
+      "label": "Sleepy yawn",
+      "description": "Soft sleepy yawn",
+      "license": "CC0 1.0 (project original, synthesized by scripts/generate_mode_sounds.py)",
+      "edit": "Synthesized from scratch with Python + ffmpeg; no third-party samples"
+    },
+    {
+      "file": "mode_focus_pulse.mp3",
+      "source_id": null,
+      "origin": "original",
+      "label": "Focus pulse",
+      "description": "Gentle focus pulse",
+      "license": "CC0 1.0 (project original, synthesized by scripts/generate_mode_sounds.py)",
+      "edit": "Synthesized from scratch with Python + ffmpeg; no third-party samples"
+    },
+    {
+      "file": "mode_appreciate_hum.mp3",
+      "source_id": null,
+      "origin": "original",
+      "label": "Appreciate hum",
+      "description": "Warm appreciative hum",
+      "license": "CC0 1.0 (project original, synthesized by scripts/generate_mode_sounds.py)",
+      "edit": "Synthesized from scratch with Python + ffmpeg; no third-party samples"
+    },
+    {
+      "file": "mode_excited_pop.mp3",
+      "source_id": null,
+      "origin": "original",
+      "label": "Excited pop",
+      "description": "Bright excited pop",
+      "license": "CC0 1.0 (project original, synthesized by scripts/generate_mode_sounds.py)",
+      "edit": "Synthesized from scratch with Python + ffmpeg; no third-party samples"
+    },
+    {
+      "file": "mode_dice_roll.mp3",
+      "source_id": null,
+      "origin": "original",
+      "label": "Dice roll",
+      "description": "Tabletop dice clatter",
+      "license": "CC0 1.0 (project original, synthesized by scripts/generate_mode_sounds.py)",
+      "edit": "Synthesized from scratch with Python + ffmpeg; no third-party samples"
+    },
+    {
+      "file": "mode_bell_chime.mp3",
+      "source_id": null,
+      "origin": "original",
+      "label": "Bell chime",
+      "description": "Soft bell chime",
+      "license": "CC0 1.0 (project original, synthesized by scripts/generate_mode_sounds.py)",
+      "edit": "Synthesized from scratch with Python + ffmpeg; no third-party samples"
+    },
+    {
+      "file": "mode_timer_done.mp3",
+      "source_id": null,
+      "origin": "original",
+      "label": "Timer done",
+      "description": "Friendly timer-complete chime",
+      "license": "CC0 1.0 (project original, synthesized by scripts/generate_mode_sounds.py)",
+      "edit": "Synthesized from scratch with Python + ffmpeg; no third-party samples"
     }
-  ]
+  ],
+  "mode_sounds_origin": "All mode_*.mp3 files are original CC0 1.0 works synthesized by scripts/generate_mode_sounds.py for Pocket Companion 2.3 (no samples or third-party recordings)."
 }

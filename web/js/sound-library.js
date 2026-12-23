@@ -1,5 +1,5 @@
 /**
- * Pocket Companion v2.2.3 — Original expressive sound library.
+ * Pocket Companion v2.3.0-rc1 — Original expressive sound library.
  *
  * All bundled assets come from verified CC0 1.0 Freesound sources, trimmed,
  * normalized and re-encoded as local MP3 files under /assets/sounds/.
@@ -191,6 +191,146 @@
       gain: 0.6,
       cooldownMs: 1800,
       sourceId: "538150",
+    },
+    {
+      id: "mode_eat_crunch",
+      file: "mode_eat_crunch.mp3",
+      label: "Munch crunch",
+      category: "Life modes",
+      description: "Original crunchy eating sound for Dining and snack moments.",
+      event: "eat",
+      faceEmotion: "happiness",
+      reaction: "munch",
+      duration: 0.82,
+      gain: 0.5,
+      cooldownMs: 900,
+      origin: "original",
+    },
+    {
+      id: "mode_sip",
+      file: "mode_sip.mp3",
+      label: "Sip and gulp",
+      category: "Life modes",
+      description: "Original soft sip for drinking moments.",
+      event: "sip",
+      faceEmotion: "happiness",
+      reaction: "sip",
+      duration: 0.52,
+      gain: 0.5,
+      cooldownMs: 1000,
+      origin: "original",
+    },
+    {
+      id: "mode_cheers_clink",
+      file: "mode_cheers_clink.mp3",
+      label: "Cheers clink",
+      category: "Life modes",
+      description: "Original virtual glass clink for toasts and celebrations.",
+      event: "cheers",
+      faceEmotion: "excitement",
+      reaction: "cheers",
+      duration: 0.66,
+      gain: 0.55,
+      cooldownMs: 1500,
+      origin: "original",
+    },
+    {
+      id: "mode_sleepy_yawn",
+      file: "mode_sleepy_yawn.mp3",
+      label: "Sleepy yawn",
+      category: "Life modes",
+      description: "Original gentle yawn-like glide for Bedtime wind-down.",
+      event: "sleepy",
+      faceEmotion: "sleep",
+      reaction: "sleepy",
+      duration: 1.32,
+      gain: 0.45,
+      cooldownMs: 2500,
+      origin: "original",
+    },
+    {
+      id: "mode_focus_pulse",
+      file: "mode_focus_pulse.mp3",
+      label: "Focus pulse",
+      category: "Life modes",
+      description: "Original warm low pulse for concentration and focus timers.",
+      event: "focus",
+      faceEmotion: "thinking",
+      reaction: "concentrate",
+      duration: 0.92,
+      gain: 0.45,
+      cooldownMs: 3000,
+      origin: "original",
+    },
+    {
+      id: "mode_appreciate_hum",
+      file: "mode_appreciate_hum.mp3",
+      label: "Appreciative hum",
+      category: "Life modes",
+      description: "Original warm appreciative hum for thanks and good bites.",
+      event: "appreciate",
+      faceEmotion: "happiness",
+      reaction: "appreciate",
+      duration: 0.96,
+      gain: 0.5,
+      cooldownMs: 1800,
+      origin: "original",
+    },
+    {
+      id: "mode_excited_pop",
+      file: "mode_excited_pop.mp3",
+      label: "Excited pop",
+      category: "Life modes",
+      description: "Original rising sparkle pop for games and good news.",
+      event: "excited",
+      faceEmotion: "excitement",
+      reaction: "excited",
+      duration: 0.5,
+      gain: 0.55,
+      cooldownMs: 1200,
+      origin: "original",
+    },
+    {
+      id: "mode_dice_roll",
+      file: "mode_dice_roll.mp3",
+      label: "Dice roll",
+      category: "Life modes",
+      description: "Original tumbling dice clicks for Adventure.",
+      event: "dice",
+      faceEmotion: "surprise",
+      reaction: "dice_roll",
+      duration: 0.55,
+      gain: 0.5,
+      cooldownMs: 800,
+      origin: "original",
+    },
+    {
+      id: "mode_bell_chime",
+      file: "mode_bell_chime.mp3",
+      label: "Soft chime",
+      category: "Life modes",
+      description: "Original soft bell chime for reminders and prompts.",
+      event: "chime",
+      faceEmotion: "curiosity",
+      reaction: "listening",
+      duration: 1.28,
+      gain: 0.5,
+      cooldownMs: 1800,
+      origin: "original",
+    },
+    {
+      id: "mode_timer_done",
+      file: "mode_timer_done.mp3",
+      label: "Timer done",
+      category: "Life modes",
+      description: "Original three-note bell for kitchen and focus timers.",
+      event: "timer_done",
+      faceEmotion: "excitement",
+      reaction: "success",
+      duration: 1.3,
+      gain: 0.55,
+      cooldownMs: 2000,
+      origin: "original",
     },
   ]);
 
@@ -428,6 +568,16 @@
       else if (event === "thinking") id = "robot_think";
       else if (event === "happy" || event === "success" || event === "celebrate") id = "robot_happy";
       else if (event === "sad" || event === "error" || event === "disappointed") id = "disappointment";
+      else if (event === "eat" || event === "crunch") id = "mode_eat_crunch";
+      else if (event === "sip" || event === "drink") id = "mode_sip";
+      else if (event === "cheers" || event === "clink") id = "mode_cheers_clink";
+      else if (event === "sleepy" || event === "yawn") id = "mode_sleepy_yawn";
+      else if (event === "focus" || event === "concentrate") id = "mode_focus_pulse";
+      else if (event === "appreciate" || event === "mmm") id = "mode_appreciate_hum";
+      else if (event === "excited" || event === "pop") id = "mode_excited_pop";
+      else if (event === "dice" || event === "roll") id = "mode_dice_roll";
+      else if (event === "chime" || event === "bell") id = "mode_bell_chime";
+      else if (event === "timer_done" || event === "timer") id = "mode_timer_done";
       if (!id) return Promise.resolve({ ok: false, played: false, reason: "unknown_event" });
       return play(id, Object.assign({}, o, { event: o.event || event }));
     }

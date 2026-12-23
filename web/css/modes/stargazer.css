@@ -1,0 +1,225 @@
+/* Stargazer — night-friendly red display */
+body[data-life-mode="stargazer"] #lifeModePanel {
+  background: radial-gradient(900px 520px at 50% -10%, #240706, transparent 60%), #080202;
+  --lm-accent: #ff9a70;
+  --lm-accent-2: #ff6b4a;
+  --lm-border: rgba(255, 120, 90, 0.28);
+  --lm-text: #ffd9c7;
+  --lm-muted: #cf9580;
+  --lm-card: rgba(30, 9, 8, 0.9);
+}
+body[data-life-mode="stargazer"] .lm-panel-head {
+  background: rgba(14, 3, 3, 0.92);
+  border-bottom-color: rgba(255, 110, 80, 0.22);
+}
+body[data-life-mode="stargazer"] .lm-panel-icon,
+body[data-life-mode="stargazer"] .lm-panel-title {
+  color: #ffb08a;
+}
+body[data-life-mode="stargazer"] .life-mode-panel button {
+  background: rgba(48, 14, 11, 0.9);
+  border-color: rgba(255, 120, 90, 0.36);
+  color: #ffd9c7;
+}
+body[data-life-mode="stargazer"] .life-mode-panel button.primary {
+  background: linear-gradient(160deg, #7a2a16, #571a10);
+  border-color: #ff8a60;
+  color: #fff0e8;
+}
+body[data-life-mode="stargazer"] .life-mode-panel button:hover {
+  border-color: #ffb48a;
+}
+body[data-life-mode="stargazer"] .life-mode-panel input,
+body[data-life-mode="stargazer"] .life-mode-panel select,
+body[data-life-mode="stargazer"] .life-mode-panel textarea {
+  background: rgba(18, 4, 4, 0.92);
+  border-color: rgba(255, 120, 90, 0.3);
+  color: #ffd9c7;
+  color-scheme: dark;
+}
+body[data-life-mode="stargazer"] .lm-pill {
+  background: rgba(40, 11, 9, 0.9);
+  border-color: rgba(255, 120, 90, 0.3);
+  color: #ffbfa0;
+}
+body[data-life-mode="stargazer"] .lm-pill.ok {
+  border-color: #ff9a70;
+  color: #ffd9c7;
+}
+body[data-life-mode="stargazer"] .lm-pill.warn {
+  border-color: #c77a4f;
+  color: #ffc9a0;
+}
+body[data-life-mode="stargazer"] .lm-hero {
+  background: linear-gradient(160deg, rgba(48, 13, 10, 0.85), rgba(18, 4, 4, 0.9));
+  border-color: rgba(255, 120, 90, 0.25);
+}
+body[data-life-mode="stargazer"] .sg-map-card,
+body[data-life-mode="stargazer"] .sg-side {
+  min-width: 0;
+}
+body[data-life-mode="stargazer"] .sg-main {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+body[data-life-mode="stargazer"] .sg-map-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+body[data-life-mode="stargazer"] .sg-map {
+  width: 100%;
+  max-width: 620px;
+  height: auto;
+  aspect-ratio: 1 / 1;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 120, 90, 0.28);
+  background: #0d0303;
+  touch-action: manipulation;
+  cursor: crosshair;
+}
+body[data-life-mode="stargazer"] .sg-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  font-size: 12px;
+  color: var(--lm-muted);
+}
+body[data-life-mode="stargazer"] .sg-key.star { color: #ffb48a; }
+body[data-life-mode="stargazer"] .sg-key.planet { color: #ffd27a; }
+body[data-life-mode="stargazer"] .sg-key.line { color: rgba(255, 110, 80, 0.8); }
+body[data-life-mode="stargazer"] .sg-status {
+  font-size: 13px;
+  color: #ffc2a2;
+  line-height: 1.45;
+}
+body[data-life-mode="stargazer"] .sg-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+  margin-bottom: 10px;
+}
+body[data-life-mode="stargazer"] .sg-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--lm-muted);
+}
+body[data-life-mode="stargazer"] .sg-form input {
+  width: 100%;
+  min-height: 42px;
+}
+body[data-life-mode="stargazer"] .sg-time-label {
+  grid-column: span 1;
+}
+body[data-life-mode="stargazer"] .sg-details {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 120, 90, 0.18);
+}
+body[data-life-mode="stargazer"] .sg-details h4 {
+  margin: 0 0 6px;
+  color: #ffd0b4;
+  font-size: 16px;
+}
+body[data-life-mode="stargazer"] .sg-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+body[data-life-mode="stargazer"] .sg-evidence {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1px dashed rgba(255, 140, 100, 0.4);
+  color: #ffbda0;
+  font-size: 12px;
+  line-height: 1.45;
+}
+body[data-life-mode="stargazer"] .sg-visible {
+  max-height: 320px;
+  overflow: auto;
+  padding-right: 2px;
+}
+body[data-life-mode="stargazer"] .sg-visible-item {
+  display: flex !important;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  min-height: 44px;
+  text-align: left;
+  background: rgba(36, 10, 9, 0.72) !important;
+}
+body[data-life-mode="stargazer"] .sg-visible-item strong {
+  font-size: 14px;
+  color: #ffd6be;
+}
+body[data-life-mode="stargazer"] .sg-visible-item .lm-muted {
+  font-size: 11px;
+}
+body[data-life-mode="stargazer"] .sg-lines-toggle {
+  margin: 10px 0 6px;
+}
+body[data-life-mode="stargazer"] .sg-photo-canvas {
+  display: block;
+  width: 100%;
+  max-width: 320px;
+  height: auto;
+  margin: 10px 0;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 120, 90, 0.3);
+  background: #100404;
+}
+body[data-life-mode="stargazer"] .sg-photo-canvas[hidden] {
+  display: none;
+}
+body[data-life-mode="stargazer"] .sg-photo-out {
+  margin: 8px 0;
+  font-size: 13px;
+  color: #ffc9ad;
+  line-height: 1.45;
+}
+body[data-life-mode="stargazer"] .sg-side h4 {
+  margin-top: 12px;
+  color: #ffb48e;
+}
+body[data-life-mode="stargazer"] .sg-side h4:first-child {
+  margin-top: 0;
+}
+body[data-life-mode="stargazer"] .sg-page {
+  color: #ffd9c7;
+}
+body[data-life-mode="stargazer"] .lm-chip {
+  background: rgba(36, 10, 9, 0.85);
+  border-color: rgba(255, 120, 90, 0.3);
+  color: #ffbfa0;
+}
+body[data-life-mode="stargazer"] .lm-chip.active {
+  border-color: #ff9a70;
+  color: #ffe3d4;
+}
+@media (max-width: 860px) {
+  body[data-life-mode="stargazer"] .sg-main {
+    grid-template-columns: 1fr;
+  }
+  body[data-life-mode="stargazer"] .sg-visible {
+    max-height: 240px;
+  }
+}
+@media (max-width: 480px) {
+  body[data-life-mode="stargazer"] .sg-map {
+    border-radius: 14px;
+  }
+  body[data-life-mode="stargazer"] .sg-form {
+    grid-template-columns: 1fr 1fr;
+  }
+  body[data-life-mode="stargazer"] .sg-time-label {
+    grid-column: 1 / -1;
+  }
+}
