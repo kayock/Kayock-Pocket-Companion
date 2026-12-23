@@ -322,34 +322,29 @@
       if (actionId === "pet") {
         st.stats.affection = clampStat(st.stats.affection + 8);
         st.stats.energy = clampStat(st.stats.energy - 1);
-        ctx.sound("appreciate", { event: "pet_pet" });
-        ctx.react("happiness", "appreciate");
+        ctx.prop("pet", { source: "pet", variant: 0 });
       } else if (actionId === "play") {
         st.stats.affection = clampStat(st.stats.affection + 10);
         st.stats.energy = clampStat(st.stats.energy - 12);
         st.stats.fullness = clampStat(st.stats.fullness - 4);
-        ctx.sound("excited", { event: "pet_play" });
-        ctx.react("excitement", "excited");
+        ctx.prop("pet", { source: "pet", variant: 1 });
         cls = "pet-react-play";
       } else if (actionId === "treat") {
         st.stats.fullness = clampStat(st.stats.fullness + 12);
         st.stats.affection = clampStat(st.stats.affection + 5);
         st.stats.energy = clampStat(st.stats.energy + 3);
-        ctx.sound("appreciate", { event: "pet_treat" });
-        ctx.react("happiness", "munch");
+        ctx.prop("pet", { source: "pet", variant: 2 });
         cls = "pet-react-eat";
       } else if (actionId === "feed") {
         st.stats.fullness = clampStat(st.stats.fullness + 22);
         st.stats.affection = clampStat(st.stats.affection + 3);
-        ctx.sound("eat", { event: "pet_feed" });
-        ctx.react("happiness", "munch");
+        ctx.prop("pet", { source: "pet", variant: 3 });
         cls = "pet-react-eat";
       } else if (actionId === "nap") {
         st.stats.energy = clampStat(st.stats.energy + 25);
         st.stats.affection = clampStat(st.stats.affection + 3);
         st.nappingUntil = now + 9000;
-        ctx.sound("sleepy", { event: "pet_nap" });
-        ctx.react("sleep", "sleepy");
+        ctx.prop("sleep", { source: "pet" });
         cls = "pet-react-sleep";
         ctx.setTimeout(() => {
           renderStats();
@@ -634,7 +629,8 @@
       id: "pet",
       name: "Pet Companion",
       icon: "🐾",
-      tagline: "A playful cat or dog with gentle care moments",
+      tagline: "Playful full-face pet reactions, paws, hearts and gentle care moments",
+      immersive: true,
       activate,
       handleVoice,
     });

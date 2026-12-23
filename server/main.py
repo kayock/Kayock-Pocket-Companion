@@ -42,6 +42,7 @@ from . import tools as tools_mod
 from . import companion as comp_mod
 from . import setup as setup_mod
 from . import life_modes as life_modes_mod
+from . import awareness as awareness_mod
 
 logging.basicConfig(
     level=logging.INFO,
@@ -386,6 +387,7 @@ async def on_startup() -> None:
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     mem.init_db()
     life_modes_mod.init_db()
+    awareness_mod.init_db()
     comp_mod._conn().close()
     reload_cfg()
     st = config_status()
@@ -2577,6 +2579,78 @@ async def cable_note_delete(note_id: str, _: None = Depends(require_chat_auth)) 
 # ---------- vision / camera / screen ----------
 
 
+@app.post("/api/awareness/scene")
+async def awareness_scene(
+    file: UploadFile = File(...),
+    profile_id: str = Form(default="default"),
+    device_id: str = Form(default=""),
+    no_save: bool = Form(default=True),
+    local_json: str = Form(default=""),
+):
+    """One transient camera frame for opt-in Smart Awareness.
+
+    Uses ONLY the existing LAN vision worker (vis.analyze). Never loads an
+    inference model on Station, never saves the frame, never calls a cloud
+    provider, and never identifies people. Room records live separately and
+    store only numeric signatures + labels.
+    """
+    c = cfg()
+    vcfg = c.get("vision") or {}
+    max_bytes = int(vcfg.get("max_image_bytes") or 8 * 1024 * 1024)
+    raw = await file.read(max_bytes + 1)
+    if len(raw) > max_bytes:
+        raise HTTPException(413, {"error": "image_too_large", "detail": f"image exceeds {max_bytes} bytes", "max_image_bytes": max_bytes})
+    local: dict[str, Any] = {}
+    if local_json:
+        try:
+            parsed = json.loads(local_json[:2000])
+            if isinstance(parsed, dict):
+                # Accept only tiny numeric/boolean quality cues; never image data.
+                local = {
+                    "low_light": bool(parsed.get("low_light")),
+                    "noisy": bool(parsed.get("noisy")),
+                }
+        except Exception:
+            local = {}
+    try:
+        res = await vis.analyze(
+            c,
+            raw,
+            question=awareness_mod.AWARENESS_SCENE_PROMPT,
+            mode="object",
+            context="",
+        )
+    except vis.VisionBusy as e:
+        raise HTTPException(
+            429,
+            {
+                "error": "vision_busy",
+                "detail": str(e),
+                "voice_still_works": True,
+                "lan_only": True,
+                "station_inference": False,
+                "frame_retained": False,
+            },
+        ) from e
+    except vis.VisionUnavailable as e:
+        raise HTTPException(
+            503,
+            {
+                "error": "vision_unavailable",
+                "detail": str(e),
+                "voice_still_works": True,
+                "note": "Awareness stays on local cues only. No model was loaded on Station and no frame was saved.",
+                "lan_only": True,
+                "station_inference": False,
+                "frame_retained": False,
+            },
+        ) from e
+    out = awareness_mod.normalize_scene_result(res, local)
+    out["profile_id"] = (profile_id or "default")[:48]
+    out["device_id"] = (device_id or "")[:64]
+    return out
+
+
 @app.get("/api/vision/status")
 async def vision_status() -> dict[str, Any]:
     st = await vis.status(cfg())
@@ -2966,6 +3040,7 @@ async def checkin(body: CheckinIn | None = None) -> dict[str, Any]:
 # ---------- 2.1 companion APIs ----------
 app.include_router(comp_mod.create_router(cfg, require_chat_auth, require_admin))
 app.include_router(life_modes_mod.create_router(require_chat_auth, require_admin))
+app.include_router(awareness_mod.create_router(require_chat_auth, require_admin))
 
 
 # ---------- static / PWA ----------

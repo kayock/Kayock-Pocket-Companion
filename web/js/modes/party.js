@@ -155,6 +155,7 @@
       try { if (audioCtx.state === "suspended") await audioCtx.resume(); } catch {}
       // Intentionally do not connect the analyser to speakers (no feedback).
       sourceType = "mic";
+      ctx.prop("notes", { source: "party" });
       ctx.status("Party mic reactivity on — audio is analyzed locally and never recorded or uploaded");
     } catch (e) {
       stopSource();
@@ -185,6 +186,7 @@
       try { if (audioCtx.state === "suspended") await audioCtx.resume(); } catch {}
       await fileAudio.play();
       sourceType = "file";
+      ctx.prop("notes", { source: "party" });
       ctx.status("Playing local audio file — analyzed in this browser only");
     } catch (e) {
       stopSource();
@@ -199,6 +201,7 @@
     sourceType = "demo";
     demoOn = true;
     renderSources();
+    ctx.prop("notes", { source: "party" });
     ctx.status("Demo beat visuals on — no microphone or file is used");
   }
   function stopAllSources() {
@@ -256,23 +259,18 @@
   function cheer() {
     state.cheers = (Number(state.cheers) || 0) + 1;
     save();
-    ctx.sound("cheers");
-    ctx.react("excitement", "cheers");
+    // Integrated full-face celebration: confetti, hat, streamers and popper on
+    // the main face canvas (no separate preview widget).
+    ctx.prop("celebrate", { source: "party" });
     ctx.toast("🎉 Cheers!");
-    if (el.confetti) {
-      el.confetti.textContent = "";
-      for (let i = 0; i < 26; i++) {
-        const p = h("span", { class: "party-confetti-bit" });
-        p.style.setProperty("--x", Math.round(Math.random() * 100) + "%");
-        p.style.setProperty("--d", (0.7 + Math.random() * 0.9).toFixed(2) + "s");
-        p.style.setProperty("--r", Math.round(Math.random() * 360) + "deg");
-        p.style.background = ["#ffcf7a", "#7cf0c3", "#ff8ab0", "#8fb6ff", "#ffe6a0"][i % 5];
-        el.confetti.appendChild(p);
-      }
-      ctx.setTimeout(() => { if (el.confetti) el.confetti.textContent = ""; }, 1900);
-    }
     if (el.cheerCount) el.cheerCount.textContent = `Cheers: ${state.cheers}`;
     return "Cheers!";
+  }
+
+  function birthday() {
+    ctx.prop("cake", { source: "party" });
+    ctx.toast("🎂 Birthday cake on Pocket's face!");
+    return "Birthday cake!";
   }
 
   // ---------- games ----------
@@ -385,8 +383,7 @@
     if (correct) addScore(player, 1);
     save();
     if (correct) {
-      ctx.sound("excited");
-      ctx.react("excitement", "excited");
+      ctx.prop("clap", { source: "party" });
       ctx.say("Correct!");
     } else {
       ctx.sound("disappointed");
@@ -426,8 +423,7 @@
           if (!state.jokeRevealed) {
             state.jokeRevealed = true;
             save();
-            ctx.sound("happy");
-            ctx.react("happiness", "appreciate");
+            ctx.prop("laugh", { source: "party" });
             ctx.say(joke.punch);
           } else {
             state.jokeIndex = ((Number(state.jokeIndex) || 0) + 1) % JOKES.length;
@@ -456,8 +452,7 @@
         h("button", { type: "button", class: "primary", text: "Done ✓ (+1 point)", onclick: async () => {
           const p = currentPlayer();
           addScore(p, 1);
-          ctx.sound("celebrate");
-          ctx.react("happiness", "cheers");
+          ctx.prop("celebrate", { source: "party" });
           advanceGroup();
         } }),
         h("button", { type: "button", text: "Skip / next person →", onclick: () => advanceGroup() }),
@@ -543,6 +538,7 @@
       return "Leaving Party mode";
     }
     if (/^(cheer|celebrate|party time|confetti)$/.test(clean)) return cheer();
+    if (/^(birthday|birthday cake|cake)$/.test(clean)) return birthday();
     if (/^(trivia|trivia quiz|play trivia)$/.test(clean)) {
       switchGame("trivia");
       renderTrivia();
@@ -612,7 +608,8 @@
     id: "party",
     name: "Party",
     icon: "🎉",
-    tagline: "Music-reactive dancing, original trivia, jokes and group play.",
+    tagline: "Full-face music notes, confetti, cake and original party games on Pocket's main face.",
+    immersive: true,
     async activate(c) {
       ctx = c;
       mounted = true;
@@ -664,6 +661,7 @@
       const cheerCount = h("span", { class: "lm-pill", text: `Cheers: ${state.cheers || 0}` });
       el.cheerCount = cheerCount;
       const cheerBtn = h("button", { type: "button", class: "primary", text: "Cheer 🎉", onclick: () => cheer() });
+      const cakeBtn = h("button", { type: "button", text: "Birthday cake 🎂", onclick: () => birthday() });
 
       // Audio source card
       const micBtn = h("button", { type: "button", "aria-pressed": "false", text: "Use microphone for music reactivity", onclick: async () => {
@@ -723,7 +721,8 @@
       const jokeBox = h("div", { class: "party-game-box", role: "tabpanel", "aria-label": "Jokes" });
       const groupBox = h("div", { class: "party-game-box", role: "tabpanel", "aria-label": "Group play" });
       const gameCard = h("section", { class: "party-card" }, [
-        h("div", { class: "lm-row" }, [cheerBtn, cheerCount]),
+        h("div", { class: "lm-row" }, [cheerBtn, cakeBtn, cheerCount]),
+        h("p", { class: "lm-muted party-face-hint", text: "Confetti, party hat, cake candles, musical notes and laughter animate on Pocket's main face above." }),
         h("div", { class: "party-tabs", role: "tablist", "aria-label": "Party games" }, [tabTrivia, tabJokes, tabGroup]),
         triviaBox,
         jokeBox,
@@ -740,7 +739,7 @@
       el.jokeBox = jokeBox;
       el.groupBox = groupBox;
 
-      wrap.append(floor, audioCard, gameCard, playersCard);
+      wrap.append(audioCard, gameCard, playersCard);
       ctx.root.appendChild(wrap);
 
       renderSources();

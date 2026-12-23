@@ -13,7 +13,7 @@
 (function (global) {
   "use strict";
 
-  const VERSION = "2.3.0-rc1";
+  const VERSION = "2.3.0-rc2";
   const STORAGE_PREFS = "kpc.lifeModes.prefs";
   const STORAGE_STATE_PREFIX = "kpc.lifeModes.state";
   const MODE_ORDER = [
@@ -395,6 +395,16 @@
           if (reaction && kk && kk.expressions && kk.expressions.trigger) kk.expressions.trigger(reaction);
         } catch {}
       },
+      /** Animate an original full-face prop on the main face canvas. */
+      prop(id, opts) {
+        const kk = K();
+        if (!kk || typeof kk.triggerFaceProp !== "function") return false;
+        try {
+          return !!kk.triggerFaceProp(id, opts || {});
+        } catch {
+          return false;
+        }
+      },
       sound(eventOrId, opts) {
         const kk = K();
         if (!kk || !kk.sound) return Promise.resolve({ ok: false, played: false, reason: "unavailable" });
@@ -526,6 +536,16 @@
     reg.audioCtxs.length = 0;
     ctx.stopSpeech();
     ctx.stopSounds();
+    // v2.3.0-rc2: never let a prop from the previous mode bleed into the next
+    // screen after a switch/exit, and clear the mode toast.
+    try {
+      const kk = K();
+      if (kk && typeof kk.cancelFaceProp === "function") kk.cancelFaceProp();
+    } catch {}
+    try {
+      const toast = document.getElementById("lifeModesToast");
+      if (toast) toast.hidden = true;
+    } catch {}
     if (reg.usedCamera) {
       try { const kk = K(); if (kk && kk.setCameraEnabled) kk.setCameraEnabled(false); } catch {}
     }
@@ -717,22 +737,25 @@
     if (!active) {
       delete body.dataset.lifeMode;
       delete body.dataset.lifeModeView;
+      delete body.dataset.lifeModeStage;
       const panel = document.getElementById("lifeModePanel");
       if (panel) panel.hidden = true;
       const corner = document.getElementById("lifeCompanionBtn");
       if (corner) corner.hidden = true;
-      const chip = document.getElementById("lifeReturnChip");
-      if (chip) chip.hidden = true;
+              const chip = document.getElementById("lifeReturnChip");
+        if (chip) chip.hidden = true;
+        delete body.dataset.lifeModeStage;
       const fab = document.getElementById("lifeModesFab");
       if (fab) fab.hidden = false;
       return;
     }
     body.dataset.lifeMode = active.id;
     body.dataset.lifeModeView = view;
+    body.dataset.lifeModeStage = active.mode.immersive ? "immersive" : "corner";
     const panel = document.getElementById("lifeModePanel");
     if (panel) panel.hidden = view !== "panel";
     const corner = document.getElementById("lifeCompanionBtn");
-    if (corner) corner.hidden = view !== "panel";
+    if (corner) corner.hidden = view !== "panel" || !!active.mode.immersive;
     const chip = document.getElementById("lifeReturnChip");
     if (chip) {
       chip.hidden = view !== "face";

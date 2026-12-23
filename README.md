@@ -1,34 +1,42 @@
 # Kayock Pocket Companion
 
-**v2.3.0-rc1 Life Modes Edition (release candidate)** — local-first animated AI companion for iPhone, Android, tablets, Cardputer ADV, and desktop browsers.
+**v2.3.0-rc2 Smart Awareness & Living Companion Edition (release candidate)** — local-first animated AI companion for iPhone, Android, tablets, Cardputer ADV, and desktop browsers.
 
-See [docs/RELEASE_NOTES_2.3.0-rc1.md](docs/RELEASE_NOTES_2.3.0-rc1.md) and [docs/LIFE_MODES_2.3.md](docs/LIFE_MODES_2.3.md). Production `:7475` remains on verified v2.2.3 until hands-on testing signs off this candidate; the candidate runs on preview `:7476`.
+See [docs/RELEASE_NOTES_2.3.0-rc2.md](docs/RELEASE_NOTES_2.3.0-rc2.md), [docs/AWARENESS_2.3.md](docs/AWARENESS_2.3.md) and [docs/LIFE_MODES_2.3.md](docs/LIFE_MODES_2.3.md). Built from published `v2.3.0-rc1` whose 12 Life Modes Eric tested physically. Production `:7475` remains on verified v2.2.3 until hands-on testing signs off this candidate; the candidate runs on preview `:7476`.
 
 Inspired by LOOI, EMO, and Stack-chan — **no robotic hardware required**. Mount a phone on a magnetic charging stand and it becomes the companion.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-6be6dd.svg)](LICENSE)
-[![Version](https://img.shields.io/badge/version-2.3.0--rc1-85a7ff.svg)](CHANGELOG.md)
+[![Version](https://img.shields.io/badge/version-2.3.0--rc2-85a7ff.svg)](CHANGELOG.md)
 
-**Product homepage:** [GitHub Pages](https://kayock.github.io/Kayock-Pocket-Companion/) · **Releases:** [v2.3.0-rc1](https://github.com/kayock/Kayock-Pocket-Companion/releases/tag/v2.3.0-rc1) · **Getting Started:** [docs/GETTING_STARTED_2.2.md](docs/GETTING_STARTED_2.2.md)
+**Product homepage:** [GitHub Pages](https://kayock.github.io/Kayock-Pocket-Companion/) · **Releases:** [v2.3.0-rc2](https://github.com/kayock/Kayock-Pocket-Companion/releases/tag/v2.3.0-rc2) · **Getting Started:** [docs/GETTING_STARTED_2.2.md](docs/GETTING_STARTED_2.2.md)
 
-> **Release scope:** v2.3.0-rc1 is the Life Modes Edition built on verified v2.2.3. It adds a unified mode engine, twelve complete modes (Bedtime, Desk, Thinking, Kitchen, Dining, Party, Movie Night, Study Buddy, Stargazer, Adventure, Pet Companion, Date Night), ten original CC0 mode sounds, eight original CC0 example recipes with JSON/JSON-LD/URL import, and an offline astronomy catalog. Automated Python/Node/browser suites and preview screenshots passed on synthetic tests. Physical device/audio/camera/Cardputer checks remain open; see [docs/PHYSICAL_TEST_CHECKLIST_2.3.0-rc1.md](docs/PHYSICAL_TEST_CHECKLIST_2.3.0-rc1.md). Production `:7475` was not modified.
+> **Release scope:** v2.3.0-rc2 adds integrated full-face props for social modes (16 original vector animations on the main face), an opt-in Smart Awareness engine with visible HUD and instant Stop, LAN-vision-only deep scene reading, and room learning from confirmed numeric examples without storing frames. Bedtime/Date Night environments, other content panels, 12 Life Modes, Bryce Q4 default, voices, games, Bridge, memory, reminders, PWA and installer are preserved. Automated Python/Node/browser suites passed on synthetic tests and screenshots were inspected at desktop/phone/tablet; physical device/camera/worker checks remain open; see [docs/PHYSICAL_TEST_CHECKLIST_2.3.0-rc2.md](docs/PHYSICAL_TEST_CHECKLIST_2.3.0-rc2.md). Production `:7475` was not modified.
 
-## Download v2.3.0-rc1
+## Download v2.3.0-rc2
 
-- Source archive: [Kayock-Pocket-Companion-v2.3.0-rc1.tar.gz](https://github.com/kayock/Kayock-Pocket-Companion/releases/download/v2.3.0-rc1/Kayock-Pocket-Companion-v2.3.0-rc1.tar.gz)
-- Checksums: [`releases/Kayock-Pocket-Companion-v2.3.0-rc1.sha256`](releases/Kayock-Pocket-Companion-v2.3.0-rc1.sha256)
-- Release notes: [docs/RELEASE_NOTES_2.3.0-rc1.md](docs/RELEASE_NOTES_2.3.0-rc1.md) · Life Modes: [docs/LIFE_MODES_2.3.md](docs/LIFE_MODES_2.3.md) · Licenses: [docs/LICENSES_2.3.md](docs/LICENSES_2.3.md) · Sound library: [docs/SOUND_LIBRARY.md](docs/SOUND_LIBRARY.md) · Rollback: [docs/ROLLBACK_2.3.0-rc1.md](docs/ROLLBACK_2.3.0-rc1.md) · Physical checklist: [docs/PHYSICAL_TEST_CHECKLIST_2.3.0-rc1.md](docs/PHYSICAL_TEST_CHECKLIST_2.3.0-rc1.md)
+- Source archive: [Kayock-Pocket-Companion-v2.3.0-rc2.tar.gz](https://github.com/kayock/Kayock-Pocket-Companion/releases/download/v2.3.0-rc2/Kayock-Pocket-Companion-v2.3.0-rc2.tar.gz)
+- Checksums: [`releases/Kayock-Pocket-Companion-v2.3.0-rc2.sha256`](releases/Kayock-Pocket-Companion-v2.3.0-rc2.sha256)
+- Release notes: [docs/RELEASE_NOTES_2.3.0-rc2.md](docs/RELEASE_NOTES_2.3.0-rc2.md) · Awareness behavior/triggers: [docs/AWARENESS_2.3.md](docs/AWARENESS_2.3.md) · Research: [docs/BEHAVIOR_RESEARCH_2.3.md](docs/BEHAVIOR_RESEARCH_2.3.md) · Roadmap: [docs/ROADMAP_2.3_RC2.md](docs/ROADMAP_2.3_RC2.md) · Licenses: [docs/LICENSES_2.3.md](docs/LICENSES_2.3.md) · Rollback: [docs/ROLLBACK_2.3.0-rc2.md](docs/ROLLBACK_2.3.0-rc2.md) · Physical checklist: [docs/PHYSICAL_TEST_CHECKLIST_2.3.0-rc2.md](docs/PHYSICAL_TEST_CHECKLIST_2.3.0-rc2.md)
 - Android APK and Cardputer firmware are unchanged from [v2.2.0](https://github.com/kayock/Kayock-Pocket-Companion/releases/tag/v2.2.0). Cardputer Life Modes protocol is documentation only ([docs/CARDPUTER_LIFE_MODES.md](docs/CARDPUTER_LIFE_MODES.md)); no hardware is flashed or required.
 
 Quick start on Linux:
 
 ```bash
-git clone --branch v2.3.0-rc1 --depth 1 https://github.com/kayock/Kayock-Pocket-Companion.git
+git clone --branch v2.3.0-rc2 --depth 1 https://github.com/kayock/Kayock-Pocket-Companion.git
 cd Kayock-Pocket-Companion
 ./deploy/install.sh
 ```
 
 Then open `https://<your-server-ip>:7475/setup`, scan for your Ollama or llama.cpp server, choose a model, test and save. Text-only, offline, phone/tablet, local voice/vision and troubleshooting steps are in [Getting Started 2.2](docs/GETTING_STARTED_2.2.md).
+
+## New in 2.3.0-rc2 — Smart Awareness & Living Companion Edition
+
+- **Full-face props:** 16 original vector props draw on the main `#face` canvas via the existing renderer — hamburger bites with disappearing pieces/crumbs, sipping, clinking glasses, popcorn, yawn, sleep, birthday cake/candles, musical notes, playful pet reactions, curiosity, surprise, laughter, celebration, reading, clap and focus check-in. Dining/Party/Pet become immersive: large face above a bottom dock, no duplicate preview widgets.
+- **Opt-in Smart Awareness:** default off; visible HUD with instant Stop; camera never auto-starts; local lightweight features plus LAN vision worker only (`station_inference:false`, no cloud, no recording, no frame retention); temporal evidence, confidence thresholds, cooldowns, repeated-object blocking, priority and "no action" when unsure; quiet-hours/focus/sleep/conversation gating and speech interruption.
+- **Room learning:** confirmed visual examples saved as numeric signatures + name/tags only in SQLite; editable/forgettable; matching needs ≥2 examples and similarity evidence; unfamiliar rooms stay unnamed; overrides for mistaken room/activity; no person identification.
+- **Preserved:** Bedtime/Date Night environments and content panels, Bryce Q4 default and model/host status, LAN-only policy, voice/interruption, signature greeting/giggle, robot sound palette, games, Bridge, memory, reminders, PWA, generic installer and standalone compatibility; production `:7475` untouched; no Cardputer flashing.
+- **Docs and verification:** release notes, behavior/trigger list, research notes, reviewer roadmap, rollback, physical checklist, licenses/credits; Python 253 passed, Node suites passed, browser `browser_awareness_faceprops_23x` 29 groups + `browser_life_modes` 14 groups passed on preview `:7476`; screenshots in `docs/screenshots/v2.3.0-rc2/`.
 
 ## New in 2.3.0-rc1 — Life Modes Edition
 

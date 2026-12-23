@@ -1,4 +1,4 @@
-/* Pocket Companion 2.3.0-rc1 — Life Modes browser integration test.
+/* Pocket Companion 2.3.0-rc2 — Life Modes browser integration test.
  *
  * Synthetic browser test (Chromium via Playwright, fake media devices).
  * Run against the preview deployment:
@@ -264,10 +264,19 @@ async function assertChipClickable(page) {
     await switchMode(mp, id);
     assert.ok(await noOverflow(mp), `${id}: horizontal overflow at 375x667`);
     const faceW = await mp.evaluate(() => Math.round(document.getElementById("face").getBoundingClientRect().width));
-    assert.ok(faceW <= 100, `${id}: corner face should shrink on mobile, got ${faceW}px`);
+    const stage = await mp.evaluate(() => document.body.dataset.lifeModeStage);
+    if (["dining", "party", "pet"].includes(id)) {
+      // v2.3.0-rc2: immersive social modes keep the main face large above a bottom dock.
+      assert.strictEqual(stage, "immersive", `${id}: expected immersive stage`);
+      assert.ok(faceW >= 180, `${id}: immersive face should stay large on mobile, got ${faceW}px`);
+      assert.strictEqual(await mp.evaluate(() => document.getElementById("lifeCompanionBtn").hidden), true, `${id}: corner face button should be hidden`);
+    } else {
+      assert.strictEqual(stage, "corner", `${id}: expected corner stage`);
+      assert.ok(faceW <= 100, `${id}: corner face should shrink on mobile, got ${faceW}px`);
+    }
     assert.ok((await mp.locator("#lifeModeContent").innerText()).length > 60, `${id}: empty content on mobile`);
   }
-  pass("all 12 modes fit 375x667 portrait; corner face 88px");
+  pass("all 12 modes fit 375x667 portrait; social modes immersive, corner face 88px");
 
   // Touch-only flow: FAB -> card tap -> full face tap -> chip tap -> exit.
   await mp.tap("#lifeFullFaceBtn");

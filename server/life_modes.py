@@ -1426,7 +1426,7 @@ def create_router(require_chat_auth, require_admin) -> APIRouter:
     async def life_modes_meta() -> dict[str, Any]:
         return {
             "ok": True,
-            "engine_version": "2.3.0-rc1",
+            "engine_version": "2.3.0-rc2",
             "modes": [{"id": m, "commands": MODE_COMMANDS[m]} for m in MODE_IDS],
             "cardputer": {
                 "protocol": "kpc-life-mode/1",

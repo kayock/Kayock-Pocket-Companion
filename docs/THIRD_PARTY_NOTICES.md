@@ -96,3 +96,16 @@ change is used for sound effects.
   makes no identification/plate-solving claim.
 
 Full details: `docs/LICENSES_2.3.md`.
+
+## 2.3.0-rc2 original additions (CC0 1.0 / MIT)
+
+- **Full-face props** in `web/js/face-props.js` are original procedural canvas
+  artwork created for this project (CC0 1.0). No third-party images, sprites,
+  fonts or sound files were added; props reuse the existing project-original
+  sound palette listed above.
+- **Smart Awareness** (`web/js/awareness-core.js`, `web/js/awareness.js`,
+  `server/awareness.py`) is original project code under the repository MIT
+  license. It adds no third-party models, SDKs or cloud services; deep scene
+  analysis uses only the operator's existing LAN vision worker.
+- **Research references** in `docs/BEHAVIOR_RESEARCH_2.3.md` are cited for
+  design rationale only; no copyrighted text, figures or code were copied.

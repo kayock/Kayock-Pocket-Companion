@@ -118,6 +118,7 @@
         !!(opts.reducedMotion) ||
         (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
       this.expressionEngine = null;
+      this.propDirector = null;
       this.fixedSize = opts.fixedSize || null; // {w,h} for gallery thumbnails
       this.onResize = this.resize.bind(this);
       if (!this.fixedSize) window.addEventListener("resize", this.onResize);
@@ -229,6 +230,16 @@
 
     getExpressionEngine() {
       return this.expressionEngine;
+    }
+
+    /** Optional post-render prop overlay drawn on this same main canvas. */
+    setPropDirector(director) {
+      this.propDirector = director && typeof director.draw === "function" ? director : null;
+      return this.propDirector;
+    }
+
+    getPropDirector() {
+      return this.propDirector;
     }
 
     setGaze(x, y) {
@@ -405,6 +416,9 @@
       if (this.expressionEngine && typeof this.expressionEngine.update === "function") {
         this.expressionEngine.update(dt, this);
       }
+      if (this.propDirector && typeof this.propDirector.update === "function") {
+        this.propDirector.update(dt, this);
+      }
 
       for (const r of this.touchRipples) {
         r.r += dt * 0.55;
@@ -451,6 +465,13 @@
       };
       if (this.renderer && typeof this.renderer.draw === "function") {
         this.renderer.draw(frame, snap);
+      }
+      if (this.propDirector && typeof this.propDirector.draw === "function") {
+        try {
+          this.propDirector.draw(ctx, frame, snap);
+        } catch (e) {
+          console.warn("Face prop overlay error", e);
+        }
       }
     }
   }

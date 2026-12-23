@@ -86,8 +86,7 @@
     }
     state.bites += 1;
     save();
-    ctx.sound("eat");
-    ctx.react("happiness", "munch");
+    ctx.prop("burger", { source: "dining" });
     const line = reactionLine(BITE_LINES);
     el.mealLine.textContent = line;
     replayAnim(el.plate, "bite-anim");
@@ -103,8 +102,7 @@
     }
     state.sips += 1;
     save();
-    ctx.sound("sip");
-    ctx.react("happiness", "sip");
+    ctx.prop("sip", { source: "dining" });
     const line = reactionLine(SIP_LINES);
     el.mealLine.textContent = line;
     replayAnim(el.glass, "sip-anim");
@@ -115,8 +113,7 @@
   function raiseGlass() {
     state.cheers += 1;
     save();
-    ctx.sound("cheers");
-    ctx.react("excitement", "cheers");
+    ctx.prop("cheers", { source: "dining" });
     const line = "Cheers! Clink!";
     el.mealLine.textContent = line;
     replayAnim(el.toastAnim, "clink-anim");
@@ -129,8 +126,7 @@
     state.bites = MAX_BITES;
     state.sips = MAX_SIPS;
     save();
-    ctx.sound("appreciate");
-    ctx.react("happiness", "appreciate");
+    ctx.prop("celebrate", { source: "dining" });
     const line = "All finished. Thank you for sharing the meal.";
     el.mealLine.textContent = line;
     if (state.voiceOn) ctx.setTimeout(() => ctx.say(line), 420);
@@ -350,7 +346,8 @@
     id: "dining",
     name: "Dining",
     icon: "🍽️",
-    tagline: "Animated food, pretend bites and a virtual cheers.",
+    tagline: "Full-face burger bites, sipping and a virtual cheers on Pocket's main face.",
+    immersive: true,
     async activate(c) {
       ctx = c;
       mounted = true;
@@ -400,7 +397,7 @@
           h("h3", {}, ["Meal: ", mealName]),
           h("div", { class: "lm-row" }, [biteCount, sipCount, cheersCount]),
         ]),
-        scene,
+        h("p", { class: "lm-muted dining-face-hint", text: "Full-face props animate on Pocket above — bites shrink the burger with crumbs, sips tilt the glass and cheers clinks two glasses." }),
         mealLine,
         bitePips,
         h("div", { class: "dining-actions" }, [biteBtn, sipBtn, cheersBtn, finishBtn, resetBtn, voiceBtn]),

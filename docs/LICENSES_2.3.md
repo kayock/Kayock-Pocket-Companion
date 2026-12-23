@@ -80,6 +80,24 @@ explicitly labeled as predictions, not photo matches. Optional photo analysis
 (`detectBrightPoints`) is an original pixel heuristic and makes no
 identification or plate-solving claim.
 
+## 2.3.0-rc2 original artwork and behavior notes
+
+- **Full-face props (`web/js/face-props.js`):** all 16 props (burger, sip,
+  cheers, popcorn, yawn, sleep, cake, notes, pet, curious, surprise, laugh,
+  celebrate, read, clap, focus) are original procedural canvas drawings written
+  for this project, with deterministic particle math. They use no third-party
+  images, fonts, sprites or code and are dedicated to CC0 1.0. Sound effects
+  reuse the existing project-original Life Modes/robot palette; no new audio
+  files were added in RC2.
+- **Smart Awareness (`web/js/awareness-core.js`, `web/js/awareness.js`,
+  `server/awareness.py`):** original code written for this project (MIT, like
+  the repository). No third-party vision model, SDK or cloud API is added.
+  Deep scene labels come only from the operator's existing LAN vision worker.
+- **Room records:** project-created numeric signatures, names and tags only;
+  no third-party data and no stored images/footage.
+- **Research references** in `docs/BEHAVIOR_RESEARCH_2.3.md` are cited for
+  design rationale only; no article text, figures or code were copied.
+
 ## Existing third-party assets preserved
 
 - Expressive sound library Freesound sources (CC0 1.0) — see

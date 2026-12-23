@@ -1,5 +1,5 @@
 /**
- * Kayock Pocket Companion v2.3.0-rc1 — Portable Setup Edition
+ * Kayock Pocket Companion v2.3.0-rc2 — Portable Setup Edition
  * Preserves the v1.4.1 PCM/WAV PTT path, voices, faces and active-model warmup.
  */
 (function () {
@@ -72,6 +72,10 @@
     quietHoursStart: 22,
     quietHoursEnd: 7,
     presenceGreetings: true,
+    // v2.3.0-rc2 Smart Awareness (opt-in; default off)
+    awarenessEnabled: false,
+    awarenessDeep: true,
+    awarenessSpeech: false,
     // LOOI Ultra
     profileId: "default",
     internetLookup: false,
@@ -251,6 +255,28 @@
     };
     emotionEngine.start(face, expressions);
   }
+
+  // v2.3.0-rc2: original face props drawn on the main face canvas.
+  let propDirector = null;
+  let awarenessRuntime = null;
+  function triggerFaceProp(id, opts) {
+    if (!propDirector || typeof propDirector.trigger !== "function") return false;
+    return propDirector.trigger(id, opts || {});
+  }
+  if (window.KPCFaceProps) {
+    propDirector = window.KPCFaceProps.createDirector({
+      onStart(id, info, meta) {
+        try {
+          if (meta && meta.emotion) face.setEmotion(meta.emotion);
+          if (meta && meta.reaction && expressions) expressions.trigger(meta.reaction);
+          if (!info.silent && meta && meta.sound) {
+            playSoundEvent(meta.sound, { event: "face_prop_" + id, source: info.source || "prop" });
+          }
+        } catch {}
+      },
+    });
+    face.setPropDirector(propDirector);
+  }
   applyFaceAppearance(settings.mode);
 
   let conversationId = (() => {
@@ -285,7 +311,7 @@
   let lastSelfTest = null;
   let lastSttHealth = null;
   let lastSttProbe = null;
-  const BUILD = { version: "2.3.0-rc1", sw_expected: "kpc-shell-v2.3.0-rc1" };
+  const BUILD = { version: "2.3.0-rc2", sw_expected: "kpc-shell-v2.3.0-rc2" };
   // Portable setup status: show a welcoming guide when no model is connected yet.
   async function loadSetupBanner() {
     const banner = document.getElementById("setupBanner");
@@ -1224,7 +1250,7 @@
           name: settings.deviceLabel || navigator.platform || "browser",
           platform: navigator.platform || "browser",
           capabilities: ["voice", "text", "camera", "screen", "gestures"],
-          meta: { mode: settings.mode, ua: navigator.userAgent.slice(0, 120), v: "2.3.0-rc1" },
+          meta: { mode: settings.mode, ua: navigator.userAgent.slice(0, 120), v: "2.3.0-rc2" },
         }),
       });
     } catch (e) {
@@ -1330,6 +1356,23 @@
     } catch (e) {
       console.warn("Life Modes voice command failed", e);
     }
+    // Smart Awareness voice toggles (never auto-starts the camera).
+    try {
+      const awClean = String(text || "").trim().toLowerCase().replace(/[.!?]+$/, "");
+      if (awarenessRuntime && /^(stop|turn off|disable) (smart )?awareness$|^(smart )?awareness (off|stop)$/.test(awClean)) {
+        awarenessRuntime.stopAll();
+        setStatus("Awareness stopped — camera off");
+        return "Awareness stopped";
+      }
+      if (awarenessRuntime && /^(turn on|enable|start) (smart )?awareness$|^(smart )?awareness on$/.test(awClean)) {
+        awarenessRuntime.setEnabled(true);
+        const reply = awarenessRuntime.isCameraLive()
+          ? "Awareness on — camera live, local cues only"
+          : "Awareness on — turn camera on from the Awareness panel";
+        setStatus(reply);
+        return reply;
+      }
+    } catch {}
     const cmd = window.KPCVoice && KPCVoice.matchVoiceControl ? KPCVoice.matchVoiceControl(text) : null;
     if (!cmd) return "";
     let message = "";
@@ -1936,12 +1979,20 @@
             gestureController.stop("camera_missing");
           }
         }
+        if (awarenessRuntime) {
+          try { awarenessRuntime.onCameraState(true, ok && live); } catch {}
+        }
         setStatus(
           ok && live
             ? "Camera on (live preview — not recording to disk)"
             : "Camera unavailable"
         );
         updateDiag({ refreshStt: false });
+      }).catch(() => {
+        if (awarenessRuntime) {
+          try { awarenessRuntime.onCameraState(true, false); } catch {}
+        }
+        setStatus("Camera unavailable");
       });
     } else {
       try {
@@ -1952,6 +2003,9 @@
       if (gestureController) gestureController.stop("camera_off");
       if (expressions) expressions.clearHandAttention();
       presence.stop();
+      if (awarenessRuntime) {
+        try { awarenessRuntime.onCameraState(false, false); } catch {}
+      }
       els.camInd.dataset.on = "0";
       setStatus("Camera off (hardware released — iOS indicator should clear)");
       updateDiag({ refreshStt: false });
@@ -1977,7 +2031,7 @@
       await refreshSttHealth();
     }
     const lines = [
-      `Version: 2.3.0-rc1`,
+      `Version: 2.3.0-rc2`,
       `SW expected: ${BUILD.sw_expected}`,
       `SW controlled: ${JSON.stringify(KPCVoice.swInterceptionStatus())}`,
       `Last Local STT corr_id: ${(lastSttProbe && lastSttProbe.corr_id) || localStt.lastCorrId || "—"}`,
@@ -2254,7 +2308,7 @@
   setTranscriptOpen(!!settings.showTranscriptDefault);
 
       if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("/sw.js?v=2.3.0-rc1").then((reg) => {
+    navigator.serviceWorker.register("/sw.js?v=2.3.0-rc2").then((reg) => {
       reg.update();
     }).catch(() => {});
     if (!sessionStorage.getItem("kpc.sw.cleared.118")) {
@@ -2396,12 +2450,19 @@
     cancelSamwiseTalk,
     sendMessage,
     runVoiceControl,
-    version: "2.3.0-rc1",
+    version: "2.3.0-rc2",
     pipe,
     doPrewarm,
     runMicSelfTest,
     runLocalSttProbe,
     setCameraEnabled,
+    triggerFaceProp,
+    faceProp: triggerFaceProp,
+    cancelFaceProp: () => {
+      try { if (propDirector && typeof propDirector.cancel === "function") propDirector.cancel(); } catch {}
+    },
+    facePropActive: () => (propDirector && typeof propDirector.active === "function" ? propDirector.active() : null),
+    facePropDirector: propDirector,
     freeCameraForMic,
     localStt,
     gestureLandmarkStore: () => gestureLandmarkStore,
@@ -2465,6 +2526,16 @@
       return globalThis.KPC_PTT_TRACE_LOG || [];
     },
   };
+
+  // v2.3.0-rc2: opt-in Smart Awareness runtime (idle until the user enables it).
+  if (window.KPCAwareness) {
+    try {
+      awarenessRuntime = window.KPCAwareness.create({ getKPC: () => window.KPC });
+      window.KPC.awareness = awarenessRuntime;
+    } catch (e) {
+      console.warn("Smart Awareness failed to start", e);
+    }
+  }
 
   // Background prewarm after first paint (does not touch SpeechRecognition)
   refreshModelStatus();

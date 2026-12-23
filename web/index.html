@@ -19,9 +19,9 @@
     <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
     <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
     <link rel="icon" type="image/png" sizes="512x512" href="/icons/icon-512.png" />
-    <link rel="stylesheet" href="/css/app.css?v=2.3.0-rc1" />
-    <link rel="stylesheet" href="/css/life-tools.css?v=2.3.0-rc1" />
-    <link rel="stylesheet" href="/css/life-modes.css?v=2.3.0-rc1" />
+    <link rel="stylesheet" href="/css/app.css?v=2.3.0-rc2" />
+    <link rel="stylesheet" href="/css/life-tools.css?v=2.3.0-rc2" />
+    <link rel="stylesheet" href="/css/life-modes.css?v=2.3.0-rc2" />
     <title>Kayock Pocket Companion</title>
   </head>
   <body data-mode="desktop" data-charging="0" data-ui="calm" data-transcript="0" data-subs="1">
@@ -80,8 +80,8 @@
               <button type="button" data-action="prewarm">Check LAN AI / voice</button>
             </div>
             <p class="diag-hint">
-              v2.3.0-rc1 Ultra: Local STT uses PCM→WAV on all platforms; Hands-free uses the same WAV path.
-              Hard-refresh so Mic diag shows Version 2.3.0-rc1.
+              v2.3.0-rc2 Ultra: Local STT uses PCM→WAV on all platforms; Hands-free uses the same WAV path.
+              Hard-refresh so Mic diag shows Version 2.3.0-rc2.
             </p>
           </div>
         </aside>
@@ -122,43 +122,47 @@
             <span id="samwiseStatus" class="samwise-status" role="status" data-state="off">Samwise off</span>
           </span>
           <button id="modesBtn" type="button" title="Life Modes launcher (M)">Modes</button>
+          <button id="awarenessBtn" type="button" aria-expanded="false" title="Smart Awareness, room learning and face prop triggers">Awareness</button>
           <button id="setupBtn" type="button" title="Setup and status dashboard">Setup</button>
           <button id="settingsBtn" type="button">Settings</button>
         </footer>
       </main>
     </div>
-    <script src="/js/kayock-vocab.js?v=2.3.0-rc1"></script>
-    <script src="/js/kayock-voice-providers.js?v=2.3.0-rc1"></script>
-    <script src="/js/face-sdk.js?v=2.3.0-rc1"></script>
-    <script src="/js/face-themes.js?v=2.3.0-rc1"></script>
-    <script src="/js/expression-engine.js?v=2.3.0-rc1"></script>
-    <script src="/js/emotion-engine.js?v=2.3.0-rc1"></script>
-    <script src="/js/gesture-engine.js?v=2.3.0-rc1"></script>
-    <script src="/js/gesture-landmark.js?v=2.3.0-rc1"></script>
-    <script src="/js/face.js?v=2.3.0-rc1"></script>
-    <script src="/js/voice.js?v=2.3.0-rc1"></script>
-    <script src="/js/voice-enhance.js?v=2.3.0-rc1"></script>
-    <script src="/js/sound-library.js?v=2.3.0-rc1"></script>
-    <script src="/js/presence.js?v=2.3.0-rc1"></script>
-    <script src="/js/latency.js?v=2.3.0-rc1"></script>
-    <script src="/js/app.js?v=2.3.0-rc1"></script>
-    <script src="/js/arcade.js?v=2.3.0-rc1"></script>
-    <script src="/js/ultra.js?v=2.3.0-rc1"></script>
-    <script src="/js/samwise.js?v=2.3.0-rc1"></script>
-    <script src="/js/life-tools.js?v=2.3.0-rc1"></script>
-    <script src="/js/mode-engine.js?v=2.3.0-rc1"></script>
-    <script src="/js/modes/bedtime.js?v=2.3.0-rc1"></script>
-    <script src="/js/modes/desk.js?v=2.3.0-rc1"></script>
-    <script src="/js/modes/thinking.js?v=2.3.0-rc1"></script>
-    <script src="/js/modes/kitchen.js?v=2.3.0-rc1"></script>
-    <script src="/js/modes/dining.js?v=2.3.0-rc1"></script>
-    <script src="/js/modes/party.js?v=2.3.0-rc1"></script>
-    <script src="/js/modes/movie.js?v=2.3.0-rc1"></script>
-    <script src="/js/modes/study.js?v=2.3.0-rc1"></script>
-    <script src="/js/modes/stargazer.js?v=2.3.0-rc1"></script>
-    <script src="/js/modes/adventure.js?v=2.3.0-rc1"></script>
-    <script src="/js/modes/pet.js?v=2.3.0-rc1"></script>
-    <script src="/js/modes/date.js?v=2.3.0-rc1"></script>
+    <script src="/js/kayock-vocab.js?v=2.3.0-rc2"></script>
+    <script src="/js/kayock-voice-providers.js?v=2.3.0-rc2"></script>
+    <script src="/js/face-sdk.js?v=2.3.0-rc2"></script>
+    <script src="/js/face-themes.js?v=2.3.0-rc2"></script>
+    <script src="/js/face-props.js?v=2.3.0-rc2"></script>
+    <script src="/js/expression-engine.js?v=2.3.0-rc2"></script>
+    <script src="/js/emotion-engine.js?v=2.3.0-rc2"></script>
+    <script src="/js/gesture-engine.js?v=2.3.0-rc2"></script>
+    <script src="/js/gesture-landmark.js?v=2.3.0-rc2"></script>
+    <script src="/js/face.js?v=2.3.0-rc2"></script>
+    <script src="/js/voice.js?v=2.3.0-rc2"></script>
+    <script src="/js/voice-enhance.js?v=2.3.0-rc2"></script>
+    <script src="/js/sound-library.js?v=2.3.0-rc2"></script>
+    <script src="/js/presence.js?v=2.3.0-rc2"></script>
+    <script src="/js/awareness-core.js?v=2.3.0-rc2"></script>
+    <script src="/js/awareness.js?v=2.3.0-rc2"></script>
+    <script src="/js/latency.js?v=2.3.0-rc2"></script>
+    <script src="/js/app.js?v=2.3.0-rc2"></script>
+    <script src="/js/arcade.js?v=2.3.0-rc2"></script>
+    <script src="/js/ultra.js?v=2.3.0-rc2"></script>
+    <script src="/js/samwise.js?v=2.3.0-rc2"></script>
+    <script src="/js/life-tools.js?v=2.3.0-rc2"></script>
+    <script src="/js/mode-engine.js?v=2.3.0-rc2"></script>
+    <script src="/js/modes/bedtime.js?v=2.3.0-rc2"></script>
+    <script src="/js/modes/desk.js?v=2.3.0-rc2"></script>
+    <script src="/js/modes/thinking.js?v=2.3.0-rc2"></script>
+    <script src="/js/modes/kitchen.js?v=2.3.0-rc2"></script>
+    <script src="/js/modes/dining.js?v=2.3.0-rc2"></script>
+    <script src="/js/modes/party.js?v=2.3.0-rc2"></script>
+    <script src="/js/modes/movie.js?v=2.3.0-rc2"></script>
+    <script src="/js/modes/study.js?v=2.3.0-rc2"></script>
+    <script src="/js/modes/stargazer.js?v=2.3.0-rc2"></script>
+    <script src="/js/modes/adventure.js?v=2.3.0-rc2"></script>
+    <script src="/js/modes/pet.js?v=2.3.0-rc2"></script>
+    <script src="/js/modes/date.js?v=2.3.0-rc2"></script>
     <script>
       // Boot watchdog: never stay on a silent "Starting…" pill when scripts or
       // styles could not load (for example a stale worker or TLS trust error).

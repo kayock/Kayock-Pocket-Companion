@@ -2,6 +2,30 @@
 
 All notable changes to Kayock Pocket Companion are documented here.
 
+## [2.3.0-rc2] — 2026-12-23 — Smart Awareness & Living Companion Edition (release candidate)
+
+### Added
+- **Full-face props:** `web/js/face-props.js` with 16 original vector props (`burger`, `sip`, `cheers`, `popcorn`, `yawn`, `sleep`, `cake`, `notes`, `pet`, `curious`, `surprise`, `laugh`, `celebrate`, `read`, `clap`, `focus`) drawn post-render on the main `#face` canvas through `FaceHost` (`web/js/face-sdk.js`), with priority/force director, deterministic particles, bite clipping and original palette sounds. No preview widgets or extra canvases.
+- **Immersive social modes:** Dining, Party and Pet now mark `immersive: true`; main face stays large above a compact bottom dock while props animate on it. Old separate plate/glass scene, party floor/confetti and pet SVG hosts are detached/hidden. Bedtime/Date Night environments and Kitchen/Study/Stargazer/etc. content panels preserved.
+- **Opt-in Smart Awareness:** `web/js/awareness-core.js` (local pixel features, scene aliases/thresholds, temporal evidence, cooldowns, priority, overrides, room match, behavior engine), `web/js/awareness.js` (HUD with Stop, panel, sampling, room learning, overrides, log), `server/awareness.py` (SQLite `awareness_rooms` numeric signatures + labels only, router) and `POST /api/awareness/scene` in `server/main.py` using only the LAN vision worker (`vis.analyze`), with `station_inference:false`, `frame_retained:false`, no cloud, no recording and no person ID.
+- **Room learning:** confirmed examples → numeric signature records (no images/raw frames); needs ≥2 examples and similarity ≥0.84 (≥0.90 low light); rename/clear/forget; room tags incl. `quiet`; "That's not this room" override; unfamiliar rooms stay unnamed.
+- **Voice/gesture/UI:** voice "smart awareness on/off/stop" (never auto-starts camera); gesture thumbs-up/victory → celebrate; main-screen Awareness button; Settings Smart Awareness section; 16 manual prop triggers in panel; `KPC.triggerFaceProp`/`faceProp`/`cancelFaceProp`/`facePropActive`.
+- **Tests:** `tests/js_awareness_23x.test.js` (133 checks), `tests/test_awareness_23x.py` (16 tests), `tests/browser_awareness_faceprops_23x.test.js` (29 groups across desktop/phone/tablet, mocked LAN worker/fake camera); screenshots in `docs/screenshots/v2.3.0-rc2/`.
+- **Docs:** `RELEASE_NOTES_2.3.0-rc2.md`, `AWARENESS_2.3.md` (behavior/trigger list for Eric), `BEHAVIOR_RESEARCH_2.3.md`, `ROADMAP_2.3_RC2.md`, `PHYSICAL_TEST_CHECKLIST_2.3.0-rc2.md`, `ROLLBACK_2.3.0-rc2.md`; updated licenses/credits, third-party notices, README and changelog.
+
+### Changed
+- `web/js/mode-engine.js`: `ctx.prop`, `data-lifeModeStage` (`immersive`/`corner`), cancels active prop and hides toast on mode deactivate.
+- `web/js/modes/dining.js`, `party.js`, `pet.js`: prop triggers on main face and `immersive: true`.
+- `web/css/life-modes.css`: immersive face framing/bottom dock, responsive phone/tablet rules, awareness HUD/panel styles.
+- `web/index.html`, `web/settings.html`, `web/sw.js` (shell cache `kpc-shell-v2.3.0-rc2`), app settings defaults (`awarenessEnabled:false`, `awarenessDeep:true`, `awarenessSpeech:false`).
+- Version bumped to `2.3.0-rc2` across active web/server/tests/scripts and `/api/health`.
+
+### Preserved
+- 12 Life Modes (all physically tested by Eric on RC1), Bedtime/Date Night environments, Bryce Q4 default on Portable, actual model/host status, LAN-only inference policy, voice/interruption, signature greeting/giggle, robot sound palette, games, Samwise Bridge, memory, reminders, PWA, generic installer and standalone compatibility. Production `:7475` remains on verified v2.2.3; no Cardputer flashing.
+
+### Verification (synthetic)
+- Full Python suite `253 passed`; Node suites including `js_awareness_23x` 133 checks, `js_life_modes_23x`, `js_arcade`, `js_companion_2_1`, `js_face_eyes_only`, `js_gesture_*`, `js_sound_library`, `js_voice_*` passed; browser `browser_awareness_faceprops_23x` 29 groups and `browser_life_modes` 14 groups passed on preview `:7476` (desktop 1280×900, phone 375×667, tablet 820×1180). All recognition/worker tests are synthetic. Physical checks are pending Eric's hands-on pass.
+
 ## [2.3.0-rc1] — 2026-12-23 — Life Modes Edition (release candidate)
 
 Release candidate deployed to preview `:7476` only; production `:7475` stays on verified v2.2.3.
